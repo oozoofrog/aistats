@@ -92,28 +92,41 @@ public struct ProcessTree: Sendable {
     }
 
     public init(entries: [Proc.Entry], processes: [ProcessUsage], sessions: [ActivityStore.Presence], at date: Date, deviceRoots: Bool = false) {
-        self.init(entries: entries, processes: processes, sessions: sessions, at: date, deviceRoots: deviceRoots, name: Proc.name) { entry, key in
+        self.init(entries: entries, processes: processes, sessions: sessions, at: date, deviceRoots: deviceRoots,
+                  reuseSampleName: true, name: Proc.name) { entry, key in
             Proc.matches(entry.pid, startSec: entry.startSec, startUsec: entry.startUsec) && Proc.isAlive(key)
         }
     }
 
     init(entries: [Proc.Entry], processes: [ProcessUsage], sessions presences: [ActivityStore.Presence], at date: Date,
-         deviceRoots detectDevices: Bool = false, name: (Int32) -> String? = { _ in nil }, verify: (Proc.Entry, Proc.Key) -> Bool) {
+         deviceRoots detectDevices: Bool = false, reuseSampleName: Bool = false,
+         name: (Int32) -> String? = { _ in nil }, verify: (Proc.Entry, Proc.Key) -> Bool) {
         observedAt = date
         let samples = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
-        for entry in entries where entry.pid > 1 {
-            if detectDevices && entry.comm == Self.deviceRootName { deviceRoots.insert(entry.pid) }
-            let fullName = name(entry.pid)
-            let row = samples[entry.pid].flatMap { row -> ProcessUsage? in
-                guard let start = row.startToken.flatMap(UInt64.init), verify(entry, .init(pid: entry.pid, start: start)) else { return nil }
-                return row
+        nodes.reserveCapacity(entries.count)
+        autoreleasepool {
+            for entry in entries where entry.pid > 1 {
+                if detectDevices && entry.comm == Self.deviceRootName { deviceRoots.insert(entry.pid) }
+                let row = samples[entry.pid].flatMap { row -> ProcessUsage? in
+                    guard let start = row.startToken.flatMap(UInt64.init), verify(entry, .init(pid: entry.pid, start: start)) else { return nil }
+                    return row
+                }
+                let validName: String?
+                if let row {
+                    if reuseSampleName, !entry.comm.isEmpty, row.name.utf8.starts(with: entry.comm.utf8), row.name != "pid \(entry.pid)" {
+                        validName = row.name
+                    } else {
+                        validName = name(entry.pid)
+                    }
+                } else {
+                    validName = nil
+                }
+                let metrics = TreeMetrics(row)
+                let start = Double(entry.startSec) + Double(entry.startUsec) / 1e6
+                let cleanName = Self.sanitize(validName ?? entry.comm)
+                nodes[entry.pid] = Node(pid: entry.pid, parent: entry.ppid, name: cleanName, groupable: validName != nil || entry.comm.utf8.count < 15, startToken: row?.startToken,
+                                        started: Date(timeIntervalSince1970: start), startSec: entry.startSec, startUsec: entry.startUsec, own: metrics, total: metrics)
             }
-            let metrics = TreeMetrics(row)
-            let start = Double(entry.startSec) + Double(entry.startUsec) / 1e6
-            let validName = row == nil ? nil : fullName
-            let cleanName = (validName ?? entry.comm).components(separatedBy: .controlCharacters).joined(separator: "�")
-            nodes[entry.pid] = Node(pid: entry.pid, parent: entry.ppid, name: cleanName, groupable: validName != nil || entry.comm.utf8.count < 15, startToken: row?.startToken,
-                                    started: Date(timeIntervalSince1970: start), startSec: entry.startSec, startUsec: entry.startUsec, own: metrics, total: metrics)
         }
         sessions = presences.compactMap { p in
             guard let agent = p.agentPid, let token = p.agentStartToken, let serverToken = p.startToken,
@@ -172,6 +185,12 @@ public struct ProcessTree: Sendable {
                 current = devices.contains(pid) ? nil : parentOf[pid]
             }
         }
+    }
+
+    private static func sanitize(_ raw: String) -> String {
+        let hasControl = raw.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F || ($0.value >= 0x80 && $0.value <= 0x9F) }
+        guard hasControl else { return raw }
+        return raw.components(separatedBy: .controlCharacters).joined(separator: "\u{FFFD}")
     }
 
     public func ordered(_ pids: [Int32], by metric: OriginMetric) -> [Int32] {

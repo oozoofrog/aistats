@@ -76,6 +76,29 @@ private func point(_ secondsAgo: Double, cpu: Double, mem: Double = 50, disk: UI
         }
         #expect(ActivityStore(directory: dir).recentCalls(limit: 100).count == 40)
     }
+
+    @Test func fastHistoryLineMatchesJSONEncoderAndTailReadsLargeLogs() throws {
+        let dir = tempDir()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var s = baseSnapshot
+        s.timestamp = now
+        s.cpu.usagePercent = 12.5
+        s.memory.usedBytes = 123_456_789
+        s.memory.pressure = "warning"
+        s.disk = Snapshot.Disk(mountPath: "/", totalBytes: 500_000, availableBytes: 250_000, availableForImportantUsageBytes: nil, readAt: now)
+        s.battery = Snapshot.Battery(percent: 87, isCharging: false, powerSource: "AC Power", minutesRemaining: nil)
+        let p = HistoryPoint(snapshot: s)
+        let decoded = try JSONLinesFile.decoder.decode(HistoryPoint.self, from: p.jsonLine())
+        #expect(decoded == p)
+
+        let store = ActivityStore(directory: dir)
+        for i in 0..<220 {
+            store.record(.init(date: now.addingTimeInterval(Double(i)), agent: "agent-\(i)", tool: "get_system_stats", detail: String(repeating: "x", count: 80)))
+        }
+        let tail = store.recentCalls(limit: 6)
+        #expect(tail.map(\.agent) == (214..<220).map { "agent-\($0)" })
+        #expect(store.recentCalls(limit: 0).isEmpty)
+    }
 }
 
 @Suite struct ActivityTests {
@@ -143,5 +166,23 @@ private func point(_ secondsAgo: Double, cpu: Double, mem: Double = 50, disk: UI
         let data = try e.encode(s)
         #expect(try d.decode(Snapshot.self, from: data).memory.totalBytes == s.memory.totalBytes)
         #expect(String(decoding: data, as: UTF8.self).contains("usedPercent"))
+    }
+
+    @Test func samplerCanSkipImportantDiskUsageQuery() {
+        let light = SystemSampler(includeImportantDiskUsage: false).sample()
+        #expect(light.disk != nil)
+        #expect((light.disk?.totalBytes ?? 0) > 0)
+        #expect(light.disk?.availableForImportantUsageBytes == nil)
+    }
+
+    @Test func jsonKeyScanSkipsIgnoredSubtreesAndCatchesWatchedDuplicates() throws {
+        let blob = String(repeating: #"{"text":"line1\nline2\"quoted\"","nums":[1,2,3]},"#, count: 200)
+        let json = Data(#"{"projects":[\#(blob){"k":1,"k":2}],"mcpServers":{"other":{"x":1},"aistats":{"command":"/bin/aistats","args":["mcp"]}}}"#.utf8)
+        let doc = try ConfigDocument.parse(json, name: "test.json")
+        #expect((doc.entry as? [String: Any])?["command"] as? String == "/bin/aistats")
+        #expect(doc.layout?.entry != nil)
+
+        let dupEntry = Data(#"{"mcpServers":{"aistats":{"env":{"A":"1","A":"2"}}}}"#.utf8)
+        #expect(throws: Error.self) { _ = try ConfigDocument.parse(dupEntry, name: "dup.json") }
     }
 }

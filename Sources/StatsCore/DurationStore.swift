@@ -215,7 +215,7 @@ public final class DurationStore: @unchecked Sendable {
     private var queued: [PendingRun] = []
     private var held = false
     private var drainDeadline: UInt64?
-    private let writer = DispatchQueue(label: "aistats.durations", qos: .utility)
+    private let writer = DispatchQueue(label: "aistats.durations", qos: .utility, autoreleaseFrequency: .workItem)
     private var appendedSinceCount = 0
     private var compacted = false
 

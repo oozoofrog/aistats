@@ -46,11 +46,22 @@ final class JSONLinesFile {
         (try? withLock(shared: true) { readUnlocked(type) }) ?? []
     }
 
+    /// Reads up to the newest `limit` decodable lines without decoding the whole file when only the tail is needed.
+    func readTail<T: Decodable>(_ type: T.Type, limit: Int) -> [T] {
+        guard limit > 0 else { return [] }
+        return (try? withLock(shared: true) { readTailUnlocked(type, limit: limit) }) ?? []
+    }
+
     /// Appends `value`; when the file holds more than `2 * keep` lines it is rewritten with the newest `keep`.
     func append<T: Codable>(_ value: T, keep: Int) throws {
+        var line = try Self.encoder.encode(value)
+        line.append(UInt8(ascii: "\n"))
+        try appendLine(line, keep: keep)
+    }
+
+    /// Appends one pre-encoded JSON line (including its trailing newline) and compacts periodically.
+    func appendLine(_ line: Data, keep: Int) throws {
         try withLock(shared: false) {
-            var line = try Self.encoder.encode(value)
-            line.append(UInt8(ascii: "\n"))
             let fd = open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)
             guard fd >= 0 else { throw StoreError.io("open \(url.lastPathComponent): \(String(cString: strerror(errno)))") }
             let written = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
@@ -63,30 +74,135 @@ final class JSONLinesFile {
             if appendsSinceCheck >= Self.compactionCheckInterval || !checkedOnce {
                 checkedOnce = true
                 appendsSinceCheck = 0
-                guard let data = try? Data(contentsOf: url) else { return }
-                let lines = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: true)
-                if lines.count > keep * 2 {
-                    var kept = Data()
-                    for l in lines.suffix(keep) {
-                        kept.append(contentsOf: l)
-                        kept.append(UInt8(ascii: "\n"))
-                    }
-                    try kept.write(to: url, options: .atomic)
-                    chmod(url.path, 0o600)
-                }
+                try compactIfNeeded(keep: keep)
             }
         }
     }
 
+    private func compactIfNeeded(keep: Int) throws {
+        try autoreleasepool {
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else { return }
+            let totalLines = data.withUnsafeBytes { raw -> Int in
+                var count = 0
+                var inLine = false
+                for b in raw {
+                    if b == 10 {
+                        if inLine { count += 1; inLine = false }
+                    } else {
+                        inLine = true
+                    }
+                }
+                if inLine { count += 1 }
+                return count
+            }
+            guard totalLines > keep * 2 else { return }
+            var kept = Data()
+            if keep > 0 {
+                let sliceRange = data.withUnsafeBytes { raw -> (start: Int, hasEmpty: Bool) in
+                    var found = 0
+                    var i = raw.count
+                    var start = raw.count
+                    var hasEmpty = false
+                    while i > 0, found < keep {
+                        let lineEnd = i
+                        while i > 0, raw[i - 1] == 10 {
+                            if lineEnd - i > 0 { hasEmpty = true }
+                            i -= 1
+                        }
+                        if i == 0 { break }
+                        let contentEnd = i
+                        while i > 0, raw[i - 1] != 10 { i -= 1 }
+                        if contentEnd > i {
+                            found += 1
+                            start = i
+                        }
+                    }
+                    return (start, hasEmpty)
+                }
+                if !sliceRange.hasEmpty {
+                    kept = Data(data[data.index(data.startIndex, offsetBy: sliceRange.start)...])
+                    if kept.last != 10 { kept.append(10) }
+                } else {
+                    for l in data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: true).suffix(keep) {
+                        kept.append(contentsOf: l)
+                        kept.append(10)
+                    }
+                }
+            }
+            try kept.write(to: url, options: .atomic)
+            chmod(url.path, 0o600)
+        }
+    }
+
     private func readUnlocked<T: Decodable>(_ type: T.Type) -> [T] {
-        guard let data = try? Data(contentsOf: url) else { return [] }
-        return data.split(separator: UInt8(ascii: "\n")).compactMap { try? Self.decoder.decode(T.self, from: Data($0)) }
+        autoreleasepool {
+            guard let data = try? Data(contentsOf: url) else { return [] }
+            return data.split(separator: UInt8(ascii: "\n")).compactMap { try? Self.decoder.decode(T.self, from: Data($0)) }
+        }
+    }
+
+    private func readTailUnlocked<T: Decodable>(_ type: T.Type, limit: Int) -> [T] {
+        autoreleasepool {
+            let fd = open(url.path, O_RDONLY | O_CLOEXEC)
+            guard fd >= 0 else { return [] }
+            defer { close(fd) }
+            var st = stat()
+            guard fstat(fd, &st) == 0, st.st_size > 0 else { return [] }
+            let size = Int(st.st_size)
+            let window = min(size, max(8192, limit * 512))
+            let start = size - window
+            var buffer = Data(count: window)
+            let n = buffer.withUnsafeMutableBytes { raw -> Int in
+                guard let base = raw.baseAddress else { return -1 }
+                var total = 0
+                while total < window {
+                    let r = pread(fd, base + total, window - total, off_t(start + total))
+                    if r > 0 { total += r; continue }
+                    if r < 0 && errno == EINTR { continue }
+                    break
+                }
+                return total
+            }
+            guard n > 0 else { return [] }
+            if n < window { buffer.count = n }
+
+            var floorOffset = 0
+            if start > 0 {
+                // Skip the potentially truncated first line in the tail chunk.
+                if let nl = buffer.firstIndex(of: 10) {
+                    floorOffset = nl + 1
+                } else {
+                    return Array(readUnlocked(type).suffix(limit))
+                }
+            }
+            var collected: [T] = []
+            collected.reserveCapacity(limit)
+            var end = buffer.count
+            while end > floorOffset, collected.count < limit {
+                while end > floorOffset, buffer[end - 1] == 10 { end -= 1 }
+                guard end > floorOffset else { break }
+                var lineStart = end
+                while lineStart > floorOffset, buffer[lineStart - 1] != 10 { lineStart -= 1 }
+                let slice = buffer[lineStart..<end]
+                if let item = try? Self.decoder.decode(T.self, from: slice) {
+                    collected.append(item)
+                }
+                end = lineStart
+            }
+            if collected.count == limit || start == 0 {
+                return collected.reversed()
+            }
+            return Array(readUnlocked(type).suffix(limit))
+        }
     }
 
     private func withLock<R>(shared: Bool, _ body: () throws -> R) throws -> R {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        let fd = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        var fd = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        if fd < 0 && errno == ENOENT {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            fd = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        }
         guard fd >= 0 else { throw StoreError.io("open lock: \(String(cString: strerror(errno)))") }
         defer { close(fd) }
         while flock(fd, shared ? LOCK_SH : LOCK_EX) != 0 {
@@ -135,6 +251,45 @@ public struct HistoryPoint: Codable, Sendable, Hashable {
         diskReadAt = diskAvailableBytes != nil ? s.disk?.readAt : nil
         batteryPercent = s.battery?.percent
     }
+
+    /// Lightweight JSON-line encoding avoiding `JSONEncoder` + `ISO8601DateFormatter` on every 2-second write.
+    func jsonLine() -> Data {
+        var s = "{"
+        var first = true
+        func sep() { if first { first = false } else { s.append(",") } }
+        func iso(_ date: Date) -> String { DurationStore.iso(Int(floor(date.timeIntervalSince1970))) }
+        func escaped(_ text: String) -> String {
+            var out = "\""
+            for scalar in text.unicodeScalars {
+                switch scalar {
+                case "\"": out += "\\\""
+                case "\\": out += "\\\\"
+                case "\n": out += "\\n"
+                case "\r": out += "\\r"
+                case "\t": out += "\\t"
+                default:
+                    if scalar.value < 0x20 {
+                        out += String(format: "\\u%04x", scalar.value)
+                    } else {
+                        out.unicodeScalars.append(scalar)
+                    }
+                }
+            }
+            out.append("\"")
+            return out
+        }
+        if let v = batteryPercent { sep(); s += "\"batteryPercent\":\(v)" }
+        if let v = cpuPercent, v.isFinite { sep(); s += "\"cpuPercent\":\(v)" }
+        if let v = diskAvailableBytes { sep(); s += "\"diskAvailableBytes\":\(v)" }
+        if let v = diskReadAt { sep(); s += "\"diskReadAt\":\"\(iso(v))\"" }
+        sep(); s += "\"memoryPressure\":\(escaped(memoryPressure))"
+        if let v = memoryUsedBytes { sep(); s += "\"memoryUsedBytes\":\(v)" }
+        if let v = memoryUsedPercent, v.isFinite { sep(); s += "\"memoryUsedPercent\":\(v)" }
+        if let v = receivedBytesPerSecond, v.isFinite { sep(); s += "\"receivedBytesPerSecond\":\(v)" }
+        if let v = sentBytesPerSecond, v.isFinite { sep(); s += "\"sentBytesPerSecond\":\(v)" }
+        sep(); s += "\"t\":\"\(iso(t))\"}\n"
+        return Data(s.utf8)
+    }
 }
 
 /// Rolling history written by the menu bar app and read by agents.
@@ -153,7 +308,7 @@ public final class HistoryStore: @unchecked Sendable {
     }
 
     public func record(_ point: HistoryPoint) throws {
-        try file.append(point, keep: Self.capacity)
+        try file.appendLine(point.jsonLine(), keep: Self.capacity)
     }
 
     public func points(since: Date) -> [HistoryPoint] {
@@ -182,7 +337,7 @@ public final class HistoryStore: @unchecked Sendable {
     }
 
     public func latest() -> HistoryPoint? {
-        file.read(HistoryPoint.self).last
+        file.readTail(HistoryPoint.self, limit: 1).last
     }
 
     public func isRecording(now: Date = Date()) -> Bool {
@@ -389,7 +544,7 @@ public final class ActivityStore: @unchecked Sendable {
     }
 
     public func recentCalls(limit: Int) -> [Call] {
-        Array(log.read(Call.self).suffix(limit))
+        log.readTail(Call.self, limit: limit)
     }
 
     /// Cheap change detector for the activity log and the agents folder (modification times and size),

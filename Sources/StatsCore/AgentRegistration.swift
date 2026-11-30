@@ -434,23 +434,25 @@ public final class AgentRegistrar: @unchecked Sendable {
     }
 
     private func inspect(_ target: AgentTarget) -> Inspection {
-        let url = environment.configURL(target)
-        let cli = target.cliName.flatMap { environment.findCLI($0) }
-        var status = RegistrationStatus(target: target, state: .notInstalled, location: url.path, cliPath: cli)
-        guard environment.agentPresent(target) else {
-            status.state = .agentNotFound
-            let entry = try? readEntry(target, url: url)
-            status.entryFingerprint = entry?.fingerprint
-            return Inspection(status: status, entry: entry)
-        }
-        do {
-            let entry = try readEntry(target, url: url)
-            status.state = classify(entry)
-            status.entryFingerprint = entry?.fingerprint
-            return Inspection(status: status, entry: entry)
-        } catch {
-            status.state = .checkFailed("\(error)")
-            return Inspection(status: status, entry: nil)
+        autoreleasepool {
+            let url = environment.configURL(target)
+            let cli = target.cliName.flatMap { environment.findCLI($0) }
+            var status = RegistrationStatus(target: target, state: .notInstalled, location: url.path, cliPath: cli)
+            guard environment.agentPresent(target) else {
+                status.state = .agentNotFound
+                let entry = try? readEntry(target, url: url)
+                status.entryFingerprint = entry?.fingerprint
+                return Inspection(status: status, entry: entry)
+            }
+            do {
+                let entry = try readEntry(target, url: url)
+                status.state = classify(entry)
+                status.entryFingerprint = entry?.fingerprint
+                return Inspection(status: status, entry: entry)
+            } catch {
+                status.state = .checkFailed("\(error)")
+                return Inspection(status: status, entry: nil)
+            }
         }
     }
 

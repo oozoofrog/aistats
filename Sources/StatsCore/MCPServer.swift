@@ -37,8 +37,8 @@ public final class MCPServer: @unchecked Sendable {
     private var clientName: String?
     private let connectedAt = Date()
 
-    private let work = DispatchQueue(label: "aistats.mcp.work", qos: .userInitiated)
-    private let out = DispatchQueue(label: "aistats.mcp.out")
+    private let work = DispatchQueue(label: "aistats.mcp.work", qos: .userInitiated, autoreleaseFrequency: .workItem)
+    private let out = DispatchQueue(label: "aistats.mcp.out", autoreleaseFrequency: .workItem)
 
     /// A request that has not been answered yet; `cancelled` suppresses its response.
     private final class Pending {

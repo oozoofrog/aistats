@@ -342,22 +342,32 @@ enum JSONKeyScan {
     static func entrySpan(_ data: Data, name: String) throws -> Range<Int>? { try layout(data, name: name).entry }
 
     static func layout(_ data: Data, name: String, server: String = AgentRegistrar.serverName) throws -> Layout {
-        var s = Scanner(b: [UInt8](data), name: name, server: server)
-        if s.b.starts(with: [0xEF, 0xBB, 0xBF]) { s.i = 3 }
-        try s.value([], depth: 0)
-        try s.skip()
-        guard s.i == s.b.count else { throw s.malformed() }
-        return s.layout
+        try data.withUnsafeBytes { raw in
+            let b = raw.bindMemory(to: UInt8.self)
+            var s = Scanner(b: b, name: name, server: server)
+            if b.count >= 3, b[0] == 0xEF, b[1] == 0xBB, b[2] == 0xBF { s.i = 3 }
+            try s.value(.root, depth: 0)
+            try s.skip()
+            guard s.i == s.b.count else { throw s.malformed() }
+            return s.layout
+        }
     }
 
     private struct Scanner {
-        let b: [UInt8]
+        enum Scope {
+            case root
+            case servers
+            case entry([String])
+            case ignored
+        }
+
+        let b: UnsafeBufferPointer<UInt8>
         let name: String
         let server: String
         var i = 0
         var layout = Layout()
 
-        init(b: [UInt8], name: String, server: String) { self.b = b; self.name = name; self.server = server }
+        init(b: UnsafeBufferPointer<UInt8>, name: String, server: String) { self.b = b; self.name = name; self.server = server }
 
         func malformed() -> ConfigError { ConfigError("\(name) could not be checked for duplicate keys (unexpected input at byte \(i))") }
 
@@ -377,26 +387,28 @@ enum JSONKeyScan {
             }
         }
 
-        mutating func value(_ path: [String], depth: Int) throws {
+        mutating func value(_ scope: Scope, depth: Int) throws {
             guard depth < 256 else { throw malformed() }
             try skip()
             guard i < b.count else { throw malformed() }
             switch b[i] {
-            case UInt8(ascii: "{"): try object(path, depth: depth)
+            case UInt8(ascii: "{"): try object(scope, depth: depth)
             case UInt8(ascii: "["):
                 i += 1
+                let child: Scope
+                if case .entry(let p) = scope { child = .entry(p + ["[]"]) } else { child = .ignored }
                 while true {
                     try skip()
                     guard i < b.count else { throw malformed() }
                     if b[i] == UInt8(ascii: "]") { i += 1; return }
-                    try value(path + ["[]"], depth: depth + 1)
+                    try value(child, depth: depth + 1)
                     try skip()
                     guard i < b.count else { throw malformed() }
                     if b[i] == UInt8(ascii: ",") { i += 1; continue }
                     if b[i] == UInt8(ascii: "]") { i += 1; return }
                     throw malformed()
                 }
-            case UInt8(ascii: "\""), UInt8(ascii: "'"): _ = try string()
+            case UInt8(ascii: "\""), UInt8(ascii: "'"): try skipString()
             default:
                 let start = i
                 while i < b.count, !Self.isDelimiter(b[i]) { i += 1 }
@@ -404,17 +416,28 @@ enum JSONKeyScan {
             }
         }
 
+        @inline(__always)
         static func isDelimiter(_ c: UInt8) -> Bool {
-            [UInt8(ascii: ","), UInt8(ascii: "}"), UInt8(ascii: "]"), UInt8(ascii: ":"), UInt8(ascii: "/"), 0x20, 0x09, 0x0A, 0x0D].contains(c)
+            c == 0x2C || c == 0x7D || c == 0x5D || c == 0x3A || c == 0x2F
+                || c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D
         }
 
-        mutating func object(_ path: [String], depth: Int) throws {
+        mutating func object(_ scope: Scope, depth: Int) throws {
             let open = i
             i += 1
-            let isRoot = path.isEmpty && depth == 0, isServers = path == ["mcpServers"] && depth == 1
+            let isRoot: Bool, isServers: Bool, watched: Bool
+            switch scope {
+            case .root:
+                isRoot = depth == 0; isServers = false; watched = isRoot
+            case .servers:
+                isRoot = false; isServers = depth == 1; watched = isServers
+            case .entry:
+                isRoot = false; isServers = false; watched = true
+            case .ignored:
+                isRoot = false; isServers = false; watched = false
+            }
             if isRoot { layout.rootOpen = open }
             if isServers { layout.serversOpen = open }
-            let watched = isRoot || isServers || (path.count >= 2 && path[0] == "mcpServers" && path[1] == server)
             var keys = Set<String>()
             while true {
                 try skip()
@@ -422,30 +445,54 @@ enum JSONKeyScan {
                 if b[i] == UInt8(ascii: "}") { close(isRoot, isServers); i += 1; return }
                 let keyStart = i
                 let key: String
-                if b[i] == UInt8(ascii: "\"") || b[i] == UInt8(ascii: "'") {
-                    key = try string()
+                if watched {
+                    if b[i] == UInt8(ascii: "\"") || b[i] == UInt8(ascii: "'") {
+                        key = try string()
+                    } else {
+                        let start = i
+                        while i < b.count, !Self.isDelimiter(b[i]) { i += 1 }
+                        guard i > start else { throw malformed() }
+                        key = String(decoding: b[start..<i], as: UTF8.self)
+                    }
+                    if !keys.insert(key).inserted {
+                        let where_: String
+                        switch scope {
+                        case .root: where_ = "the top level"
+                        case .servers: where_ = "mcpServers"
+                        case .entry(let p): where_ = p.joined(separator: ".")
+                        case .ignored: where_ = ""
+                        }
+                        throw ConfigError("\(name) has the key \"\(String(key.prefix(64)))\" twice in \(where_); remove the duplicate first (left unchanged)")
+                    }
                 } else {
-                    let start = i
-                    while i < b.count, !Self.isDelimiter(b[i]) { i += 1 }
-                    guard i > start else { throw malformed() }
-                    key = String(decoding: b[start..<i], as: UTF8.self)
-                }
-                if watched, !keys.insert(key).inserted {
-                    let where_ = path.isEmpty ? "the top level" : path.joined(separator: ".")
-                    throw ConfigError("\(name) has the key \"\(String(key.prefix(64)))\" twice in \(where_); remove the duplicate first (left unchanged)")
+                    if b[i] == UInt8(ascii: "\"") || b[i] == UInt8(ascii: "'") {
+                        try skipString()
+                    } else {
+                        let start = i
+                        while i < b.count, !Self.isDelimiter(b[i]) { i += 1 }
+                        guard i > start else { throw malformed() }
+                    }
+                    key = ""
                 }
                 try skip()
                 guard i < b.count, b[i] == UInt8(ascii: ":") else { throw malformed() }
                 i += 1
                 try skip()
                 let start = i
-                try value(path + [key], depth: depth + 1)
-                let member = Member(key: key, keyStart: keyStart, valueStart: start, valueEnd: i)
+                let child: Scope
+                switch scope {
+                case .root: child = isRoot && key == "mcpServers" ? .servers : .ignored
+                case .servers: child = isServers && key == server ? .entry(["mcpServers", server]) : .ignored
+                case .entry(let p): child = .entry(p + [key])
+                case .ignored: child = .ignored
+                }
+                try value(child, depth: depth + 1)
                 if isRoot {
+                    let member = Member(key: key, keyStart: keyStart, valueStart: start, valueEnd: i)
                     layout.rootMembers.append(member)
                     if key == "mcpServers" { layout.servers = member }
-                }
-                if isServers {
+                } else if isServers {
+                    let member = Member(key: key, keyStart: keyStart, valueStart: start, valueEnd: i)
                     layout.serverMembers.append(member)
                     if key == server { layout.entry = start..<i }
                 }
@@ -460,6 +507,19 @@ enum JSONKeyScan {
         mutating func close(_ isRoot: Bool, _ isServers: Bool) {
             if isRoot { layout.rootClose = i }
             if isServers { layout.serversClose = i }
+        }
+
+        /// Advances past a quoted string without allocating a Swift `String` or calling `JSONSerialization`.
+        mutating func skipString() throws {
+            let quote = b[i]
+            i += 1
+            while i < b.count {
+                let c = b[i]
+                if c == UInt8(ascii: "\\") { i += 2; continue }
+                if c == quote { i += 1; return }
+                i += 1
+            }
+            throw malformed()
         }
 
         /// A quoted string at `i`, decoded (escapes resolved for double-quoted strings).

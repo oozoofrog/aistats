@@ -12,7 +12,7 @@ protocol StorageTimeline: AnyObject {
 final class DispatchTimeline: StorageTimeline, @unchecked Sendable {
     private let queue: DispatchQueue
 
-    init(label: String = "aistats.storage") { queue = DispatchQueue(label: label, qos: .utility) }
+    init(label: String = "aistats.storage") { queue = DispatchQueue(label: label, qos: .utility, autoreleaseFrequency: .workItem) }
 
     func sync(_ block: () -> Void) { queue.sync(execute: block) }
 

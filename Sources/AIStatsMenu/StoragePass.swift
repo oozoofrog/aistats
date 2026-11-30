@@ -53,6 +53,8 @@ struct StorageEnvironment {
     var mounts: @Sendable () -> [StorageMount]
     var macOSMajor: Int
     var onEntry: () -> Void = {}
+    /// How many walk steps run between slice-budget clock reads (1 for virtual-clock tests, 64 live).
+    var budgetCheckStride: Int = 1
     /// Blocked mount-table reads. Shared by every live pass; a fresh registry per test environment.
     var mountProbes = ProbeRegistry()
 
@@ -65,7 +67,8 @@ struct StorageEnvironment {
             processCPU: { Proc.usage(getpid()).map { Double($0.cpuNs) / 1e9 } },
             preference: { CFPreferencesCopyAppValue("IDECustomDerivedDataLocation" as CFString, "com.apple.dt.Xcode" as CFString) },
             mounts: { MountEntry.table().map { StorageMount(path: $0.path, local: $0.isLocal) } },
-            macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion, mountProbes: liveMountProbes)
+            macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+            budgetCheckStride: 64, mountProbes: liveMountProbes)
     }
 }
 
@@ -177,12 +180,17 @@ final class StoragePass {
             cpu = passCPU(env.threadCPU())
             return true
         }
+        let stride = max(1, env.budgetCheckStride)
+        var steps = 0
         while true {
-            let t = env.now(), c = env.threadCPU()
-            if let reason = cap(t, c) { finish(reason, cpu: passCPU(c)); break }
-            if t.timeIntervalSince(w0) >= Self.sliceWall || c - c0 >= Self.sliceCPU { break }
-            guard step() else { finish("complete", cpu: passCPU(c)); break }
+            if steps % stride == 0 {
+                let t = env.now(), c = env.threadCPU()
+                if let reason = cap(t, c) { finish(reason, cpu: passCPU(c)); break }
+                if t.timeIntervalSince(w0) >= Self.sliceWall || c - c0 >= Self.sliceCPU { break }
+            }
+            guard step() else { finish("complete", cpu: passCPU(env.threadCPU())); break }
             env.onEntry()
+            steps += 1
         }
         cpu = passCPU(env.threadCPU())
         if report == nil { recordBaseline() }
@@ -393,6 +401,7 @@ final class StoragePass {
         stack.forEach { closedir($0) }
         stack = []
         current = nil
+        seen.removeAll(keepingCapacity: false)
         let end = env.now(), start = startedAt ?? end
         var directories: [(Int, StorageReport.Directory)] = [], missing: [StorageReport.NotMeasured] = []
         for (i, root) in roots.enumerated() {

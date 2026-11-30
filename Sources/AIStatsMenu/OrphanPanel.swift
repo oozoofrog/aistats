@@ -32,12 +32,38 @@ final class LineageController: @unchecked Sendable {
     static func live(home: URL = AIStatsPaths.home, defaults: UserDefaults = .standard) -> LineageController {
         let timeline = DispatchTimeline(label: "aistats.lineage")
         let activity = ActivityStore(directory: home)
-        return LineageController(timeline: timeline, recorder: LineageRecorder(home: home), presences: { activity.connectedAgents() },
+        let cache = PresenceCache(activity: activity)
+        return LineageController(timeline: timeline, recorder: LineageRecorder(home: home), presences: { cache.read() },
                                  closedPanel: defaults.bool(forKey: Lineage.closedPanelKey), drain: timeline.sync, keepTimely: {
             // App Nap can delay the timers of an accessory app without a visible window.
             let token = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Lineage recording")
             return { ProcessInfo.processInfo.endActivity(token) }
         })
+    }
+
+    /// Reuses `connectedAgents()` across 1 s ticks while the `agents/` folder is unchanged and every cached PID lives.
+    /// Confined to the lineage timeline's serial queue.
+    private final class PresenceCache: @unchecked Sendable {
+        private let activity: ActivityStore
+        private var token: String?
+        private var lastRead = Date.distantPast
+        private var cached: [ActivityStore.Presence] = []
+
+        init(activity: ActivityStore) { self.activity = activity }
+
+        func read() -> [ActivityStore.Presence] {
+            let now = Date()
+            let current = activity.changeToken()
+            let allAlive = cached.allSatisfy { Proc.exists($0.pid) }
+            if current == token, allAlive, now.timeIntervalSince(lastRead) < 30 {
+                return cached
+            }
+            let fresh = activity.connectedAgents()
+            token = activity.changeToken()
+            lastRead = now
+            cached = fresh
+            return fresh
+        }
     }
 
     var isRecording: Bool { recorder.recording }
@@ -189,12 +215,16 @@ struct OrphanPanel: View {
         .foregroundStyle(Ink.text.color)
     }
 
+    private static let coverageDate: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "M월 d일 HH:mm"
+        return f
+    }()
+
     static func coverage(_ r: OrphanReport) -> String {
         guard r.reason == nil else { return "이 버전에서 읽을 수 없는 계보 기록 형식입니다." }
         guard let since = r.coverageSince else { return "계보 기록이 아직 없습니다. 에이전트 세션이 연결된 동안 기록합니다." }
-        let f = DateFormatter()
-        f.dateFormat = "M월 d일 HH:mm"
         let head = r.matched == 0 ? "남은 프로세스 없음" : "남은 프로세스 \(r.matched)개"
-        return "\(head) · \(f.string(from: since)) 이후 기록 기준 · 기록 공백 \(r.coverageGaps)회"
+        return "\(head) · \(coverageDate.string(from: since)) 이후 기록 기준 · 기록 공백 \(r.coverageGaps)회"
     }
 }

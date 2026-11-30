@@ -68,6 +68,18 @@ struct Identity: Equatable, Encodable {
     }
 }
 
+let timebase: (numer: UInt64, denom: UInt64) = {
+    var info = mach_timebase_info_data_t()
+    mach_timebase_info(&info)
+    return (UInt64(info.numer), UInt64(max(info.denom, 1)))
+}()
+
+func machToNanoseconds(_ abs: UInt64) -> UInt64 {
+    timebase.numer == timebase.denom
+        ? abs
+        : (abs / timebase.denom) * timebase.numer + (abs % timebase.denom) * timebase.numer / timebase.denom
+}
+
 struct Reading: Encodable {
     let time: UInt64
     let cpu: UInt64
@@ -82,7 +94,8 @@ struct Reading: Encodable {
         }
         time = DispatchTime.now().uptimeNanoseconds
         guard status == 0, Identity(pid) == identity else { return nil }
-        cpu = usage.ri_user_time + usage.ri_system_time
+        // proc_pid_rusage reports user/system CPU times in Mach absolute time units.
+        cpu = machToNanoseconds(usage.ri_user_time &+ usage.ri_system_time)
     }
 }
 

@@ -175,7 +175,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     func popoverWillClose(_ notification: Notification) { popupHost.close() }
     func popoverDidClose(_ notification: Notification) { popupHost.window = nil }
 
-    func windowWillClose(_ notification: Notification) { windowHost.close() }
+    func windowWillClose(_ notification: Notification) {
+        windowHost.close()
+        windowHost.window = nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let w = self.window, !w.isVisible, !self.windowHost.shown else { return }
+            w.contentViewController = nil
+            self.window = nil
+        }
+    }
     func windowWillMiniaturize(_ notification: Notification) { windowHost.setMinimizing(true) }
     func windowDidMiniaturize(_ notification: Notification) { windowHost.setMinimizing(true) }
     func windowDidDeminiaturize(_ notification: Notification) { windowHost.setMinimizing(false) }

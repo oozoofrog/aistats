@@ -34,15 +34,19 @@ public final class SystemSampler: @unchecked Sendable {
     /// Battery and disk change slowly and are the costliest reads (IOKit, volume queries).
     /// When > 0 they are re-read at most this often and reused in between.
     public var slowMetricsInterval: TimeInterval
+    /// Whether `readDisk` also queries `.volumeAvailableCapacityForImportantUsageKey` (CacheDelete/APFS XPC).
+    /// The menu bar app only displays and records `availableBytes`, so it disables this to save CPU.
+    public var includeImportantDiskUsage: Bool
     private var slowCache: (at: UInt64, disk: Snapshot.Disk?, battery: Snapshot.Battery?)?
     /// How many times disk and battery were actually read (the rest came from the cache).
     package private(set) var slowMetricReads = 0
     /// Metrics that failed during the current `sample()`.
     private var failed: [String] = []
 
-    public init(diskPath: String = "/", slowMetricsInterval: TimeInterval = 0) {
+    public init(diskPath: String = "/", slowMetricsInterval: TimeInterval = 0, includeImportantDiskUsage: Bool = true) {
         self.diskPath = diskPath
         self.slowMetricsInterval = slowMetricsInterval
+        self.includeImportantDiskUsage = includeImportantDiskUsage
     }
 
     /// Takes a priming reading, waits `interval`, and returns the second reading.
@@ -69,7 +73,8 @@ public final class SystemSampler: @unchecked Sendable {
         if slowMetricsInterval > 0, let c = slowCache, Double(now &- c.at) / 1e9 < slowMetricsInterval {
             disk = c.disk; battery = c.battery
         } else {
-            disk = Self.readDisk(at: diskPath); battery = sampleBattery()
+            disk = Self.readDisk(at: diskPath, includeImportantUsage: includeImportantDiskUsage)
+            battery = sampleBattery()
             slowCache = (now, disk, battery)
             slowMetricReads += 1
         }
@@ -201,12 +206,21 @@ public final class SystemSampler: @unchecked Sendable {
     // MARK: Disk
 
     static func readDisk(at diskPath: String) -> Snapshot.Disk? {
+        readDisk(at: diskPath, includeImportantUsage: true)
+    }
+
+    static func readDisk(at diskPath: String, includeImportantUsage: Bool) -> Snapshot.Disk? {
         var fs = statfs()
         guard statfs(diskPath, &fs) == 0 else { return nil }
         let block = UInt64(fs.f_bsize)
-        let url = URL(fileURLWithPath: diskPath)
-        let important = (try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
-            .volumeAvailableCapacityForImportantUsage
+        let important: Int64?
+        if includeImportantUsage {
+            let url = URL(fileURLWithPath: diskPath)
+            important = (try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+                .volumeAvailableCapacityForImportantUsage
+        } else {
+            important = nil
+        }
         let mount = withUnsafePointer(to: fs.f_mntonname) {
             $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
         }

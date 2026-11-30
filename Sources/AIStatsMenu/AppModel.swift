@@ -65,13 +65,13 @@ final class AppModel {
         var messageDetail: String?
     }
 
-    private let sampler = SystemSampler(slowMetricsInterval: AppModel.slowMetricsInterval)
+    private let sampler = SystemSampler(slowMetricsInterval: AppModel.slowMetricsInterval, includeImportantDiskUsage: false)
     private let history: HistoryStore
     private let activity: ActivityStore
-    private let samplerQueue = DispatchQueue(label: "aistats.sampler", qos: .utility)
-    private let storeQueue = DispatchQueue(label: "aistats.store", qos: .utility)
-    private let registrationQueue = DispatchQueue(label: "aistats.registration", qos: .userInitiated, attributes: .concurrent)
-    private let loginItemQueue = DispatchQueue(label: "aistats.loginItem", qos: .userInitiated)
+    private let samplerQueue = DispatchQueue(label: "aistats.sampler", qos: .utility, autoreleaseFrequency: .workItem)
+    private let storeQueue = DispatchQueue(label: "aistats.store", qos: .utility, autoreleaseFrequency: .workItem)
+    private let registrationQueue = DispatchQueue(label: "aistats.registration", qos: .userInitiated, attributes: .concurrent, autoreleaseFrequency: .workItem)
+    private let loginItemQueue = DispatchQueue(label: "aistats.loginItem", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private let activityPoll = ActivityPoll()
     private let crossings = OriginCrossings()
     private let processGate: ProcessGeneration
