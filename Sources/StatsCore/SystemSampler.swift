@@ -258,9 +258,9 @@ public final class SystemSampler: @unchecked Sendable {
                 guard messageLength > 0 else { break }
                 if Int32(header.ifm_type) == RTM_IFINFO2, offset + MemoryLayout<if_msghdr2>.size <= length {
                     let h2 = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
-                    var nameBuffer = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
-                    if if_indextoname(UInt32(h2.ifm_index), &nameBuffer) != nil {
-                        let name = String(cString: nameBuffer)
+                    let end = min(offset + messageLength, length)
+                    if let name = linkName(raw, at: offset + MemoryLayout<if_msghdr2>.size, end: end, addrs: h2.ifm_addrs)
+                        ?? indexName(h2.ifm_index) {
                         if name.hasPrefix("en") || name.hasPrefix("pdp_ip") {
                             rx &+= h2.ifm_data.ifi_ibytes
                             tx &+= h2.ifm_data.ifi_obytes
@@ -272,6 +272,23 @@ public final class SystemSampler: @unchecked Sendable {
             }
         }
         return (rx, tx, names.sorted())
+    }
+
+    /// The interface name from the link-layer address that follows an `RTM_IFINFO2` header.
+    /// `if_indextoname` would cost a full interface-list sysctl per interface.
+    static func linkName(_ raw: UnsafeRawBufferPointer, at start: Int, end: Int, addrs: Int32) -> String? {
+        let nameOffset = MemoryLayout<sockaddr_dl>.offset(of: \.sdl_data)!
+        guard addrs & RTA_IFP != 0, start + nameOffset <= end else { return nil }
+        let dl = raw.loadUnaligned(fromByteOffset: start, as: sockaddr_dl.self)
+        let count = Int(dl.sdl_nlen)
+        guard Int32(dl.sdl_family) == AF_LINK, count > 0, count <= Int(IF_NAMESIZE),
+              start + nameOffset + count <= min(end, start + Int(dl.sdl_len)) else { return nil }
+        return String(decoding: UnsafeRawBufferPointer(rebasing: raw[(start + nameOffset)..<(start + nameOffset + count)]), as: UTF8.self)
+    }
+
+    private static func indexName(_ index: UInt16) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
+        return if_indextoname(UInt32(index), &buffer).map { _ in String(cString: buffer) }
     }
 
     private func sampleNetwork(elapsed: Double) -> Snapshot.Network {

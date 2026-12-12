@@ -84,7 +84,7 @@ enum Artwork: Equatable {
                 path.move(to: CGPoint(x: 0, y: y))
                 path.addLine(to: CGPoint(x: size.width, y: y))
             }
-            stroke(context, path, color: Ink.cyan.cgColor, alpha: FX.gridAlpha, width: S.gridStroke)
+            stroke(context, path, color: Ink.blue.cgColor, alpha: FX.gridAlpha, width: S.gridStroke)
         case .scanlines:
             var path = Path()
             for y in stride(from: S.scanlineStroke / 2, through: size.height, by: S.scanlineStep) {
@@ -258,11 +258,11 @@ enum Artwork: Equatable {
             if alpha < 1 {
                 guard alpha > 0 else { continue }
                 let newArea = polygon([start, end, CGPoint(x: end.x, y: rect.maxY), CGPoint(x: start.x, y: rect.maxY)])
-                fill(context, newArea, color: Ink.cyan.cgColor, alpha: FX.chartAreaAlpha * alpha)
+                fill(context, newArea, color: Ink.magenta.cgColor, alpha: FX.chartAreaAlpha * alpha)
                 var edge = Path()
                 edge.move(to: start)
                 edge.addLine(to: end)
-                stroke(context, edge, color: Ink.cyan.cgColor, alpha: alpha, width: width)
+                stroke(context, edge, color: Ink.magenta.cgColor, alpha: alpha, width: width)
                 continue
             }
             if tail != start {
@@ -281,16 +281,16 @@ enum Artwork: Equatable {
         if let tail {
             area.addLine(to: CGPoint(x: tail.x, y: rect.maxY))
             area.closeSubpath()
-            fill(context, area, color: Ink.cyan.cgColor, alpha: FX.chartAreaAlpha)
+            fill(context, area, color: Ink.magenta.cgColor, alpha: FX.chartAreaAlpha)
             if glow {
                 context.setShadow(offset: .zero, blur: FX.chartGlowRadius,
-                                  color: Ink.cyan.cgColor.copy(alpha: FX.chartGlowAlpha))
+                                  color: Ink.magenta.cgColor.copy(alpha: FX.chartGlowAlpha))
             }
-            stroke(context, trace, color: Ink.cyan.cgColor, width: width)
+            stroke(context, trace, color: Ink.magenta.cgColor, width: width)
         } else if let point = points.leadingDot {
             let center = position(point)
             let dot = CGRect(x: center.x - width / 2, y: center.y - width / 2, width: width, height: width)
-            fill(context, Path(ellipseIn: dot), color: Ink.cyan.cgColor, alpha: point.alpha)
+            fill(context, Path(ellipseIn: dot), color: Ink.magenta.cgColor, alpha: point.alpha)
         }
     }
 
@@ -469,9 +469,9 @@ enum PanelButtonKind {
 
     var background: Ink {
         switch self {
-        case .primary: return .cyan
+        case .primary: return .yellow
         case .secondary: return .surface
-        case .destructive: return .amber
+        case .destructive: return .danger
         }
     }
 }

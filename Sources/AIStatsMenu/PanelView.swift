@@ -142,8 +142,12 @@ struct PanelView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: S.xs) {
-            instrument("AISTATS", role: .wordmark, color: .cyan)
+            instrument("AISTATS", role: .wordmark, color: .ground)
                 .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, S.lg)
+                .padding(.vertical, S.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background { Chamfer(cut: S.cardChamfer).fill(Ink.yellow.color) }
             heading("// SYSTEM", "시스템")
         }
         .padding(.horizontal, S.panelInset)
@@ -303,7 +307,7 @@ struct PanelView: View {
             if metric.available, metric.reading.hasSuffix("%") {
                 (Text(metric.reading.dropLast()).font(Theme.TypeRole.cpu.font)
                  + Text("%").font(Theme.TypeRole.percent.font))
-                    .foregroundStyle(Ink.cyan.color)
+                    .foregroundStyle(Ink.yellow.color)
             } else {
                 Text(metric.reading).font(Theme.TypeRole.reading.font)
                     .foregroundStyle(content.theme.detail)
@@ -766,13 +770,13 @@ private struct AgentRowView: View {
             case .notInstalled?:
                 button("연결", kind: .primary) { content.perform(.connect, target) }
             case .installed?:
-                button("연결 해제") { content.perform(.disconnect, target) }
+                button("연결 해제", kind: .destructive) { content.perform(.disconnect, target) }
             case .pathUpdateNeeded?:
                 HStack(spacing: S.xxs) {
                     button("다시 연결", kind: .primary, help: "등록된 경로가 이 앱의 aistats와 다릅니다") {
                         content.perform(.connect, target)
                     }
-                    button("연결 해제") { content.perform(.disconnect, target) }
+                    button("연결 해제", kind: .destructive) { content.perform(.disconnect, target) }
                 }
             case .checkFailed?:
                 button("다시 확인", action: content.refreshRegistrations)

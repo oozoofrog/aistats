@@ -36,8 +36,9 @@ struct Theme {
     var boundary: CGFloat { options.increaseContrast ? Size.contrastStroke : Size.baseStroke }
 
     enum Ink: UInt32, CaseIterable {
-        case ground = 0x07060D, surface = 0x0E0C1A, cyan = 0x00F0FF, amber = 0xFFB000
-        case green = 0x39FF88, magenta = 0xFF2A6D, text = 0xE8E6F5, muted = 0x9A97B8, track = 0x1E1A35
+        case ground = 0x090A15, surface = 0x111631, cyan = 0x35F6FF, amber = 0xFFB000
+        case green = 0x39FFAA, magenta = 0xFF63BF, text = 0xE2E6FF, muted = 0xB5C1E3, track = 0x353761
+        case yellow = 0xFCEE09, danger = 0xFF858A, blue = 0x607FFF
         static let focus = Self.text
         var rgb: RGB { RGB(hex: rawValue) }
         var color: Color { rgb.color }

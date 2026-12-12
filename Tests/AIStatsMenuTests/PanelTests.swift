@@ -219,7 +219,7 @@ import Testing
         let b = luminance(second)
         return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
-    for ink in [Ink.text, .muted, .magenta, .cyan, .amber, .green] {
+    for ink in [Ink.text, .muted, .magenta, .cyan, .amber, .green, .yellow, .danger] {
         #expect(ratio(ink, .ground) >= 4.5)
         #expect(ratio(ink, .surface) >= 4.5)
     }
@@ -341,4 +341,22 @@ func toolLabelsMatchBaseline(input: (tool: String, detail: String?, label: Strin
     #expect(AppModel.target(of: session) == .antigravity)
     session.client = "cursor"
     #expect(AppModel.target(of: session) == .cursor)
+}
+
+@Test func menuBarReadingsChangeAtMostEveryTitleInterval() {
+    let calm = StatusGlyphs(activity: false, warning: false)
+    let busy = StatusGlyphs(activity: true, warning: false)
+    func status(_ title: String, _ glyphs: StatusGlyphs = calm) -> StatusPresentation {
+        StatusPresentation(title: title, tooltip: "AIStats", glyphs: glyphs)
+    }
+    let shown = status("CPU 10%  MEM 50%")
+    // The first readings replace the placeholder at once.
+    #expect(shown.holdingTitle(of: status(StatusPresentation.placeholder), writtenAt: 0, now: 0.1) == shown)
+    #expect(shown.holdingTitle(of: nil, writtenAt: nil, now: 0) == shown)
+    // The next sample, 2 s later, keeps the shown readings; the glyph change still goes through.
+    #expect(status("CPU 12%  MEM 50%").holdingTitle(of: shown, writtenAt: 100, now: 102) == shown)
+    #expect(status("CPU 12%  MEM 50%", busy).holdingTitle(of: shown, writtenAt: 100, now: 102) == status("CPU 10%  MEM 50%", busy))
+    // A sample about 4 s after the last write shows its readings, even if the timer fired a little early or late.
+    #expect(status("CPU 12%  MEM 50%").holdingTitle(of: shown, writtenAt: 100, now: 103.5) == status("CPU 12%  MEM 50%"))
+    #expect(status("CPU 12%  MEM 50%").holdingTitle(of: shown, writtenAt: 100, now: 104.5) == status("CPU 12%  MEM 50%"))
 }

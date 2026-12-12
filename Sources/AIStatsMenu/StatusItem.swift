@@ -1,16 +1,36 @@
 import AppKit
 
 struct StatusPresentation: Equatable {
+    static let placeholder = "AIStats"
+    /// The menu bar text changes at most this often. Each change costs AppKit a redraw and a replicant snapshot,
+    /// most of the app's idle CPU at the 2 s sample rate. Glyphs and the tooltip still change at once.
+    static let titleInterval: TimeInterval = 4
+
     let title: String
     let tooltip: String
     let glyphs: StatusGlyphs
 
+    init(title: String, tooltip: String, glyphs: StatusGlyphs) {
+        self.title = title
+        self.tooltip = tooltip
+        self.glyphs = glyphs
+    }
+
     @MainActor
     init(model: AppModel) {
         let screen = model.screen
-        title = screen.sample.map(AppModel.title(for:)) ?? "AIStats"
+        title = screen.sample.map(AppModel.title(for:)) ?? Self.placeholder
         tooltip = screen.agents.isEmpty ? "AIStats" : "AIStats · 에이전트 \(screen.agents.count)개 연결됨"
         glyphs = StatusGlyphs(activity: model.agentActiveRecently, warning: model.hasWarning)
+    }
+
+    /// Keeps the shown readings until `titleInterval` has passed since they were written (`written`, system uptime).
+    /// Half a refresh of slack lets the sample that lands about `titleInterval` later through despite timer jitter.
+    /// The first readings replace the placeholder at once.
+    func holdingTitle(of last: Self?, writtenAt written: TimeInterval?, now: TimeInterval) -> Self {
+        guard let last, let written, title != last.title, last.title != Self.placeholder, title != Self.placeholder,
+              now - written < Self.titleInterval - AppModel.refreshInterval / 2 else { return self }
+        return Self(title: last.title, tooltip: tooltip, glyphs: glyphs)
     }
 
     @MainActor
@@ -28,7 +48,7 @@ struct StatusPresentation: Equatable {
             PanelTrace.event("Status write", "", "tooltip")
         }
         if title != last?.title || glyphs != last?.glyphs {
-            let labels = title == "AIStats" ? [title] : ["AIStats", title]
+            let labels = title == Self.placeholder ? [title] : ["AIStats", title]
             button.setAccessibilityLabel((labels + glyphs.descriptions).joined(separator: " · "))
             PanelTrace.event("Status write", "", "accessibility")
         }

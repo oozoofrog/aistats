@@ -144,6 +144,37 @@ private func point(_ secondsAgo: Double, cpu: Double, mem: Double = 50, disk: UI
         #expect((s.topProcesses ?? []).contains { $0.pid == ProcessInfo.processInfo.processIdentifier })
     }
 
+    /// The name read from each message's link address matches `if_indextoname` for every interface.
+    @Test func linkNamesMatchInterfaceIndex() throws {
+        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
+        var length = 0
+        try #require(sysctl(&mib, u_int(mib.count), nil, &length, nil, 0) == 0)
+        var buffer = [UInt8](repeating: 0, count: length + 4096)
+        length = buffer.count
+        try #require(sysctl(&mib, u_int(mib.count), &buffer, &length, nil, 0) == 0)
+        var checked = 0
+        buffer.withUnsafeBytes { raw in
+            var offset = 0
+            while offset + MemoryLayout<if_msghdr>.size <= length {
+                let header = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr.self)
+                guard header.ifm_msglen > 0 else { break }
+                if Int32(header.ifm_type) == RTM_IFINFO2 {
+                    let h2 = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
+                    var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
+                    if if_indextoname(UInt32(h2.ifm_index), &name) != nil {
+                        let parsed = SystemSampler.linkName(raw, at: offset + MemoryLayout<if_msghdr2>.size,
+                                                            end: offset + Int(header.ifm_msglen), addrs: h2.ifm_addrs)
+                        #expect(parsed == String(cString: name))
+                        checked += 1
+                    }
+                }
+                offset += Int(header.ifm_msglen)
+            }
+        }
+        #expect(checked > 0)
+        #expect(SystemSampler.readNetworkCounters(buffer: &buffer) != nil)
+    }
+
     @Test func firstSampleHasNoInterval() {
         #expect(SystemSampler().sample().sampleIntervalSeconds == 0)
     }

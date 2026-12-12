@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private let popover = NSPopover()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var statusPresentation: StatusPresentation?
+    private var statusTitleWritten: TimeInterval?
     private var window: NSWindow?
     private var dialog: ConfirmationDialog?
     private var observers = Set<AnyCancellable>()
@@ -142,8 +143,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private func updateButton() {
         guard let button = statusItem.button else { return }
+        let now = ProcessInfo.processInfo.systemUptime
         let next = StatusPresentation(model: model)
+            .holdingTitle(of: statusPresentation, writtenAt: statusTitleWritten, now: now)
         guard next != statusPresentation else { return }
+        if next.title != statusPresentation?.title { statusTitleWritten = now }
         next.apply(to: button, after: statusPresentation)
         statusPresentation = next
     }
