@@ -4,7 +4,7 @@
 
 Free · MIT License · **100% local** (zero network calls, zero telemetry, zero cloud accounts) · Apple Silicon & Intel Universal (`macOS 14+`)
 
-> **Language note:** The CLI and MCP server (`aistats`) are 100% English. The menu bar app UI is currently Korean in `v0.5.1`; English and multilingual UI support is planned for an upcoming release.
+> **Language note:** The CLI and MCP server (`aistats`) are 100% English. The menu bar app UI is currently Korean in `v0.5.2`; English and multilingual UI support is planned for an upcoming release.
 
 <p align="center">
   <img src="docs/assets/aistats-demo.gif" alt="AIStats CRT power on/off, Mac internal hardware anatomy, and sequential CPU, GPU, MEM, DISK, and NET spark cascade" width="380">
@@ -21,7 +21,7 @@ aistats install claude-code   # or codex, antigravity, claude-desktop, cursor, a
 ```
 
 Or download the Apple-notarized Universal DMG directly:
-- **[Download AIStats-0.5.1-universal.dmg](https://github.com/oozoofrog/aistats/releases/download/v0.5.1/AIStats-0.5.1-universal.dmg)** (Developer ID signed + notarized + stapled)
+- **[Download AIStats-0.5.2-universal.dmg](https://github.com/oozoofrog/aistats/releases/download/v0.5.2/AIStats-0.5.2-universal.dmg)** (Developer ID signed + notarized + stapled)
 - **[Landing Page](https://oozoofrog.dev/aistats/)**
 
 ## What makes AIStats different
@@ -30,6 +30,7 @@ Or download the Apple-notarized Universal DMG directly:
 - **1px pixel-art Cyberpunk menu bar HUD:** Integer-grid bitmap glyphs, mini vertical strain gauge, and 5 toggleable metrics (`CPU`, `GPU`, `MEM`, `DISK`, `NET`; turning all 5 off switches to a live 16×16 Cyberdeck chip icon). Monochrome template in normal states; selective color break (cyan agent pulse, amber/crimson inverted alert badges with pixel sparks) on pressure or overload.
 - **Unified Kiroshi 3-tab Process module (`SCAN` / `TRACE` / `ORPHAN`):** Links `#1` CPU/MEM culprit processes directly to hardware overload badges (`⚡원인`), traces per-agent process trees in a single-axis vertical view with a Kiroshi node inspector and clamped `ThresholdStepper` alerts, and keeps orphaned background processes always visible in a dedicated danger card with safe SIGTERM confirmation.
 - **CRT power on/off & Lo-Fi Analog Synth × Cyberpunk SFX:** Interruptible CRT beam ignition/collapse transition (bypassed under macOS Reduce Motion) paired with zero-idle-CPU stereo procedural audio (4-pole ladder filter, detuned analog saw/sub, tape saturation, dark dub chamber; toggleable on/off).
+- **Smooth even at 100% CPU saturation:** Exposed panels hold a latency-critical activity lease, decouple fast `CPU/GPU/MEM/DISK/NET` telemetry (`.userInitiated`) from heavy process-table scans (`HighLoadPolicy` adaptive 2s/4s/6s backoff with single-flight coalescing), and automatically shed non-essential ambient loops (`grid`, `shimmer`, `chartScan`) at `>= 95%` CPU (with `88%` exit hysteresis) while keeping CRT transitions, overload sparks, and interactive controls responsive.
 - **MCP server built for agent token budgets (`aistats`):** Every MCP response stays under **4 KiB**, supports `since` delta cursors to avoid repeated payloads, tracks per-agent process trees and orphaned background processes, and replaces shell `sleep` loops with `wait_for`.
 
 <p align="center">

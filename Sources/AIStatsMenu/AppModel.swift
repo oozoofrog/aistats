@@ -90,17 +90,107 @@ final class AppModel {
         var messageDetail: String?
     }
 
-    private let sampler = SystemSampler(slowMetricsInterval: AppModel.slowMetricsInterval, includeImportantDiskUsage: false)
+    /// What a heavy process scan needs; built on the main thread, read on the process queue.
+    struct ProcessScanRequest: Sendable {
+        let generation: UInt64
+        let sessions: [ActivityStore.Presence]
+        let rule: OriginAlertRule?
+        let home: URL
+    }
+
+    struct ProcessScanResult: Sendable {
+        /// False when the scan only primed per-process CPU counters, or the Host closed during the scan.
+        var fresh = false
+        var top: [ProcessUsage] = []
+        var tree: ProcessTree?
+        var orphans: OrphanReport?
+        var alerts: [AgentSessions.Busy] = []
+    }
+
+    /// The two sampling lanes. The fast lane reads CPU/GPU/MEM/DISK/NET only and never touches the process
+    /// table; the heavy lane enumerates processes, builds the origin tree, orphan report and alert crossings.
+    /// Each lane owns its own `SystemSampler` (not thread-safe) and runs on its own serial queue.
+    struct SamplingLanes: Sendable {
+        let fast: @Sendable () -> Snapshot
+        let processes: @Sendable (ProcessScanRequest) -> ProcessScanResult
+
+        init(fast: @escaping @Sendable () -> Snapshot,
+             processes: @escaping @Sendable (ProcessScanRequest) -> ProcessScanResult) {
+            self.fast = fast
+            self.processes = processes
+        }
+
+        fileprivate static func live(gate: ProcessGeneration, orphanPoll: OrphanPoll) -> SamplingLanes {
+            let sampler = SystemSampler(slowMetricsInterval: AppModel.slowMetricsInterval, includeImportantDiskUsage: false)
+            // Its system metrics are discarded: cache disk and battery for good so the scan pays only for the
+            // process table plus the cheap host counters.
+            let processSampler = SystemSampler(slowMetricsInterval: .greatestFiniteMagnitude, includeImportantDiskUsage: false)
+            let crossings = OriginCrossings()
+            return SamplingLanes(fast: {
+                let before = sampler.slowMetricReads
+                let snapshot = sampler.sample(includeProcesses: false)
+                if sampler.slowMetricReads != before { PanelTrace.marker("slow-sample") }
+                return snapshot
+            }, processes: { request in
+                Self.scanProcesses(request, sampler: processSampler, gate: gate, crossings: crossings, orphanPoll: orphanPoll)
+            })
+        }
+
+        private static func scanProcesses(_ request: ProcessScanRequest, sampler: SystemSampler, gate: ProcessGeneration,
+                                          crossings: OriginCrossings, orphanPoll: OrphanPoll) -> ProcessScanResult {
+            let generation = request.generation
+            var entries: [Proc.Entry] = []
+            let snapshot = sampler.sample { _ in
+                gate.enumerate(generation) {
+                    entries = Proc.currentUserTable() ?? []
+                    return entries.map(\.pid)
+                }
+            }
+            let processes = snapshot.topProcesses ?? []
+            var result = ProcessScanResult()
+            result.fresh = sampler.processCPUIsFresh && gate.allows(generation)
+            let crossed = crossings.crossed(processes: result.fresh ? processes : [], rule: request.rule, generation: generation)
+            guard result.fresh else { return result }
+            result.top = sampler.topProcesses(sortedBy: .cpu, limit: 3, from: processes, includeParent: false)
+            result.tree = ProcessTree(entries: entries, processes: processes, sessions: request.sessions, at: snapshot.timestamp)
+            if !entries.isEmpty, orphanPoll.due() {
+                result.orphans = OrphanReport.collect(home: request.home, presences: request.sessions, table: entries,
+                                                      now: snapshot.timestamp)
+            }
+            if !crossed.isEmpty, let rule = request.rule {
+                let origins = OriginSnapshot(processes: processes, entries: entries, sessions: request.sessions)
+                result.alerts = crossed.compactMap { origins.explain($0, metric: rule.metric) }
+            }
+            return result
+        }
+    }
+
+    nonisolated static let historyBacklogLimit = 30
+
+    private let lanes: SamplingLanes
     private let history: HistoryStore
     private let activity: ActivityStore
+    /// Fast lane. Work items carry their own QoS: user-initiated while a Host is exposed, utility when hidden.
     private let samplerQueue = DispatchQueue(label: "aistats.sampler", qos: .utility, autoreleaseFrequency: .workItem)
+    /// Heavy lane: process enumeration, origin tree, orphans and alert crossings. Runs only while exposed.
+    private let processQueue = DispatchQueue(label: "aistats.processes", qos: .utility, autoreleaseFrequency: .workItem)
     private let storeQueue = DispatchQueue(label: "aistats.store", qos: .utility, autoreleaseFrequency: .workItem)
     private let registrationQueue = DispatchQueue(label: "aistats.registration", qos: .userInitiated, attributes: .concurrent, autoreleaseFrequency: .workItem)
     private let loginItemQueue = DispatchQueue(label: "aistats.loginItem", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private let activityPoll = ActivityPoll()
-    private let crossings = OriginCrossings()
     private let processGate: ProcessGeneration
-    private let orphanPoll = OrphanPoll()
+    private let orphanPoll: OrphanPoll
+    private let activityLease: ActivityLease
+    private var activityToken: NSObjectProtocol?
+    // Single-flight state for the background lanes; main-thread only.
+    private var fastInFlight = false
+    private var fastPending = false
+    private var processInFlight = false
+    private var processRescan = false
+    private var scanPolicy = HighLoadPolicy()
+    private var activityInFlight = false
+    private var historyBacklog: [HistoryPoint] = []
+    private var historyWriting = false
     private let termination: OrphanTermination.System
     private let launchAtLogin: LaunchAtLoginOperations
     /// Called when the first Host becomes exposed (true) or the last one stops being exposed (false).
@@ -117,12 +207,20 @@ final class AppModel {
     func setExposed(_ id: String, exposed: Bool) -> Bool {
         switch processGate.setExposed(id, exposed) {
         case .first:
+            if activityToken == nil { activityToken = activityLease.acquire() }
+            scanPolicy.reset()
+            if processInFlight { processRescan = true }
             exposureChanged?(true)
             refreshLaunchAtLogin()
             refreshRegistrations()
             refresh()
             return true
         case .last:
+            if let token = activityToken {
+                activityToken = nil
+                activityLease.release(token)
+            }
+            processRescan = false
             exposureChanged?(false)
             orphanPoll.reset()
             if !screen.topProcesses.isEmpty || screen.tree != nil || screen.orphans != nil {
@@ -144,8 +242,13 @@ final class AppModel {
 
     init(directory: URL = AIStatsPaths.home, registration: RegistrationOperations? = nil,
          processGate: ProcessGeneration = ProcessGeneration(), termination: OrphanTermination.System? = nil,
-         launchAtLogin: LaunchAtLoginOperations = .live, defaults: UserDefaults = .standard) {
+         launchAtLogin: LaunchAtLoginOperations = .live, defaults: UserDefaults = .standard,
+         lanes: SamplingLanes? = nil, activityLease: ActivityLease = .live) {
         self.defaults = defaults
+        self.activityLease = activityLease
+        let orphanPoll = OrphanPoll()
+        self.orphanPoll = orphanPoll
+        self.lanes = lanes ?? .live(gate: processGate, orphanPoll: orphanPoll)
         screen.menuBarOptions = .load(from: defaults)
         screen.soundEnabled = CyberSoundPlayer.loadEnabled(from: defaults)
         history = HistoryStore(directory: directory)
@@ -177,63 +280,102 @@ final class AppModel {
         self.timer = timer
     }
 
-    deinit { timer?.invalidate() }
+    deinit {
+        timer?.invalidate()
+        if let activityToken { activityLease.release(activityToken) }
+    }
 
     private func point(_ value: Double) -> CPUPoint {
         pointID += 1
         return CPUPoint(id: pointID, value: value)
     }
 
+    /// One timer tick. Each background lane is single-flight, so when a pass slows down under 100 % CPU the
+    /// 2 s ticks coalesce instead of piling closures onto the queues.
     func refresh() {
-        let generation = processGate.ticket()
-        let sessions = screen.agents
-        let rule = OriginAlertRule.current()
-        let home = history.directory
-        samplerQueue.async { [weak self, sampler, processGate, crossings, orphanPoll] in
-            let before = sampler.slowMetricReads
-            var entries: [Proc.Entry] = []
-            var snapshot = sampler.sample { _ in
-                processGate.enumerate(generation) {
-                    entries = Proc.currentUserTable() ?? []
-                    return entries.map(\.pid)
-                }
-            }
-            if sampler.slowMetricReads != before { PanelTrace.marker("slow-sample") }
-            let top = sampler.processCPUIsFresh
-                ? sampler.topProcesses(sortedBy: .cpu, limit: 3, from: snapshot.topProcesses ?? [], includeParent: false) : []
-            var tree: ProcessTree?
-            var orphans: OrphanReport?
-            var alerts: [AgentSessions.Busy] = []
-            let processes = snapshot.topProcesses ?? []
-            let fresh = sampler.processCPUIsFresh && processGate.allows(generation)
-            let crossed = crossings.crossed(processes: fresh ? processes : [], rule: rule, generation: generation)
-            if fresh {
-                tree = ProcessTree(entries: entries, processes: processes, sessions: sessions, at: snapshot.timestamp)
-                if !entries.isEmpty, orphanPoll.due() {
-                    orphans = OrphanReport.collect(home: home, presences: sessions, table: entries, now: snapshot.timestamp)
-                }
-                if !crossed.isEmpty, let rule {
-                    let origins = OriginSnapshot(processes: processes, entries: entries, sessions: sessions)
-                    alerts = crossed.compactMap { origins.explain($0, metric: rule.metric) }
-                }
-            }
-            snapshot.topProcesses = nil
+        refreshTelemetry()
+        refreshProcesses()
+        refreshActivity()
+    }
+
+    /// Fast lane: system metrics, sparklines and the menu bar. One pass in flight plus one coalesced follow-up.
+    private func refreshTelemetry() {
+        guard !fastInFlight else {
+            fastPending = true
+            return
+        }
+        fastInFlight = true
+        // An exposed Host is the user waiting on the panel: don't let a background compile starve its updates.
+        let qos: DispatchQoS = processGate.ticket() != nil ? .userInitiated : .utility
+        samplerQueue.async(qos: qos, flags: .enforceQoS) { [weak self, lanes] in
+            let snapshot = lanes.fast()
             DispatchQueue.main.async {
                 guard let self else { return }
-                if fresh && processGate.allows(generation) {
-                    self.screen.tree = tree
-                    if let orphans { self.screen.orphans = orphans }
-                    if !alerts.isEmpty, let rule { self.notify(alerts, rule: rule, generation: generation) }
+                self.fastInFlight = false
+                self.apply(snapshot: snapshot)
+                if self.fastPending {
+                    self.fastPending = false
+                    self.refreshTelemetry()
                 }
-                self.apply(snapshot: snapshot, top: top, generation: generation)
             }
         }
-        storeQueue.async { [weak self, activity, activityPoll] in
-            guard activityPoll.due(token: activity.changeToken(), recheck: Self.agentRecheckInterval) else { return }
-            let agents = activity.connectedAgents()
-            let calls = Array(activity.recentCalls(limit: Self.visibleCallLimit).reversed())
+    }
+
+    private var currentCPUPercent: Double? {
+        guard let sample = screen.sample, sample.isAvailable("cpu") else { return nil }
+        return sample.cpu.usagePercent
+    }
+
+    /// Heavy lane: only while a Host is exposed, never two scans at once, spaced by `HighLoadPolicy`.
+    private func refreshProcesses() {
+        guard let generation = processGate.ticket(), !processInFlight else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard scanPolicy.isDue(at: now, cpuPercent: currentCPUPercent) else { return }
+        scanPolicy.began(at: now)
+        processInFlight = true
+        let request = ProcessScanRequest(generation: generation, sessions: screen.agents,
+                                         rule: OriginAlertRule.current(), home: history.directory)
+        processQueue.async { [weak self, lanes] in
+            let started = DispatchTime.now().uptimeNanoseconds
+            let result = lanes.processes(request)
+            let duration = Double(DispatchTime.now().uptimeNanoseconds &- started) / 1e9
             DispatchQueue.main.async {
-                guard let self, self.screen.agents != agents || self.screen.recentCalls != calls else { return }
+                self?.finishProcessScan(result, request: request, duration: duration)
+            }
+        }
+    }
+
+    private func finishProcessScan(_ result: ProcessScanResult, request: ProcessScanRequest, duration: TimeInterval) {
+        processInFlight = false
+        scanPolicy.finished(duration: duration)
+        if result.fresh, processGate.allows(request.generation) {
+            screen.tree = result.tree
+            if let orphans = result.orphans { screen.orphans = orphans }
+            if !result.top.isEmpty { screen.topProcesses = result.top }
+            if !result.alerts.isEmpty, let rule = request.rule {
+                notify(result.alerts, rule: rule, generation: request.generation)
+            }
+            publishScreen()
+        }
+        // A Host was exposed again while a stale scan ran: scan for the new generation now.
+        if processRescan {
+            processRescan = false
+            refreshProcesses()
+        }
+    }
+
+    /// Agent presence and recent calls. Skips the tick while the previous read is still on the store queue.
+    private func refreshActivity() {
+        guard !activityInFlight else { return }
+        activityInFlight = true
+        storeQueue.async { [weak self, activity, activityPoll] in
+            let due = activityPoll.due(token: activity.changeToken(), recheck: Self.agentRecheckInterval)
+            let agents = due ? activity.connectedAgents() : nil
+            let calls = due ? Array(activity.recentCalls(limit: Self.visibleCallLimit).reversed()) : []
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.activityInFlight = false
+                guard let agents, self.screen.agents != agents || self.screen.recentCalls != calls else { return }
                 let sessionsChanged = self.screen.agents != agents
                 self.screen.agents = agents
                 if sessionsChanged { self.sessionsChanged?() }
@@ -263,7 +405,7 @@ final class AppModel {
         }
     }
 
-    private func apply(snapshot: Snapshot, top: [ProcessUsage], generation: UInt64?) {
+    private func apply(snapshot: Snapshot) {
         guard snapshot.sampleIntervalSeconds > 0 else { return }
         let previousWarnings = activeWarnings
         let currentWarnings = PanelWarning.active(in: snapshot)
@@ -282,19 +424,45 @@ final class AppModel {
             screen.gpuHistory.append(point(gpu.usagePercent))
             if screen.gpuHistory.count > Self.sparklineLength { screen.gpuHistory.removeFirst() }
         }
-        if !top.isEmpty, processGate.allows(generation) { screen.topProcesses = top }
         PanelTrace.event("Sample published")
         publishScreen()
         statusUpdates.send()
+        recordHistory(HistoryPoint(snapshot: snapshot))
+    }
 
-        let point = HistoryPoint(snapshot: snapshot)
+    /// History writes: one batch on the store queue at a time; points that arrive meanwhile wait in a backlog
+    /// capped at `historyBacklogLimit` (oldest dropped), so a disk stall never queues unbounded closures.
+    private func recordHistory(_ point: HistoryPoint) {
+        historyBacklog.append(point)
+        if historyBacklog.count > Self.historyBacklogLimit {
+            historyBacklog.removeFirst(historyBacklog.count - Self.historyBacklogLimit)
+        }
+        if !historyWriting { writeHistory() }
+    }
+
+    private func writeHistory() {
+        guard !historyBacklog.isEmpty else { return }
+        let batch = historyBacklog
+        historyBacklog.removeAll()
+        historyWriting = true
         storeQueue.async { [weak self, history] in
             var message: String?
-            do { try history.record(point) } catch { message = "\(error)" }
+            for point in batch {
+                do {
+                    try history.record(point)
+                    message = nil
+                } catch {
+                    message = "\(error)"
+                }
+            }
             DispatchQueue.main.async { [message] in
-                guard let self, self.screen.recordingError != message else { return }
-                self.screen.recordingError = message
-                self.publishScreen()
+                guard let self else { return }
+                self.historyWriting = false
+                if self.screen.recordingError != message {
+                    self.screen.recordingError = message
+                    self.publishScreen()
+                }
+                self.writeHistory()
             }
         }
     }
