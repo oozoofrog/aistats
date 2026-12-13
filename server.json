@@ -2,21 +2,11 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.oozoofrog/aistats",
   "title": "AIStats",
-  "description": "Local macOS hardware monitor and token-budgeted MCP server (CPU, GPU, memory, process trees, simulators, orphan processes) for AI coding agents.",
+  "description": "Local macOS hardware monitor and <4 KiB MCP server for CPU, GPU, memory, process trees & orphans.",
   "version": "0.5.1",
-  "websiteUrl": "https://oozoofrog.github.io/aistats/",
+  "websiteUrl": "https://oozoofrog.dev/aistats/",
   "repository": {
     "url": "https://github.com/oozoofrog/aistats",
     "source": "github"
-  },
-  "packages": [
-    {
-      "registryType": "mcpb",
-      "identifier": "https://github.com/oozoofrog/aistats/releases/download/v0.5.1/AIStats-0.5.1-universal.dmg",
-      "version": "0.5.1",
-      "transport": {
-        "type": "stdio"
-      }
-    }
-  ]
+  }
 }
