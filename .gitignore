@@ -2,3 +2,6 @@
 dist/
 .DS_Store
 .swiftpm/
+xcuserdata/
+.design-env/
+_context/

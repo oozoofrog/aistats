@@ -15,8 +15,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private let popover = NSPopover()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var statusPresentation: StatusPresentation?
-    private var statusTitleWritten: TimeInterval?
+    private var statusReadingsWritten: TimeInterval?
     private var window: NSWindow?
+    private var allowImmediatePopoverClose = false
+    private var allowImmediateWindowClose = false
     private var dialog: ConfirmationDialog?
     private var observers = Set<AnyCancellable>()
     private var eventMonitor: Any?
@@ -50,9 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             button.setAccessibilityIdentifier("aistats.statusItem")
             button.setAccessibilityHelp("AIStats 팝오버를 열거나 닫습니다.")
             button.target = self
-            button.action = #selector(togglePopover)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.action = #selector(handleStatusItemClick)
             button.font = S.statusFont
-            button.imagePosition = .imageLeading
         }
         popover.behavior = .transient
         popover.animates = false
@@ -101,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         popupHost.settings(theme)
         windowHost.settings(theme)
         dialog?.settings(theme)
+        updateButton()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -144,18 +147,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private func updateButton() {
         guard let button = statusItem.button else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        let next = StatusPresentation(model: model)
-            .holdingTitle(of: statusPresentation, writtenAt: statusTitleWritten, now: now)
+        let next = StatusPresentation(model: model, increaseContrast: theme.options.increaseContrast)
+            .holdingTitle(of: statusPresentation, writtenAt: statusReadingsWritten, now: now)
         guard next != statusPresentation else { return }
-        if next.title != statusPresentation?.title { statusTitleWritten = now }
+        if next.readingSignature != statusPresentation?.readingSignature { statusReadingsWritten = now }
         next.apply(to: button, after: statusPresentation)
         statusPresentation = next
+    }
+
+    @objc private func handleStatusItemClick() {
+        guard let event = NSApp.currentEvent,
+              event.type == .rightMouseUp || (event.type == .leftMouseUp && event.modifierFlags.contains(.control)) else {
+            togglePopover()
+            return
+        }
+        guard dialog == nil, let button = statusItem.button else { return }
+        if popover.isShown {
+            allowImmediatePopoverClose = true
+            popover.performClose(nil)
+            allowImmediatePopoverClose = false
+        }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let options = model.menuBarOptions
+        func option(_ title: String, value: Any, selected: Bool) -> NSMenuItem {
+            let item = menu.addItem(withTitle: title, action: #selector(selectMenuOption(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = value
+            item.state = selected ? .on : .off
+            return item
+        }
+        menu.addItem(withTitle: "표시 방식", action: nil, keyEquivalent: "").isEnabled = false
+        for style in MenuBarStyle.allCases {
+            _ = option(style.label, value: style, selected: options.style == style)
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "표시 항목", action: nil, keyEquivalent: "").isEnabled = false
+        for metric in MenuBarMetric.allCases {
+            let item = option(metric.tag, value: metric, selected: options.metrics.contains(metric))
+            item.isEnabled = options.canToggle(metric)
+        }
+        menu.addItem(.separator())
+        let soundItem = menu.addItem(withTitle: "사운드 효과", action: #selector(toggleSoundEffects), keyEquivalent: "")
+        soundItem.target = self
+        soundItem.state = model.soundEnabled ? .on : .off
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "AIStats 열기", action: #selector(togglePopover), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
+    }
+
+    @objc private func selectMenuOption(_ sender: NSMenuItem) {
+        var options = model.menuBarOptions
+        if let style = sender.representedObject as? MenuBarStyle {
+            options.style = style
+        } else if let metric = sender.representedObject as? MenuBarMetric, options.canToggle(metric) {
+            options = options.toggling(metric)
+        }
+        model.setMenuBarOptions(options)
+    }
+
+    @objc private func toggleSoundEffects() {
+        model.setSoundEnabled(!model.soundEnabled)
     }
 
     @objc private func togglePopover() {
         guard let button = statusItem.button else { return }
         if popover.isShown {
-            popover.performClose(nil)
+            if popupHost.isClosingCRT {
+                popupHost.open(on: button.window?.screen ?? NSScreen.main)
+            } else if dialog == nil {
+                closePopoverWithCRT()
+            }
         } else {
             NSApp.activate(ignoringOtherApps: true)
             popupHost.open(on: button.window?.screen ?? NSScreen.main)
@@ -164,6 +227,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             attachPopoverWindow()
             popupHost.window?.makeKey()
         }
+    }
+
+    private func closePopoverWithCRT() {
+        guard !popupHost.isClosingCRT else { return }
+        popupHost.requestClose { [weak self] in
+            guard let self else { return }
+            self.allowImmediatePopoverClose = true
+            self.popover.performClose(nil)
+            self.allowImmediatePopoverClose = false
+        }
+    }
+
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        guard dialog == nil else { return false }
+        if allowImmediatePopoverClose || theme.options.reduceMotion || !popupHost.shown { return true }
+        closePopoverWithCRT()
+        return false
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard dialog == nil else { return false }
+        if allowImmediateWindowClose || theme.options.reduceMotion || !windowHost.shown { return true }
+        guard !windowHost.isClosingCRT else { return false }
+        windowHost.requestClose { [weak self, weak sender] in
+            guard let self, let sender else { return }
+            self.allowImmediateWindowClose = true
+            sender.close()
+            self.allowImmediateWindowClose = false
+        }
+        return false
     }
 
     private func attachPopoverWindow() {
@@ -209,7 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     /// One app-modal panel per action (ADR 0007). The consent runs its action only after an explicit confirmation.
     /// Focus returns to the initiating row or action if the Host remains open.
     private func present(_ consent: some Consent, from host: PanelHost) {
-        guard dialog == nil, host.isExposed else { return }
+        guard dialog == nil, host.isExposed, !host.isClosingCRT else { return }
         let modal = ConfirmationDialog(consent.dialog, theme: theme, screen: host.window?.screen)
         let presentation = host.presentation
         dialog = modal
@@ -236,7 +329,21 @@ MainActor.assumeIsolated {
             exit(1)
         }
     }
+    if arguments.count == 3, arguments[1] == "--render-demo" {
+        do {
+            try PanelFixtures.renderDemoFrames(to: URL(fileURLWithPath: arguments[2], isDirectory: true))
+            exit(0)
+        } catch {
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            exit(1)
+        }
+    }
     let app = NSApplication.shared
+    // Xcode hosts menu tests in the app. Don't start a second sampler or status item.
+    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+        app.run()
+        return
+    }
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)

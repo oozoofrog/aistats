@@ -69,9 +69,11 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     #expect(notFound.message?.contains("/Applications") == true)
 }
 
-@Test func liveLaunchAtLoginReportsUnsupportedOutsideAppBundle() {
-    #expect(!LaunchAtLoginOperations.supportsLoginItem)
-    #expect(LaunchAtLoginOperations.live.status() == .unsupported)
+@Test func liveLaunchAtLoginMatchesTestHost() {
+    // Xcode runs this suite inside AIStats.app. SwiftPM uses a standalone runner.
+    let hosted = Bundle.main.bundleIdentifier == "com.oozoofrog.aistats"
+    #expect(LaunchAtLoginOperations.supportsLoginItem == hosted)
+    #expect((LaunchAtLoginOperations.live.status() != .unsupported) == hosted)
 }
 
 @Test @MainActor func appModelTogglesAndRefreshesLaunchAtLoginState() async throws {

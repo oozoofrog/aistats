@@ -265,7 +265,7 @@ public struct ProcessTree: Sendable {
                 if group.count == 1 { render(children[pid] ?? [], prefix: prefix + (last ? "   " : "│  "), level: level + 1) }
             }
         }
-        for (title,pids) in [("에이전트", Array(roots)), ("호스트 앱", Array(hosts.keys)), ("출발점 불명", unknown)] {
+        for (title, pids) in [("Agents", Array(roots)), ("Host apps", Array(hosts.keys)), ("Unattributed", unknown)] {
             lines.append(title)
             render(pids, prefix: "", level: 0)
         }

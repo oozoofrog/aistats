@@ -165,7 +165,7 @@ struct QuietPeriod {
 }
 
 enum EffectID: Hashable {
-    case boot, grid, shimmer, hazard, warning, chartScan, chartChange
+    case boot, grid, shimmer, hazard, warning, chartScan, chartChange, gpuChartChange
     case segment(MetricID), reading(MetricID), busy(AgentTarget), result(AgentTarget)
 
     var traceName: String {
@@ -177,6 +177,7 @@ enum EffectID: Hashable {
         case .warning: return "warning"
         case .chartScan: return "chartScan"
         case .chartChange: return "chartChange"
+        case .gpuChartChange: return "gpuChartChange"
         case .segment(let metric): return "segment." + metric.rawValue
         case .reading(let metric): return "reading." + metric.rawValue
         case .busy(let target): return "busy." + target.rawValue
@@ -323,7 +324,7 @@ final class HostMotion {
     }
 
     private static let effectIDs: [EffectID] = {
-        let global: [EffectID] = [.boot, .grid, .shimmer, .hazard, .warning, .chartScan, .chartChange]
+        let global: [EffectID] = [.boot, .grid, .shimmer, .hazard, .warning, .chartScan, .chartChange, .gpuChartChange]
         let readings: [EffectID] = MetricID.allCases.flatMap { [.segment($0), .reading($0)] }
         let rows: [EffectID] = AgentTarget.allCases.flatMap { [.busy($0), .result($0)] }
         return global + readings + rows
@@ -411,7 +412,7 @@ final class HostMotion {
         }
 
         var nextLoops: Set<EffectID> = [.grid, .shimmer]
-        if next.screen.cpuHistory.count >= 2 { nextLoops.insert(.chartScan) }
+        if next.screen.cpuHistory.count >= 2 || next.screen.gpuHistory.count >= 2 { nextLoops.insert(.chartScan) }
         if !next.warnings.isEmpty { nextLoops.insert(.hazard) }
 
         for target in AgentTarget.allCases {
@@ -459,20 +460,25 @@ final class HostMotion {
             }
         }
 
-        if !shouldAnimate || next.screen.cpuHistory != previous?.screen.cpuHistory {
-            let points = PlotPoint.settled(next.screen.cpuHistory)
+        updateChart(.chartChange, next.screen.cpuHistory, previous?.screen.cpuHistory, animate: shouldAnimate)
+        updateChart(.gpuChartChange, next.screen.gpuHistory, previous?.screen.gpuHistory, animate: shouldAnimate)
+        clock.schedule()
+    }
+
+    private func updateChart(_ id: EffectID, _ history: [CPUPoint], _ previous: [CPUPoint]?, animate: Bool) {
+        if !animate || history != previous {
+            let points = PlotPoint.settled(history)
             let final = EffectFrame.plot(.settled(points))
-            if shouldAnimate, case .plot(let visible) = displayed(.chartChange), !points.isEmpty {
+            if animate, case .plot(let visible) = displayed(id), !points.isEmpty {
                 let transition = PlotTransition(from: Array(visible), to: points)
-                start(.chartChange, duration: Motion.transition, final: final) {
+                start(id, duration: Motion.transition, final: final) {
                     .plot(.transition(transition, MotionMath.ease($0 / Motion.transition)))
                 }
             } else {
-                shots[.chartChange] = nil
-                cells[.chartChange]?.set(final)
+                shots[id] = nil
+                cells[id]?.set(final)
             }
         }
-        clock.schedule()
     }
 
     private func start(_ id: EffectID, duration: Double, final: EffectFrame = .none,

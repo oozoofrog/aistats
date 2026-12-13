@@ -357,7 +357,7 @@ public final class MCPServer: @unchecked Sendable {
         [
             "name": "get_system_stats",
             "title": "System stats",
-            "description": "Read current CPU, pressure, swap, disk, network, battery and thermal measurements over 0.5 s and the five CPU leaders. For a slowdown verdict use diagnose_system.",
+            "description": "Read current CPU, GPU, pressure, swap, disk, network, battery and thermal measurements over 0.5 s and the five CPU leaders. For a slowdown verdict use diagnose_system.",
             "inputSchema": ["type": "object", "properties": ["since": ["type": "string", "description": "Return changes since this snapshot cursor."]]],
             "annotations": ["readOnlyHint": true, "openWorldHint": false],
         ],
@@ -1139,7 +1139,7 @@ public enum ProcessTable {
 /// Already-encoded JSON (from JSONEncoder) embedded as-is in a response.
 struct RawJSON { let data: Data }
 
-public enum AIStatsVersion { public static let current = "0.4.1" }
+public enum AIStatsVersion { public static let current = "0.5.0" }
 
 /// Serializes JSON-RPC messages. Unlike JSONSerialization it writes doubles in shortest form
 /// (34.7, not 34.700000000000003) and can embed `RawJSON`, which keeps responses small.

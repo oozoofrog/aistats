@@ -8,6 +8,8 @@ enum PanelFocus: Hashable {
     case action(AgentTarget, String)
     /// The `종료…` action of one orphan row, by pid and Start Token.
     case orphan(Int32, String)
+    case metric(MetricID)
+    case menuBarToggle
     case quit
 
     /// The control that gets focus back after a Confirmation Dialog (ADR 0007). Nil when the initiating row is gone.
@@ -45,6 +47,8 @@ final class PanelContent: ObservableObject {
     let refreshRegistrations: () -> Void
     let confirm: (AgentTarget) -> Void
     let terminate: (OrphanReport.Row) -> Void
+    let setMenuBarOptions: (MenuBarOptions) -> Void
+    let setSoundEnabled: (Bool) -> Void
     let setLaunchAtLogin: (Bool) -> Void
     let openLoginItemsSettings: () -> Void
 
@@ -52,6 +56,8 @@ final class PanelContent: ObservableObject {
          cells: [EffectID: FrameCell], perform: @escaping (AppModel.Action, AgentTarget) -> Void,
          refreshRegistrations: @escaping () -> Void, confirm: @escaping (AgentTarget) -> Void,
          terminate: @escaping (OrphanReport.Row) -> Void = { _ in },
+         setMenuBarOptions: @escaping (MenuBarOptions) -> Void = { _ in },
+         setSoundEnabled: @escaping (Bool) -> Void = { _ in },
          setLaunchAtLogin: @escaping (Bool) -> Void = { _ in },
          openLoginItemsSettings: @escaping () -> Void = {}) {
         self.data = data
@@ -63,6 +69,8 @@ final class PanelContent: ObservableObject {
         self.refreshRegistrations = refreshRegistrations
         self.confirm = confirm
         self.terminate = terminate
+        self.setMenuBarOptions = setMenuBarOptions
+        self.setSoundEnabled = setSoundEnabled
         self.setLaunchAtLogin = setLaunchAtLogin
         self.openLoginItemsSettings = openLoginItemsSettings
     }
@@ -74,7 +82,18 @@ final class PanelContent: ObservableObject {
 
 struct PanelView: View {
     @ObservedObject var content: PanelContent
-    var fixtureScrollOffset: CGFloat?
+    let fixtureScrollOffset: CGFloat?
+    @State private var showMenuBarOptions = false
+    @State private var selectedMetric: MetricID
+
+    init(content: PanelContent, fixtureScrollOffset: CGFloat? = nil, initialSelectedMetric: MetricID = .cpu,
+         showMenuBarOptions: Bool = false) {
+        _showMenuBarOptions = State(initialValue: showMenuBarOptions)
+        self.content = content
+        self.fixtureScrollOffset = fixtureScrollOffset
+        _selectedMetric = State(initialValue: initialSelectedMetric)
+    }
+
     @FocusState private var focus: PanelFocus?
 
     private var data: PanelData { content.data }
@@ -120,9 +139,9 @@ struct PanelView: View {
     private var bodyContents: some View {
         VStack(alignment: .leading, spacing: S.sectionGap) {
             if !data.warnings.isEmpty { warnings }
-            if let cpu = data.metrics[.cpu] {
-                cpuCard(cpu)
-                resources
+            if let metric = data.display(selectedMetric), screen.sample != nil {
+                MacAnatomyView(data: data, selection: $selectedMetric, focus: $focus)
+                inspector(metric)
             } else {
                 Label("측정 중…", systemImage: "waveform.path")
                     .font(Theme.TypeRole.body.font)
@@ -142,8 +161,13 @@ struct PanelView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: S.xs) {
-            instrument("AISTATS", role: .wordmark, color: .ground)
-                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: S.sm) {
+                instrument("AISTATS", role: .wordmark, color: .ground)
+                    .accessibilityAddTraits(.isHeader)
+                    .fixedSize()
+                Spacer(minLength: 0)
+                hardwareBadge
+            }
                 .padding(.horizontal, S.lg)
                 .padding(.vertical, S.sm)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -151,6 +175,25 @@ struct PanelView: View {
             heading("// SYSTEM", "시스템")
         }
         .padding(.horizontal, S.panelInset)
+    }
+
+    private var hardwareBadge: some View {
+        let hardware = screen.hardware
+        let model = hardware.modelName.uppercased()
+        let chip = hardware.chipName.replacingOccurrences(of: "Apple ", with: "").uppercased()
+        return ViewThatFits(in: .horizontal) {
+            if !chip.isEmpty {
+                Text(verbatim: "\(model) · \(chip)").fixedSize()
+                Text(verbatim: "\(model) · \(chip)")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced)).fixedSize()
+            }
+            Text(verbatim: model).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .font(Theme.TypeRole.data.font)
+        .foregroundStyle(Ink.yellow.color)
+        .padding(.horizontal, S.md)
+        .padding(.vertical, S.xxs)
+        .background(Chamfer(cut: S.xs).fill(Ink.ground.color))
     }
 
     private var gutters: some View {
@@ -185,6 +228,7 @@ struct PanelView: View {
     private var footer: some View {
         let login = screen.launchAtLogin
         return VStack(alignment: .leading, spacing: S.xs) {
+            menuBarControls
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: S.md) {
                     launchAtLoginToggle(login).fixedSize(horizontal: true, vertical: false)
@@ -214,6 +258,50 @@ struct PanelView: View {
         }
         .font(Theme.TypeRole.body.font)
         .padding(.horizontal, S.panelInset)
+    }
+
+    @ViewBuilder private var menuBarControls: some View {
+        let options = screen.menuBarOptions
+        Button { showMenuBarOptions.toggle() } label: {
+            HStack(spacing: S.xs) {
+                Image(systemName: showMenuBarOptions ? "chevron.down" : "chevron.right")
+                    .accessibilityHidden(true)
+                Text("메뉴 막대").fixedSize()
+                Spacer(minLength: S.xs)
+                detail(options.summaryText).multilineTextAlignment(.trailing)
+                Image(systemName: screen.soundEnabled ? "speaker.wave.2" : "speaker.slash")
+                    .font(.system(size: 11))
+                    .foregroundStyle(screen.soundEnabled ? Ink.cyan.color : content.theme.detail)
+                    .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(PanelButtonStyle(focused: focus == .menuBarToggle))
+        .focusable().focusEffectDisabled().focused($focus, equals: .menuBarToggle)
+        .accessibilityLabel("메뉴 막대")
+        .accessibilityValue(options.summaryText + (screen.soundEnabled ? ", 사운드 켜짐" : ", 사운드 꺼짐") + (showMenuBarOptions ? ", 펼쳐짐" : ", 접힘"))
+        .accessibilityIdentifier("aistats.menuBarToggle")
+
+        if showMenuBarOptions {
+            KeyChoice(label: "표시", options: MenuBarStyle.allCases.map { ($0, $0.label) },
+                      selection: Binding(get: { options.style }, set: { style in
+                          content.setMenuBarOptions(MenuBarOptions(style: style, metrics: options.metrics))
+                      }))
+            HStack(spacing: S.xxs) {
+                ForEach(MenuBarMetric.allCases, id: \.self) { metric in
+                    KeyToggle(title: metric.tag, isOn: Binding(
+                        get: { options.metrics.contains(metric) },
+                        set: { _ in content.setMenuBarOptions(options.toggling(metric)) }
+                    ), disabled: !options.canToggle(metric))
+                    .disabled(!options.canToggle(metric))
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            KeyToggle(
+                title: "사운드 효과",
+                isOn: Binding(get: { screen.soundEnabled }, set: content.setSoundEnabled)
+            )
+            .accessibilityIdentifier("aistats.soundEffects")
+        }
     }
 
     private func launchAtLoginToggle(_ login: LaunchAtLoginState) -> some View {
@@ -276,54 +364,58 @@ struct PanelView: View {
         .accessibilityLabel("경고")
     }
 
-    private func cpuCard(_ metric: MetricDisplay) -> some View {
-        VStack(alignment: .leading, spacing: S.rowGap) {
-            VStack(alignment: .leading, spacing: S.rowGap) {
-                instrument("CPU")
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: S.md) {
-                        cpuReading(metric).fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: S.xs)
-                        detail(metric.detail).fixedSize(horizontal: true, vertical: false)
-                    }
-                    VStack(alignment: .leading, spacing: S.xxs) {
-                        cpuReading(metric)
-                        detail(metric.detail)
+    private func inspector(_ metric: MetricDisplay) -> some View {
+        let id = selectedMetric
+        let label = data.label(id)
+        let context = data.hardwareContext(id)
+        return VStack(alignment: .leading, spacing: S.rowGap) {
+            HStack(spacing: S.sm) {
+                instrument(label.tag == "BAT" ? "BATTERY" : label.tag, color: .cyan)
+                Text(label.name).font(Theme.TypeRole.body.font)
+                Spacer(minLength: 0)
+                Text(verbatim: context).font(Theme.TypeRole.data.font)
+                    .foregroundStyle(content.theme.detail)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: S.md) {
+                    primary(metric).fixedSize()
+                    Spacer(minLength: 0)
+                    if metric.detail != context {
+                        detail(metric.detail).monospacedDigit().fixedSize()
                     }
                 }
-                track(.cpu, metric)
+                VStack(alignment: .leading, spacing: S.xxs) {
+                    primary(metric)
+                    if metric.detail != context { detail(metric.detail).monospacedDigit() }
+                }
             }
-            .accessibilityElement(children: .combine)
-            sparkline
+            if metric.fraction != nil { track(id, metric) }
+            if id == .cpu || id == .gpu { sparkline(id) }
         }
         .padding(S.cardInset)
         .background { CardSurface(outline: .cyan, opacity: FX.cyanOutline, glow: true) }
-        .overlay { content.artwork(.reading(.cpu), .edge(S.cardChamfer)) }
+        .overlay { content.artwork(.reading(id), .edge(S.cardChamfer)) }
         .overlay { brackets(0) }
     }
 
-    private func cpuReading(_ metric: MetricDisplay) -> some View {
-        Group {
-            if metric.available, metric.reading.hasSuffix("%") {
-                (Text(metric.reading.dropLast()).font(Theme.TypeRole.cpu.font)
-                 + Text("%").font(Theme.TypeRole.percent.font))
-                    .foregroundStyle(Ink.yellow.color)
-            } else {
-                Text(metric.reading).font(Theme.TypeRole.reading.font)
-                    .foregroundStyle(content.theme.detail)
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
+    private func primary(_ metric: MetricDisplay) -> some View {
+        Text(verbatim: metric.reading)
+            .font((metric.reading.hasSuffix("%") ? Theme.TypeRole.cpu : .reading).font)
+            .monospacedDigit()
+            .foregroundStyle(!metric.available ? content.theme.detail : (metric.warning ? Ink.amber : .yellow).color)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var sparkline: some View {
-        VStack(spacing: S.xxs) {
+    private func sparkline(_ id: MetricID) -> some View {
+        let gpu = id == .gpu
+        return VStack(spacing: S.xxs) {
             ZStack {
                 Ink.ground.color
-                if !content.theme.options.reduceMotion && screen.cpuHistory.count >= 2 {
+                if !content.theme.options.reduceMotion && (gpu ? screen.gpuHistory : screen.cpuHistory).count >= 2 {
                     content.artwork(.chartScan, .chartMask)
                 }
-                content.artwork(.chartChange, .chart)
+                content.artwork(gpu ? .gpuChartChange : .chartChange, .chart)
             }
             .frame(height: S.plotHeight)
             HStack {
@@ -333,75 +425,7 @@ struct PanelView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("최근 2분 CPU 사용률")
-    }
-
-    private var resources: some View {
-        VStack(alignment: .leading, spacing: S.tileGap) {
-            if let memory = data.metrics[.memory] { resource(.memory, "MEM", "메모리", memory) }
-            if let disk = data.metrics[.disk] { resource(.disk, "DISK", "디스크", disk) }
-            HStack(alignment: .top, spacing: S.tileGap) {
-                if let net = data.metrics[.network] { tile(.network, "NET", "네트워크", net) }
-                if let battery = data.metrics[.battery] { tile(.battery, "BATTERY", "배터리", battery) }
-            }
-        }
-        .padding(S.cardInset)
-        .background { CardSurface() }
-        .overlay { brackets(1) }
-    }
-
-    private func resource(_ id: MetricID, _ latin: String, _ title: String, _ metric: MetricDisplay) -> some View {
-        VStack(alignment: .leading, spacing: S.xxs) {
-            HStack(spacing: S.iconGap) {
-                instrument(latin)
-                Text(title)
-                if metric.warning { Glyph(symbol: "exclamationmark.triangle", color: .amber) }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: S.md) {
-                    secondaryReading(metric).fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: S.xs)
-                    detail(metric.detail).fixedSize(horizontal: true, vertical: false)
-                }
-                VStack(alignment: .leading, spacing: S.xxs) {
-                    secondaryReading(metric)
-                    if !metric.detail.isEmpty { detail(metric.detail) }
-                }
-            }
-            track(id, metric)
-        }
-        .font(Theme.TypeRole.body.font)
-        .padding(S.xs)
-        .overlay { content.artwork(.reading(id), .edge(S.smallChamfer)) }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func tile(_ id: MetricID, _ latin: String, _ title: String, _ metric: MetricDisplay) -> some View {
-        VStack(alignment: .leading, spacing: S.xxs) {
-            instrument(latin)
-            HStack(spacing: S.iconGap) {
-                Text(title)
-                if !metric.available { Glyph(symbol: "minus.square", color: .muted) }
-            }
-            Text(metric.reading)
-                .font((id == .network ? Theme.TypeRole.data : .reading).font)
-                .foregroundStyle(metric.available ? Ink.cyan.color : content.theme.detail)
-                .fixedSize(horizontal: false, vertical: true)
-            if !metric.detail.isEmpty { detail(metric.detail) }
-        }
-        .font(Theme.TypeRole.body.font)
-        .padding(S.md)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background { CardSurface(cut: S.smallChamfer, opacity: FX.inactiveOutline) }
-        .overlay { content.artwork(.reading(id), .edge(S.smallChamfer)) }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func secondaryReading(_ metric: MetricDisplay) -> some View {
-        Text(metric.reading)
-            .font((metric.available ? Theme.TypeRole.reading : .body).font)
-            .foregroundStyle(metric.available ? (metric.warning ? Ink.amber : .cyan).color : content.theme.detail)
-            .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel(gpu ? "최근 2분 GPU 사용률" : "최근 2분 CPU 사용률")
     }
 
     private func detail(_ value: String) -> some View {
@@ -614,7 +638,7 @@ final class InstrumentLayout: Equatable {
         return (role, glyphs)
     })
     private static let known = Dictionary(uniqueKeysWithValues:
-        ["AISTATS", "// SYSTEM", "// PROCESSES", "// AGENTS", "// CLIENTS", "// CALLS", "CPU", "MEM", "DISK", "NET", "BATTERY"]
+        ["AISTATS", "// SYSTEM", "// PROCESSES", "// AGENTS", "// CLIENTS", "// CALLS", "CPU", "GPU", "PWR", "MEM", "DISK", "NET", "BATTERY"]
             .map { ($0, InstrumentLayout($0, role: $0 == "AISTATS" ? .wordmark : .instrument)) })
 
     static func named(_ title: String, role: Theme.TypeRole) -> InstrumentLayout {

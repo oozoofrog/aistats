@@ -1,7 +1,7 @@
 import StatsCore
 
 enum MetricID: String, CaseIterable {
-    case cpu, memory, disk, network, battery
+    case cpu, gpu, memory, disk, network, battery
 }
 
 struct MetricDisplay {
@@ -10,6 +10,7 @@ struct MetricDisplay {
     var fraction: Double?
     var available = true
     var warning = false
+    var compactReading: String?
 }
 
 enum PanelWarning: Equatable {
@@ -92,6 +93,18 @@ struct PanelData {
         metrics[.cpu] = MetricDisplay(reading: cpu ? Format.percent(s.cpu.usagePercent) : failed,
                                       detail: String(format: "부하 %.2f", s.cpu.loadAverage1m),
                                       fraction: cpu ? s.cpu.usagePercent / 100 : nil, available: cpu)
+        if let gpu = s.gpu, s.isAvailable("gpu") {
+            let stats = [
+                gpu.rendererPercent.map { "렌더 \(Format.percent($0))" },
+                gpu.tilerPercent.map { "타일러 \(Format.percent($0))" },
+                gpu.memoryInUseBytes.map(Format.bytes)
+            ].compactMap { $0 }
+            metrics[.gpu] = MetricDisplay(reading: Format.percent(gpu.usagePercent),
+                                          detail: stats.isEmpty ? gpu.name ?? "" : stats.joined(separator: " · "),
+                                          fraction: gpu.usagePercent / 100)
+        } else {
+            metrics[.gpu] = MetricDisplay(reading: failed, detail: s.gpu?.name ?? "", available: false)
+        }
         let pressureNote: String
         switch pressure {
         case "warning": pressureNote = " · 압박 경고"
@@ -109,22 +122,39 @@ struct PanelData {
             metrics[.disk] = MetricDisplay(reading: "\(Format.bytes(d.availableBytes)) 남음",
                                            detail: "전체 \(Format.bytes(d.totalBytes))",
                                            fraction: Double(d.totalBytes - min(d.totalBytes, d.availableBytes)) / Double(d.totalBytes),
-                                           warning: lowSpace)
+                                           warning: lowSpace, compactReading: Format.bytes(d.availableBytes))
         } else {
             metrics[.disk] = MetricDisplay(reading: failed, available: false)
         }
         metrics[.network] = MetricDisplay(reading: network ? "↓ \(Format.rate(s.network.receivedBytesPerSecond))\n↑ \(Format.rate(s.network.sentBytesPerSecond))" : failed,
                                           available: network)
+        if network {
+            let rate = Format.rate(s.network.receivedBytesPerSecond)
+            metrics[.network]?.compactReading = "↓ " + rate.replacingOccurrences(of: " ", with: "")
+        }
         if let b = s.battery {
             metrics[.battery] = MetricDisplay(reading: "\(b.percent)%",
-                                              detail: b.isCharging ? "충전 중" : (b.powerSource == "AC Power" ? "전원 연결됨" : "배터리 사용"))
+                                              detail: b.isCharging ? "충전 중" : (b.powerSource == "AC Power" ? "전원 연결됨" : "배터리 사용"),
+                                              fraction: Double(b.percent) / 100)
         }
+    }
+
+    var powerSlotDisplay: MetricDisplay {
+        if let battery = metrics[.battery] { return battery }
+        guard let s = screen.sample else { return MetricDisplay(reading: "측정 중…", available: false) }
+        let thermal = ["nominal": "정상", "fair": "주의", "serious": "높음", "critical": "위험"]
+        return MetricDisplay(reading: "AC 전원",
+                             detail: "열 상태 \(thermal[s.thermalState] ?? "미상") · 가동 \(Format.duration(s.uptimeSeconds))",
+                             warning: warnings.contains(.thermal), compactReading: "AC")
+    }
+
+    func display(_ id: MetricID) -> MetricDisplay? {
+        id == .battery ? powerSlotDisplay : metrics[id]
     }
 
     var bootLabels: Set<String> {
         var labels: Set<String> = ["AISTATS", "// SYSTEM", "// AGENTS"]
-        if screen.sample != nil { labels.formUnion(["CPU", "MEM", "DISK", "NET"]) }
-        if metrics[.battery] != nil { labels.insert("BATTERY") }
+        if screen.sample != nil { labels.formUnion(["CPU", "GPU", "MEM", "DISK", "NET", metrics[.battery] == nil ? "PWR" : "BATTERY"]) }
         if !screen.topProcesses.isEmpty { labels.insert("// PROCESSES") }
         if !screen.otherClients.isEmpty { labels.insert("// CLIENTS") }
         if !screen.recentCalls.isEmpty { labels.insert("// CALLS") }

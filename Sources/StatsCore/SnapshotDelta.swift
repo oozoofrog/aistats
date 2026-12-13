@@ -32,7 +32,9 @@ final class SnapshotDelta {
             let oldMissing = Set(base.fields["unavailable"] as? [String] ?? [])
             let newMissing = Set(current["unavailable"] as? [String] ?? [])
             out["unavailable"] = newMissing.sorted()
-            for section in ["cpu", "memory", "disk", "network", "battery", "thermalState", "topProcesses"] {
+            for section in ["cpu", "gpu", "memory", "disk", "network", "battery", "thermalState", "topProcesses"] {
+                // Preserve the unchanged list for clients sending snapshots without GPU data.
+                if section == "gpu", current[section] == nil, base.fields[section] == nil { continue }
                 let relevant: Set<String>
                 switch section {
                 case "memory": relevant = ["memory", "memoryPressure", "swap"]
@@ -90,6 +92,9 @@ final class SnapshotDelta {
             case "cpu":
                 if field.hasPrefix("loadAverage") { return 0.5 }
                 return field.hasSuffix("Percent") ? 2 : 0
+            case "gpu":
+                if field.hasSuffix("Percent") { return 2 }
+                return field.hasSuffix("Bytes") ? 64 * 1024 * 1024 : 0
             case "memory":
                 if field == "usedPercent" { return 1 }
                 return field.hasSuffix("Bytes") ? ((a["totalBytes"] as? NSNumber)?.doubleValue ?? 0) * 0.01 : 0

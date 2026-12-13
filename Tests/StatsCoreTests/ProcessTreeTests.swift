@@ -35,7 +35,11 @@ private func fixtureTree() -> ProcessTree {
     #expect(tree.unattributedCount == 1)
     #expect(tree.breadcrumb(5) == "launchd 1 › host 2 › agentA 3 › worker 5")
     let text = tree.text(sort: .memory)
-    #expect(text.contains("2*[worker]") && text.contains("no_agent_ancestor") && text.contains("에이전트"))
+    #expect(text.contains("2*[worker]") && text.contains("no_agent_ancestor") && text.contains("Agents"))
+    #expect(text.contains("Host apps") && text.contains("Unattributed") && !text.contains("에이전트"))
+    let reportText = ProcessTreeReport(tree, metric: .cpu, limit: 10).text()
+    #expect(reportText.contains("Agents") && reportText.contains("Host apps") && reportText.contains("Unattributed"))
+    #expect(!reportText.contains("에이전트") && !reportText.contains("호스트 앱") && !reportText.contains("출발점 불명"))
     let groups = tree.leafGroups(tree.children[3] ?? [], by: .memory)
     #expect(groups.contains([5,6]))
 }

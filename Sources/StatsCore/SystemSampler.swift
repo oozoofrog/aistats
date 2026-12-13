@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import IOKit
 import IOKit.ps
 
 /// Reads system metrics. CPU, network and per-process CPU are rates, so they
@@ -79,11 +80,14 @@ public final class SystemSampler: @unchecked Sendable {
             slowMetricReads += 1
         }
         let cpu = sampleCPU(), memory = sampleMemory(), network = sampleNetwork(elapsed: elapsed)
+        let gpu = sampleGPU()
+        if gpu == nil { failed.append("gpu") }
         if disk == nil { failed.append("disk") }
         return Snapshot(
             timestamp: Date(),
             sampleIntervalSeconds: (elapsed * 1000).rounded() / 1000,
             cpu: cpu,
+            gpu: gpu,
             memory: memory,
             disk: disk,
             network: network,
@@ -153,6 +157,48 @@ public final class SystemSampler: @unchecked Sendable {
         guard kr == KERN_SUCCESS else { return nil }
         let t = info.cpu_ticks
         return CPUTicks(user: UInt64(t.0), system: UInt64(t.1), idle: UInt64(t.2), nice: UInt64(t.3))
+    }
+
+    // MARK: GPU
+
+    private func sampleGPU() -> Snapshot.GPU? {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"),
+                                           &iterator) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(iterator) }
+        var busiest: Snapshot.GPU?
+        while true {
+            let service = IOIteratorNext(iterator)
+            guard service != IO_OBJECT_NULL else { break }
+            defer { IOObjectRelease(service) }
+            let value = IORegistryEntryCreateCFProperty(service, "PerformanceStatistics" as CFString, nil, 0)
+            guard let statistics = value?.takeRetainedValue() as? [String: Any],
+                  let gpu = Self.parseGPU(statistics: statistics, modelName: registryString(service, key: "model"))
+            else { continue }
+            if gpu.usagePercent > (busiest?.usagePercent ?? -1) { busiest = gpu }
+        }
+        return busiest
+    }
+
+    static func parseGPU(statistics: [String: Any], modelName: String?) -> Snapshot.GPU? {
+        func number(_ key: String) -> NSNumber? {
+            guard let value = statistics[key] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
+                  value.doubleValue.isFinite else { return nil }
+            return value
+        }
+        func percent(_ key: String) -> Double? {
+            number(key).map { Self.round1(min(100, max(0, $0.doubleValue))) }
+        }
+        func bytes(_ key: String) -> UInt64? {
+            number(key).flatMap { UInt64(exactly: $0) }
+        }
+        guard let usage = percent("Device Utilization %") ?? percent("GPU Activity(%)")
+            ?? percent("GPU Core Utilization") else { return nil }
+        return Snapshot.GPU(usagePercent: usage,
+                            rendererPercent: percent("Renderer Utilization %"),
+                            tilerPercent: percent("Tiler Utilization %"),
+                            memoryInUseBytes: bytes("In use system memory") ?? bytes("vramUsedBytes"),
+                            memoryAllocatedBytes: bytes("Alloc system memory"), name: modelName)
     }
 
     // MARK: Memory

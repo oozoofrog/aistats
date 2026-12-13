@@ -360,3 +360,19 @@ func toolLabelsMatchBaseline(input: (tool: String, detail: String?, label: Strin
     #expect(status("CPU 12%  MEM 50%").holdingTitle(of: shown, writtenAt: 100, now: 103.5) == status("CPU 12%  MEM 50%"))
     #expect(status("CPU 12%  MEM 50%").holdingTitle(of: shown, writtenAt: 100, now: 104.5) == status("CPU 12%  MEM 50%"))
 }
+
+@Test func anatomyTextMeetsContrastOnPanelSurfaces() {
+    func luminance(_ ink: Ink) -> Double {
+        func linear(_ c: Double) -> Double {
+            c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        let rgb = ink.rgb
+        return 0.2126 * linear(rgb.red) + 0.7152 * linear(rgb.green) + 0.0722 * linear(rgb.blue)
+    }
+    for background in [Ink.ground, .surface] {
+        for foreground in [Ink.text, .muted, .cyan, .amber, .green, .magenta, .yellow] {
+            let ratio = (luminance(foreground) + 0.05) / (luminance(background) + 0.05)
+            #expect(ratio >= 4.5, "\(foreground) on \(background)")
+        }
+    }
+}

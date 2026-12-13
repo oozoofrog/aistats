@@ -1,0 +1,165 @@
+import AppKit
+import StatsCore
+import SwiftUI
+import Testing
+@testable import AIStatsMenu
+
+struct MacAnatomyAndCRTHostTests {
+    @Test func cutawaysHaveDistinctBoundedZones() throws {
+        let fanCounts: [MacFormFactor: Int] = [
+            .macMini: 1, .macStudio: 2, .macBookPro: 2, .macBookAir: 0, .iMac: 2, .macPro: 3, .unknown: 0
+        ]
+        #expect(MacFormFactor.allCases.count == 7)
+        #expect(MetricID.allCases.count == 6)
+        var previous: [MacAnatomyLayout] = []
+        for factor in MacFormFactor.allCases {
+            let layout = MacAnatomyLayout(factor)
+            #expect(layout.fans.count == fanCounts[factor])
+            #expect(layout.components.count == 6)
+            var anchors: [CGPoint] = []
+            for id in MetricID.allCases {
+                let bank = try #require(layout.components[id])
+                let first = try #require(bank.first)
+                let anchor = layout.anchor(id)
+                #expect(!anchors.contains(anchor))
+                anchors.append(anchor)
+                #expect(anchor.x >= first.minX && anchor.x <= first.maxX)
+                #expect(anchor.y > first.minY && anchor.y < first.maxY)
+                for rect in bank {
+                    #expect(!rect.isEmpty)
+                    #expect(rect.minX > 0 && rect.minY > 0 && rect.maxX < 1 && rect.maxY < 1)
+                }
+                if id == .battery && factor == .macBookPro {
+                    #expect(bank.count == 6)
+                    #expect(first.minY > 0.5)
+                }
+                if id == .battery && factor == .macBookAir { #expect(bank.count == 4) }
+            }
+            for other in previous {
+                #expect(layout.components != other.components)
+                #expect(anchors != MetricID.allCases.map(other.anchor))
+            }
+            previous.append(layout)
+        }
+    }
+
+    @Test func telemetryAndStatusTitle() throws {
+        var screen = try PanelFixtures.screen(warning: true, formFactor: .macStudio)
+        let data = PanelData(screen)
+        let gpu = try #require(data.metrics[.gpu])
+        #expect(screen.gpuHistory.count == 60)
+        #expect(gpu.available && gpu.reading == "46%")
+        #expect(gpu.detail == "렌더 41% · 타일러 12% · 4.0 GB")
+        #expect(gpu.fraction == 46.2 / 100)
+        #expect(data.metrics[.battery] == nil)
+        #expect(data.powerSlotDisplay.warning)
+        #expect(data.powerSlotDisplay.reading == "AC 전원")
+        #expect(data.powerSlotDisplay.detail == "열 상태 높음 · 가동 1h 23m")
+        #expect(data.bootLabels.contains("GPU") && !data.bootLabels.contains("BATTERY"))
+        #expect(!PanelData(ScreenSnapshot()).bootLabels.contains("GPU"))
+        var sample = try #require(screen.sample)
+        #expect(AppModel.title(for: sample) == "CPU 23%  GPU 46%  MEM 61%")
+        sample.unavailable = ["gpu"]
+        screen.sample = sample
+        let failed = try #require(PanelData(screen).metrics[.gpu])
+        #expect(!failed.available && failed.reading == "측정 실패")
+        #expect(failed.fraction == nil && failed.detail == "Apple M4 Pro")
+        #expect(AppModel.title(for: sample) == "CPU 23%  GPU —  MEM 61%")
+        sample.gpu = nil
+        sample.unavailable = nil
+        screen.sample = sample
+        #expect(PanelData(screen).metrics[.gpu]?.reading == "측정 실패")
+        #expect(AppModel.title(for: sample) == "CPU 23%  MEM 61%")
+    }
+
+    @MainActor @Test func gpuPlotAnimatesIndependently() throws {
+        let motion = HostMotion(host: "gpu", clock: AnimationClock(time: { 10 }))
+        var screen = try PanelFixtures.screen()
+        motion.expose(Exposure(), data: PanelData(screen))
+        defer { motion.pause(closing: true) }
+        let gpu = try #require(motion.cells[.gpuChartChange])
+        let cpu = try #require(motion.cells[.chartChange])
+        let original = cpu.frame
+        #expect(gpu.frame == .plot(.settled(PlotPoint.settled(screen.gpuHistory))))
+        gpu.recordDraw(gpu.frame)
+        screen.gpuHistory.removeFirst()
+        screen.gpuHistory.append(CPUPoint(id: 60, value: 78))
+        motion.update(PanelData(screen))
+        motion.tick(10)
+        motion.tick(10 + Motion.transition / 2)
+        guard case .plot(let plot) = gpu.frame else { Issue.record("Missing GPU frame"); return }
+        let last = try #require(plot.last)
+        #expect(last.alpha > 0 && last.alpha < 1)
+        motion.tick(11)
+        #expect(gpu.frame == .plot(.settled(PlotPoint.settled(screen.gpuHistory))))
+        #expect(cpu.frame == original)
+    }
+
+    @MainActor @Test func closeCanSettleReverseOrBeSuperseded() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let crt = CRTController(now: { 0 })
+        let host = PanelHost(id: "test", model: AppModel(directory: directory), clock: AnimationClock(time: { 0 }),
+                             theme: Theme(), crt: crt, confirm: { _, _ in })
+        var count = 0
+        host.open(on: nil)
+        #expect(crt.phase == .turningOn(progress: 0))
+        crt.tick(CRTMath.turnOnDuration)
+        #expect(crt.phase == .on)
+        host.requestClose { count += 1 }
+        #expect(crt.phase == .turningOff(progress: 0))
+        #expect(count == 0)
+        crt.tick(CRTMath.turnOffDuration)
+        crt.tick(1)
+        #expect(crt.phase == .off && count == 1)
+        host.close()
+        host.open(on: nil)
+        let presentation = host.presentation
+        host.requestClose { count += 1 }
+        crt.tick(CRTMath.turnOffDuration / 2)
+        #expect(host.isClosingCRT)
+        host.open(on: nil)
+        #expect(host.presentation == presentation && crt.phase == .turningOn(progress: 0))
+        crt.tick(1)
+        #expect(count == 1 && crt.phase == .on)
+        host.requestClose { count += 1 }
+        host.close()
+        #expect(!host.shown && crt.phase == .off)
+        crt.tick(1)
+        #expect(count == 1)
+        host.settings(Theme(options: DisplayOptions(reduceMotion: true)))
+        host.open(on: nil)
+        #expect(crt.phase == .on)
+        host.requestClose { count += 1 }
+        #expect(count == 2 && crt.phase == .off)
+        host.close()
+        host.requestClose { count += 1 }
+        #expect(count == 3)
+    }
+
+    private struct Stage: View {
+        let data: PanelData
+        @FocusState var focus: PanelFocus?
+        var body: some View {
+            MacAnatomyView(data: data, selection: .constant(.cpu), focus: $focus).frame(width: 348)
+        }
+    }
+
+    @MainActor @Test func renderedBlueprintsDifferInsideTheCenterColumn() throws {
+        var images = Set<Data>()
+        for factor in [MacFormFactor.macMini, .macBookPro, .macStudio, .iMac] {
+            let data = PanelData(try PanelFixtures.screen(formFactor: factor))
+            let renderer = ImageRenderer(content: Stage(data: data))
+            renderer.scale = 1
+            let image = try #require(renderer.cgImage)
+            #expect(image.width == 348 && image.height == 196)
+            let center = try #require(image.cropping(to: CGRect(x: 100, y: 0, width: 148, height: 196)))
+            let bitmap = NSBitmapImageRep(cgImage: center)
+            let bytes = try #require(bitmap.bitmapData)
+            let pixels = Data(bytes: bytes, count: bitmap.bytesPerRow * bitmap.pixelsHigh)
+            #expect(pixels.filter { $0 != 0 }.count > 5_000)
+            images.insert(pixels)
+        }
+        #expect(images.count == 4)
+    }
+}

@@ -11,6 +11,8 @@ struct CPUPoint: Equatable, Sendable {
 struct ScreenSnapshot {
     var revision: UInt64 = 0
     var sample: Snapshot?
+    var hardware = MacHardware.current()
+    var gpuHistory: [CPUPoint] = []
     var cpuHistory: [CPUPoint] = []
     var topProcesses: [ProcessUsage] = []
     var tree: ProcessTree?
@@ -22,6 +24,8 @@ struct ScreenSnapshot {
     var quietEvent: TimeInterval?
     var warningGeneration: UInt64 = 0
     var registrations: [AgentTarget: AppModel.AgentRow] = [:]
+    var menuBarOptions = MenuBarOptions()
+    var soundEnabled = true
     var launchAtLogin = LaunchAtLoginState()
 
     func sessionCount(_ target: AgentTarget) -> Int {
@@ -44,6 +48,27 @@ final class AppModel {
     nonisolated static let visibleCallLimit = 6
 
     private(set) var screen = ScreenSnapshot()
+    private let defaults: UserDefaults
+    var menuBarOptions: MenuBarOptions { screen.menuBarOptions }
+    var soundEnabled: Bool { screen.soundEnabled }
+
+    func setMenuBarOptions(_ next: MenuBarOptions) {
+        let options = next.normalized()
+        guard options != menuBarOptions else { return }
+        options.save(to: defaults)
+        screen.menuBarOptions = options
+        CyberSoundPlayer.shared.play(.toggle)
+        publishScreen()
+        statusUpdates.send()
+    }
+
+    func setSoundEnabled(_ enabled: Bool) {
+        guard enabled != soundEnabled else { return }
+        CyberSoundPlayer.shared.setEnabled(enabled, playFeedback: true)
+        screen.soundEnabled = enabled
+        publishScreen()
+    }
+
     private var activeWarnings: [PanelWarning] = []
     var hasWarning: Bool { !activeWarnings.isEmpty }
     let screenUpdates = PassthroughSubject<ScreenSnapshot, Never>()
@@ -119,7 +144,10 @@ final class AppModel {
 
     init(directory: URL = AIStatsPaths.home, registration: RegistrationOperations? = nil,
          processGate: ProcessGeneration = ProcessGeneration(), termination: OrphanTermination.System? = nil,
-         launchAtLogin: LaunchAtLoginOperations = .live) {
+         launchAtLogin: LaunchAtLoginOperations = .live, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        screen.menuBarOptions = .load(from: defaults)
+        screen.soundEnabled = CyberSoundPlayer.loadEnabled(from: defaults)
         history = HistoryStore(directory: directory)
         self.termination = termination ?? .live(home: directory)
         self.launchAtLogin = launchAtLogin
@@ -130,9 +158,14 @@ final class AppModel {
         storeQueue.async { [weak self, history] in
             let recent = history.points(since: Date().addingTimeInterval(-Self.refreshInterval * Double(Self.sparklineLength)))
             DispatchQueue.main.async {
-                guard let self, self.screen.cpuHistory.isEmpty else { return }
-                self.screen.cpuHistory = recent.compactMap(\.cpuPercent).suffix(Self.sparklineLength).map { self.point($0) }
-                if !self.screen.cpuHistory.isEmpty { self.publishScreen() }
+                guard let self else { return }
+                if self.screen.cpuHistory.isEmpty {
+                    self.screen.cpuHistory = recent.compactMap(\.cpuPercent).suffix(Self.sparklineLength).map { self.point($0) }
+                }
+                if self.screen.gpuHistory.isEmpty {
+                    self.screen.gpuHistory = recent.compactMap(\.gpuPercent).suffix(Self.sparklineLength).map { self.point($0) }
+                }
+                if !self.screen.cpuHistory.isEmpty || !self.screen.gpuHistory.isEmpty { self.publishScreen() }
             }
         }
         refresh()
@@ -235,12 +268,19 @@ final class AppModel {
         let previousWarnings = activeWarnings
         let currentWarnings = PanelWarning.active(in: snapshot)
         activeWarnings = currentWarnings
-        if currentWarnings.contains(where: { !previousWarnings.contains($0) }) { screen.quietEvent = PanelTrace.now }
+        if currentWarnings.contains(where: { !previousWarnings.contains($0) }) {
+            screen.quietEvent = PanelTrace.now
+            if processGate.ticket() != nil { CyberSoundPlayer.shared.play(.warning) }
+        }
         if previousWarnings.isEmpty, !currentWarnings.isEmpty { screen.warningGeneration += 1 }
         screen.sample = snapshot
         if snapshot.isAvailable("cpu") {
             screen.cpuHistory.append(point(snapshot.cpu.usagePercent))
             if screen.cpuHistory.count > Self.sparklineLength { screen.cpuHistory.removeFirst() }
+        }
+        if snapshot.isAvailable("gpu"), let gpu = snapshot.gpu {
+            screen.gpuHistory.append(point(gpu.usagePercent))
+            if screen.gpuHistory.count > Self.sparklineLength { screen.gpuHistory.removeFirst() }
         }
         if !top.isEmpty, processGate.allows(generation) { screen.topProcesses = top }
         PanelTrace.event("Sample published")
@@ -294,6 +334,10 @@ final class AppModel {
     nonisolated static func title(for s: Snapshot) -> String {
         let cpu = s.isAvailable("cpu") ? "\(Int(s.cpu.usagePercent.rounded()))%" : "—"
         let mem = s.isAvailable("memory") ? "\(Int(s.memory.usedPercent.rounded()))%" : "—"
+        if s.gpu != nil || !s.isAvailable("gpu") {
+            let gpu = (s.isAvailable("gpu") ? s.gpu.map { "\(Int($0.usagePercent.rounded()))%" } : nil) ?? "—"
+            return "CPU \(cpu)  GPU \(gpu)  MEM \(mem)"
+        }
         return "CPU \(cpu)  MEM \(mem)"
     }
 
@@ -446,6 +490,7 @@ final class AppModel {
                 row.message = Self.message(for: outcome)
                 row.messageDetail = outcome.ok ? nil : outcome.message
                 self.screen.registrations[target] = row
+                CyberSoundPlayer.shared.play(outcome.ok ? .success : .warning)
                 self.publishScreen()
             }
         }

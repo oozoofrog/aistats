@@ -82,15 +82,15 @@ struct ProcessTreeReport: Encodable {
             }.joined(separator: "  ")
             return row.name + (row.pid.map { "(\($0))" } ?? "") + "  " + metrics
         }
-        var lines = ["CPU / MEM / DISK · \(sort)", "에이전트"]
+        var lines = ["CPU / MEM / DISK · \(sort)", "Agents"]
         for r in agents {
             lines.append(line(r) + (r.serverPid.map { "  serverPid=\($0)" } ?? ""))
             lines += (r.top ?? []).map { "  ├─ " + line($0) }
             if let n = r.more { lines.append("  └─ +\(n) more") }
         }
-        lines.append("호스트 앱")
+        lines.append("Host apps")
         lines += hosts.map { "\($0.pid) → " + $0.agentPids.map(String.init).joined(separator: ",") }
-        lines.append("출발점 불명")
+        lines.append("Unattributed")
         lines += unattributed.map { line($0) + "  " + ($0.unattributed ?? "ancestry_unreadable") }
         return lines.joined(separator: "\n")
     }

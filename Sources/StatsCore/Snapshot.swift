@@ -13,6 +13,25 @@ public struct Snapshot: Codable, Sendable {
         public var loadAverage15m: Double
     }
 
+    public struct GPU: Codable, Sendable, Equatable {
+        public var usagePercent: Double
+        public var rendererPercent: Double?
+        public var tilerPercent: Double?
+        public var memoryInUseBytes: UInt64?
+        public var memoryAllocatedBytes: UInt64?
+        public var name: String?
+
+        public init(usagePercent: Double, rendererPercent: Double? = nil, tilerPercent: Double? = nil,
+                    memoryInUseBytes: UInt64? = nil, memoryAllocatedBytes: UInt64? = nil, name: String? = nil) {
+            self.usagePercent = usagePercent
+            self.rendererPercent = rendererPercent
+            self.tilerPercent = tilerPercent
+            self.memoryInUseBytes = memoryInUseBytes
+            self.memoryAllocatedBytes = memoryAllocatedBytes
+            self.name = name
+        }
+    }
+
     public struct Memory: Codable, Sendable {
         public var totalBytes: UInt64
         public var usedBytes: UInt64
@@ -96,6 +115,7 @@ public struct Snapshot: Codable, Sendable {
     public var timestamp: Date
     public var sampleIntervalSeconds: Double
     public var cpu: CPU
+    public var gpu: GPU? = nil
     public var memory: Memory
     public var disk: Disk?
     public var network: Network
@@ -105,7 +125,7 @@ public struct Snapshot: Codable, Sendable {
     public var thermalState: String
     public var topProcesses: [ProcessUsage]?
     /// Metrics that could not be read in this sample ("cpu", "memory", "memoryPressure", "swap",
-    /// "network", "disk"). Their fields hold placeholders and must not be read as real zeros.
+    /// "network", "disk", "gpu"). Missing readings must not be read as real zeros.
     public var unavailable: [String]?
 
     public func isAvailable(_ metric: String) -> Bool { !(unavailable ?? []).contains(metric) }
@@ -166,6 +186,10 @@ public extension Snapshot {
         } else {
             lines.append("CPU usage could not be measured, \(load)")
         }
+        if let gpu, isAvailable("gpu") {
+            let memory = gpu.memoryInUseBytes.map { ", \(Format.bytes($0)) in use" } ?? ""
+            lines.append("GPU \(Format.percent(gpu.usagePercent))\(memory)")
+        }
         let pressure = isAvailable("memoryPressure") ? memory.pressure : "unknown"
         let swap = isAvailable("swap") ? Format.bytes(memory.swapUsedBytes) : "unknown"
         if isAvailable("memory") {
@@ -205,6 +229,7 @@ extension Snapshot {
             payload[object] = values
         }
         clear("cpu", "cpu", ["usagePercent", "userPercent", "systemPercent"])
+        clear("gpu", "gpu", ["usagePercent", "rendererPercent", "tilerPercent", "memoryInUseBytes", "memoryAllocatedBytes"])
         clear("memory", "memory", ["usedBytes", "appBytes", "wiredBytes", "compressedBytes", "cachedBytes", "usedPercent"])
         clear("swap", "memory", ["swapUsedBytes"])
         clear("network", "network", ["receivedBytesPerSecond", "sentBytesPerSecond"])

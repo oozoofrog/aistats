@@ -5,6 +5,8 @@ import SwiftUI
 
 @MainActor
 final class PanelHost {
+    let crt: CRTController
+    var isClosingCRT: Bool { crt.isClosing }
     let controller: NSHostingController<HostShell>
     private let model: AppModel
     private let motion: HostMotion
@@ -30,18 +32,22 @@ final class PanelHost {
     var appliedFocusRequest: FocusRequest? { content?.focusRequest }
 
     init(id: String, model: AppModel, clock: AnimationClock, theme: Theme,
+         crt: CRTController? = nil,
          traceClose: @escaping (String) -> Void = { PanelTrace.event("Close start", $0) },
          confirm: @escaping (PanelHost, AgentTarget) -> Void,
          terminate: @escaping (PanelHost, OrphanReport.Row) -> Void = { _, _ in }) {
         self.model = model
+        let crt = crt ?? CRTController()
+        self.crt = crt
         self.theme = theme
+        crt.reduceMotion = theme.options.reduceMotion
         self.confirm = confirm
         self.terminate = terminate
         self.traceClose = traceClose
         motion = HostMotion(host: id, clock: clock)
         motion.settings(theme.options)
         dimensions = S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: NSScreen.main)
-        controller = NSHostingController(rootView: HostShell(size: dimensions))
+        controller = NSHostingController(rootView: HostShell(crt: crt, size: dimensions))
         // The Host owns its explicit content size.
         controller.sizingOptions = []
     }
@@ -49,16 +55,29 @@ final class PanelHost {
     func open(on screen: NSScreen?) {
         resize(on: screen)
         wantsImmediateSample = true
-        guard !shown else { return }
-        shown = true
+        guard !shown || crt.isClosing else { return }
         minimizing = false
-        presentation += 1
-        motion.opened()
+        if !shown {
+            shown = true
+            presentation += 1
+            motion.opened()
+        }
+        crt.playTurnOn()
+        CyberSoundPlayer.shared.play(.crtOn)
+    }
+
+    func requestClose(completion: @escaping @MainActor () -> Void) {
+        guard shown else { completion(); return }
+        if !crt.isClosing { CyberSoundPlayer.shared.play(.crtOff) }
+        crt.playTurnOff(completion: completion)
     }
 
     func close() {
         guard shown else { return }
         detach(closing: true)
+        // A native close supersedes pending delegate callbacks.
+        if crt.isClosing { crt.snapOpen() }
+        if crt.phase != .off { crt.snapClosed() }
     }
 
     func setApplicationHidden(_ hidden: Bool) {
@@ -87,13 +106,14 @@ final class PanelHost {
         if let content {
             content.size = new
         } else {
-            controller.rootView = HostShell(size: new)
+            controller.rootView = HostShell(crt: crt, size: new)
         }
         window?.setContentSize(new)
     }
 
     func settings(_ theme: Theme) {
         self.theme = theme
+        crt.reduceMotion = theme.options.reduceMotion
         motion.settings(theme.options)
         content?.theme = theme
         PanelTrace.event("Display options applied", motion.host)
@@ -136,6 +156,14 @@ final class PanelHost {
                                        guard let self, token.isCurrent else { return }
                                        self.terminate(self, row)
                                    },
+                                   setMenuBarOptions: { [weak self] options in
+                                       guard token.isCurrent else { return }
+                                       self?.model.setMenuBarOptions(options)
+                                   },
+                                   setSoundEnabled: { [weak self] enabled in
+                                       guard token.isCurrent else { return }
+                                       self?.model.setSoundEnabled(enabled)
+                                   },
                                    setLaunchAtLogin: { [weak self] enabled in
                                        guard token.isCurrent else { return }
                                        self?.model.setLaunchAtLogin(enabled)
@@ -147,7 +175,7 @@ final class PanelHost {
         content.focusRequest = focusRequest
         focusRequest = nil
         self.content = content
-        controller.rootView = HostShell(size: dimensions, panel: content, entered: { [weak self] in self?.interact() })
+        controller.rootView = HostShell(crt: crt, size: dimensions, panel: content, entered: { [weak self] in self?.interact() })
         updates = model.screenUpdates.sink { [weak self, weak content] snapshot in
             guard let self, let content, self.exposure === token, token.isCurrent else { return }
             let data = PanelData(snapshot)
@@ -200,19 +228,20 @@ final class PanelHost {
         motion.pause(closing: closing)
         content = nil
         if wasExposed {
-            controller.rootView = HostShell(size: dimensions)
+            controller.rootView = HostShell(crt: crt, size: dimensions)
             PanelTrace.event("Exposure end", motion.host)
         }
     }
 }
 
 struct HostShell: View {
+    let crt: CRTController
     let size: CGSize
     var panel: PanelContent?
     var entered: (() -> Void)?
 
     var body: some View {
-        Group {
+        CRTStage(controller: crt) {
             if let panel {
                 PanelView(content: panel)
                     .background(PointerEntry(entered: entered))

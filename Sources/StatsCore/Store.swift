@@ -227,6 +227,7 @@ public enum StoreError: Error, CustomStringConvertible {
 public struct HistoryPoint: Codable, Sendable, Hashable {
     public var t: Date
     public var cpuPercent: Double?
+    public var gpuPercent: Double? = nil
     public var memoryUsedPercent: Double?
     public var memoryUsedBytes: UInt64?
     /// "normal", "warning", "critical", or "unknown" when it could not be read.
@@ -242,6 +243,7 @@ public struct HistoryPoint: Codable, Sendable, Hashable {
         t = s.timestamp
         let cpu = s.isAvailable("cpu"), memory = s.isAvailable("memory"), network = s.isAvailable("network")
         cpuPercent = cpu ? s.cpu.usagePercent : nil
+        gpuPercent = s.isAvailable("gpu") ? s.gpu?.usagePercent : nil
         memoryUsedPercent = memory ? (s.memory.usedPercent * 10).rounded() / 10 : nil
         memoryUsedBytes = memory ? s.memory.usedBytes : nil
         memoryPressure = s.isAvailable("memoryPressure") ? s.memory.pressure : "unknown"
@@ -282,6 +284,7 @@ public struct HistoryPoint: Codable, Sendable, Hashable {
         if let v = cpuPercent, v.isFinite { sep(); s += "\"cpuPercent\":\(v)" }
         if let v = diskAvailableBytes { sep(); s += "\"diskAvailableBytes\":\(v)" }
         if let v = diskReadAt { sep(); s += "\"diskReadAt\":\"\(iso(v))\"" }
+        if let v = gpuPercent, v.isFinite { sep(); s += "\"gpuPercent\":\(v)" }
         sep(); s += "\"memoryPressure\":\(escaped(memoryPressure))"
         if let v = memoryUsedBytes { sep(); s += "\"memoryUsedBytes\":\(v)" }
         if let v = memoryUsedPercent, v.isFinite { sep(); s += "\"memoryUsedPercent\":\(v)" }
