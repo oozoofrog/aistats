@@ -165,7 +165,7 @@ struct QuietPeriod {
 }
 
 enum EffectID: Hashable {
-    case boot, grid, shimmer, hazard, warning, chartScan, chartChange, gpuChartChange
+    case boot, grid, shimmer, hazard, warning, chartScan, chartChange, gpuChartChange, spark
     case segment(MetricID), reading(MetricID), busy(AgentTarget), result(AgentTarget)
 
     var traceName: String {
@@ -178,6 +178,7 @@ enum EffectID: Hashable {
         case .chartScan: return "chartScan"
         case .chartChange: return "chartChange"
         case .gpuChartChange: return "gpuChartChange"
+        case .spark: return "spark"
         case .segment(let metric): return "segment." + metric.rawValue
         case .reading(let metric): return "reading." + metric.rawValue
         case .busy(let target): return "busy." + target.rawValue
@@ -191,6 +192,7 @@ enum EffectID: Hashable {
         case .shimmer: return Motion.shimmer
         case .hazard: return Motion.hazard
         case .chartScan: return Motion.chart
+        case .spark: return Motion.spark
         case .busy: return Motion.busy
         default: return nil
         }
@@ -201,6 +203,7 @@ enum EffectID: Hashable {
         switch self {
         case .grid, .shimmer: return quiet ? Motion.quietGutterFPS : Motion.loopFPS
         case .chartScan: return quiet ? Motion.quietChartFPS : Motion.loopFPS
+        case .spark: return quiet ? Motion.quietSparkFPS : Motion.loopFPS
         default: return Motion.loopFPS
         }
     }
@@ -324,7 +327,7 @@ final class HostMotion {
     }
 
     private static let effectIDs: [EffectID] = {
-        let global: [EffectID] = [.boot, .grid, .shimmer, .hazard, .warning, .chartScan, .chartChange, .gpuChartChange]
+        let global: [EffectID] = [.boot, .grid, .shimmer, .hazard, .warning, .chartScan, .chartChange, .gpuChartChange, .spark]
         let readings: [EffectID] = MetricID.allCases.flatMap { [.segment($0), .reading($0)] }
         let rows: [EffectID] = AgentTarget.allCases.flatMap { [.busy($0), .result($0)] }
         return global + readings + rows
@@ -414,6 +417,8 @@ final class HostMotion {
         var nextLoops: Set<EffectID> = [.grid, .shimmer]
         if next.screen.cpuHistory.count >= 2 || next.screen.gpuHistory.count >= 2 { nextLoops.insert(.chartScan) }
         if !next.warnings.isEmpty { nextLoops.insert(.hazard) }
+        // Sparks cost nothing while every component is healthy and the gauge is below overdrive.
+        if !next.strain.faults.isEmpty || next.strain.tier == .cyberpsychosis { nextLoops.insert(.spark) }
 
         for target in AgentTarget.allCases {
             let row = next.screen.registrations[target] ?? .init()

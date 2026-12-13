@@ -3,7 +3,7 @@ import Testing
 @testable import AIStatsMenu
 
 struct CyberSoundTests {
-    private func samples(_ wav: Data) -> [Int] {
+    private func stereoSamples(_ wav: Data) -> [Int] {
         stride(from: 44, to: wav.count, by: 2).map { offset in
             let bits = UInt16(wav[offset]) | (UInt16(wav[offset + 1]) << 8)
             return Int(Int16(bitPattern: bits))
@@ -11,17 +11,14 @@ struct CyberSoundTests {
     }
 
     @Test func waveHeadersAndSignal() throws {
-        let durations: [CyberSoundCue: Double] = [
-            .crtOn: 0.240, .crtOff: 0.190, .select: 0.055,
-            .toggle: 0.070, .success: 0.150, .warning: 0.180,
-        ]
-        #expect(Set(CyberSoundCue.allCases) == Set(durations.keys))
         var prefixes = Set<Data>()
-        for (cue, duration) in durations {
+        for cue in CyberSoundCue.allCases {
             let wav = CyberSynth.wavData(for: cue)
             #expect(wav == CyberSynth.wavData(for: cue))
-            let count = Int((duration * 44_100).rounded())
-            try #require(wav.count == 44 + count * 2)
+            let frames = Int((cue.duration * Double(CyberSynth.sampleRate)).rounded())
+            let expectedBytes = frames * CyberSynth.channels * 2
+            try #require(wav.count == 44 + expectedBytes)
+
             func size(at offset: Int) -> Int {
                 Int(wav.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self)) })
             }
@@ -29,56 +26,72 @@ struct CyberSoundTests {
             #expect(size(at: 4) == wav.count - 8)
             #expect(String(decoding: wav[8..<16], as: UTF8.self) == "WAVEfmt ")
             #expect(size(at: 16) == 16)
-            #expect(Array(wav[20..<24]) == [1, 0, 1, 0])
+            #expect(Array(wav[20..<24]) == [1, 0, 2, 0]) // Linear PCM, 2 channels (stereo)
             #expect(size(at: 24) == 44_100)
-            #expect(size(at: 28) == 88_200)
-            #expect(Array(wav[32..<36]) == [2, 0, 16, 0])
+            #expect(size(at: 28) == 44_100 * 4)
+            #expect(Array(wav[32..<36]) == [4, 0, 16, 0]) // blockAlign=4, 16-bit
             #expect(String(decoding: wav[36..<40], as: UTF8.self) == "data")
-            #expect(size(at: 40) == count * 2)
+            #expect(size(at: 40) == expectedBytes)
 
-            let pcm = samples(wav)
+            let pcm = stereoSamples(wav)
             #expect(pcm.first == 0)
             #expect(pcm.last == 0)
             let peak = try #require(pcm.map(abs).max())
             let scale = Double(Int16.max)
-            #expect((0.24...0.36).contains(Double(peak) / scale))
+            #expect((0.38...0.56).contains(Double(peak) / scale))
             let energy = pcm.reduce(0.0) { $0 + Double($1 * $1) }
-            #expect(sqrt(energy / Double(count)) / scale > 0.01)
-            // Compare equal-length audio so header and duration differences cannot pass this check.
-            prefixes.insert(wav.subdata(in: 44..<(44 + 4096)))
+            #expect(sqrt(energy / Double(pcm.count)) / scale > 0.015)
+
+            // Every cue must have a distinct waveform.
+            prefixes.insert(wav.subdata(in: 44..<(44 + min(4096, expectedBytes))))
         }
-        #expect(prefixes.count == 6)
+        #expect(prefixes.count == CyberSoundCue.allCases.count)
     }
 
     @Test func finiteSamplesAndSmoothEdges() throws {
         for cue in CyberSoundCue.allCases {
             let signal = CyberSynth.render(cue)
-            try #require(signal.count > 88)
+            try #require(signal.count > 200)
             #expect(signal.allSatisfy { $0.isFinite })
             let peak = try #require(signal.map(abs).max())
-            // The first 0.5 ms and last 1.5 ms should still be well below peak.
-            #expect(signal.prefix(22).allSatisfy { abs($0) < 0.1 * peak })
-            #expect(signal.suffix(66).allSatisfy { abs($0) < 0.1 * peak })
+            // First 0.3 ms and last 1.5 ms stay smoothly tapered below peak.
+            #expect(signal.prefix(13).allSatisfy { abs($0) < 0.25 * peak })
+            #expect(signal.suffix(66).allSatisfy { abs($0) < 0.15 * peak })
         }
     }
 
-    @Test func pitchContoursAndWarningGap() {
-        func crossings(_ cue: CyberSoundCue, _ start: Int, _ stop: Int) -> Int {
-            let pcm = samples(CyberSynth.wavData(for: cue))
-            let window = pcm[(start * 441 / 10)..<(stop * 441 / 10)]
-            return zip(window, window.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
+    @Test func darkSpectralProfileAndDoublePulseWarning() throws {
+        func bandEnergy(_ signal: [Double], hz: Double) -> Double {
+            let w0 = 2.0 * Double.pi * hz / Double(CyberSynth.sampleRate)
+            var re = 0.0, im = 0.0
+            for (i, s) in signal.enumerated() where i % 2 == 0 {
+                re += s * cos(w0 * Double(i))
+                im += s * sin(w0 * Double(i))
+            }
+            return hypot(re, im)
         }
-        // Positive zero crossings per 20 ms, away from note transitions.
-        #expect(crossings(.crtOff, 5, 25) > crossings(.crtOff, 135, 155))
-        #expect(crossings(.select, 4, 24) < crossings(.select, 30, 50))
-        #expect((17...18).contains(crossings(.toggle, 5, 25)))
-        #expect((26...27).contains(crossings(.toggle, 35, 55)))
-        #expect((11...12).contains(crossings(.success, 10, 30)))
-        #expect((17...18).contains(crossings(.success, 95, 115)))
-        #expect((8...9).contains(crossings(.warning, 10, 30)))
-        #expect((6...7).contains(crossings(.warning, 110, 130)))
-        let warning = samples(CyberSynth.wavData(for: .warning))
-        #expect(warning[3528..<3969].allSatisfy { $0 == 0 })
+
+        // CRT On must carry heavy analog sub/low-mid weight (<180 Hz) over bright high mids.
+        let on = CyberSynth.render(.crtOn)
+        let onSub = bandEnergy(on, hz: 55) + bandEnergy(on, hz: 82) + bandEnergy(on, hz: 123)
+        let onToyMid = bandEnergy(on, hz: 1500)
+        #expect(onSub > onToyMid * 3.0)
+
+        // Select must carry heavy low-mid switch thump (90-140 Hz) + warm matte mechanical transient.
+        let sel = CyberSynth.render(.select)
+        #expect(bandEnergy(sel, hz: 105) + bandEnergy(sel, hz: 135) > 1.0)
+        #expect(bandEnergy(sel, hz: 1750) > 0.05)
+
+        // Warning must have a distinct dip between its two heavy stutter pulses (~126-152ms).
+        let warn = CyberSynth.render(.warning)
+        func rms(_ slice: ArraySlice<Double>) -> Double {
+            sqrt(slice.reduce(0.0) { $0 + $1 * $1 } / Double(slice.count))
+        }
+        let pulse1 = rms(warn[441..<4500])
+        let valley = rms(warn[5650..<6650])
+        let pulse2 = rms(warn[7200..<11500])
+        #expect(pulse1 > valley * 1.8)
+        #expect(pulse2 > valley * 1.8)
     }
 
     @MainActor

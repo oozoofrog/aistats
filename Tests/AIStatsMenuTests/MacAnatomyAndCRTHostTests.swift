@@ -153,7 +153,9 @@ struct MacAnatomyAndCRTHostTests {
             renderer.scale = 1
             let image = try #require(renderer.cgImage)
             #expect(image.width == 348 && image.height == 196)
-            let center = try #require(image.cropping(to: CGRect(x: 100, y: 0, width: 148, height: 196)))
+            // The strain gauge (26 + 4 pt) shifts the columns: 95 pt slots leave the schematic at x 125..<253.
+            #expect(MacAnatomyLayout.columns(for: 348) == (26, 95))
+            let center = try #require(image.cropping(to: CGRect(x: 125, y: 0, width: 128, height: 196)))
             let bitmap = NSBitmapImageRep(cgImage: center)
             let bytes = try #require(bitmap.bitmapData)
             let pixels = Data(bytes: bytes, count: bitmap.bytesPerRow * bitmap.pixelsHigh)

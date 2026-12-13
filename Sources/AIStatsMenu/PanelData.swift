@@ -55,23 +55,49 @@ struct PanelData {
 
     struct ProcessRow: Equatable, Identifiable {
         let id: Int32
+        let pid: Int32
+        /// Nil when the sampler had no start time; the row then cannot be matched to a tree node.
+        let startToken: String?
         let name: String
         let cpu: String
         let memory: String
+        /// Share of the whole machine, the CPU slot's scale. Nil when the core count is unknown.
+        let cpuFraction: Double?
+        let memFraction: Double?
+        let fault: ComponentFault
+        /// The top CPU row while the CPU slot is `.critical`.
+        let isCulprit: Bool
+        let logicalCores: Int
         let accessibilityLabel: String
 
-        init(_ process: ProcessUsage) {
+        /// `rank` is the row's position in the CPU-ordered Top Processes list.
+        init(_ process: ProcessUsage, rank: Int? = nil, logicalCores: Int = 0, memoryTotal: UInt64 = 0,
+             strain: SystemStrain = SystemStrain(nil)) {
             id = process.pid
+            pid = process.pid
+            startToken = process.startToken
             name = process.name
             cpu = String(format: "%.1f%%", process.cpuPercent)
             memory = Format.bytes(process.memoryBytes)
-            accessibilityLabel = [name, cpu, memory].joined(separator: ", ")
+            self.logicalCores = logicalCores
+            cpuFraction = ProcessHeat.cpuFraction(process.cpuPercent, logicalCores: logicalCores)
+            memFraction = ProcessHeat.memFraction(process.memoryBytes, total: memoryTotal)
+            // Top Processes is ranked by CPU only, so only the CPU culprit can be named here.
+            fault = ProcessHeat.fault(cpuPercent: process.cpuPercent, memoryBytes: process.memoryBytes, strain: strain, cpuRank: rank)
+            isCulprit = ProcessHeat.isCulprit(fault)
+            let state = isCulprit ? "CPU 과부하 원인" : fault == .none ? nil : "\(fault.label)"
+            accessibilityLabel = [name, "PID \(pid)", "CPU \(cpu)", "메모리 \(memory)", state].compactMap { $0 }.joined(separator: ", ")
         }
+
+        /// The CPU reading's tag, with the same words as `ProcessHeat.tagText`.
+        var faultText: String? { ProcessHeat.tagText(fault) }
     }
 
     let screen: ScreenSnapshot
     let agentRows: [AgentTarget: AgentRow]
     let processRows: [ProcessRow]
+    /// Gauge score and per-component faults, from the same sample as `metrics`.
+    let strain: SystemStrain
     var warnings: [PanelWarning] = []
     var metrics: [MetricID: MetricDisplay] = [:]
 
@@ -80,7 +106,13 @@ struct PanelData {
         agentRows = Dictionary(uniqueKeysWithValues: AgentTarget.allCases.map { target in
             (target, AgentRow(registration: screen.registrations[target] ?? .init(), sessions: screen.sessionCount(target)))
         })
-        processRows = screen.topProcesses.map(ProcessRow.init)
+        let strain = SystemStrain(screen.sample)
+        self.strain = strain
+        let cores = screen.sample?.cpu.logicalCores ?? 0
+        let memoryTotal = screen.sample?.memory.totalBytes ?? screen.hardware.memoryBytes
+        processRows = screen.topProcesses.enumerated().map { i, process in
+            ProcessRow(process, rank: i, logicalCores: cores, memoryTotal: memoryTotal, strain: strain)
+        }
         guard let s = screen.sample else { return }
         warnings = PanelWarning.active(in: s)
         let pressure = s.isAvailable("memoryPressure") ? s.memory.pressure : nil
@@ -148,6 +180,8 @@ struct PanelData {
                              warning: warnings.contains(.thermal), compactReading: "AC")
     }
 
+    func fault(_ id: MetricID) -> ComponentFault { strain.fault(id) }
+
     func display(_ id: MetricID) -> MetricDisplay? {
         id == .battery ? powerSlotDisplay : metrics[id]
     }
@@ -155,7 +189,8 @@ struct PanelData {
     var bootLabels: Set<String> {
         var labels: Set<String> = ["AISTATS", "// SYSTEM", "// AGENTS"]
         if screen.sample != nil { labels.formUnion(["CPU", "GPU", "MEM", "DISK", "NET", metrics[.battery] == nil ? "PWR" : "BATTERY"]) }
-        if !screen.topProcesses.isEmpty { labels.insert("// PROCESSES") }
+        if !screen.topProcesses.isEmpty || screen.tree != nil || screen.orphans != nil { labels.insert("// PROCESSES") }
+        if (screen.orphans?.matched ?? 0) > 0 { labels.insert("// ORPHANS") }
         if !screen.otherClients.isEmpty { labels.insert("// CLIENTS") }
         if !screen.recentCalls.isEmpty { labels.insert("// CALLS") }
         return labels

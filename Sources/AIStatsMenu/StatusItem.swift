@@ -1,34 +1,82 @@
 import AppKit
 import StatsCore
 
+private extension MenuBarMetric {
+    var metricID: MetricID {
+        switch self {
+        case .cpu: return .cpu
+        case .gpu: return .gpu
+        case .memory: return .memory
+        case .disk: return .disk
+        case .network: return .network
+        }
+    }
+}
+
 struct StatusMetricCell: Equatable {
     let metric: MenuBarMetric
     var valueText = "—"
+    var compactPixelValue = "---"
     var secondaryText: String?
     var segments: Int?
     var secondarySegments: Int?
+    var fault: ComponentFault = .none
     var available: Bool { segments != nil }
 
-    init(_ metric: MenuBarMetric, sample: Snapshot) {
+    init(_ metric: MenuBarMetric, sample: Snapshot, strain: SystemStrain? = nil) {
         self.metric = metric
+        let resolvedStrain = strain ?? SystemStrain(sample)
+        self.fault = resolvedStrain.fault(metric.metricID)
         guard sample.isAvailable(metric.rawValue) else { return }
-        let value: Double?
+
         switch metric {
-        case .cpu: value = sample.cpu.usagePercent
-        case .gpu: value = sample.gpu?.usagePercent
-        case .memory: value = sample.memory.totalBytes == 0 ? nil : sample.memory.usedPercent
+        case .cpu:
+            setPercent(sample.cpu.usagePercent)
+        case .gpu:
+            if let value = sample.gpu?.usagePercent { setPercent(value) }
+        case .memory:
+            if sample.memory.totalBytes > 0 { setPercent(sample.memory.usedPercent) }
+        case .disk:
+            guard let disk = sample.disk, disk.totalBytes > 0 else { return }
+            let compact = Self.compactBytes(disk.availableBytes)
+            valueText = Format.bytes(disk.availableBytes)
+            compactPixelValue = compact
+            let used = Double(disk.totalBytes - min(disk.totalBytes, disk.availableBytes))
+            let usedPercent = (used / Double(disk.totalBytes)) * 100
+            segments = min(5, max(0, Int((usedPercent + 19) / 20)))
         case .network:
             let down = sample.network.receivedBytesPerSecond
             let up = sample.network.sentBytesPerSecond
             guard down.isFinite, up.isFinite, down >= 0, up >= 0 else { return }
-            (valueText, segments) = Self.rate(down)
-            (secondaryText, secondarySegments) = Self.rate(up)
-            return
+            let (downText, downSeg) = Self.rate(down)
+            let (upText, upSeg) = Self.rate(up)
+            valueText = downText
+            compactPixelValue = downText
+            secondaryText = upText
+            segments = downSeg
+            secondarySegments = upSeg
         }
-        guard let value, value.isFinite else { return }
+    }
+
+    private mutating func setPercent(_ value: Double) {
+        guard value.isFinite else { return }
         let percent = Int(min(100, max(0, value)).rounded())
         valueText = "\(percent)%"
+        compactPixelValue = "\(percent)%"
         segments = (percent + 19) / 20
+    }
+
+    private static func compactBytes(_ bytes: UInt64) -> String {
+        let gib = Double(bytes) / 1_073_741_824
+        if gib >= 1024 {
+            let tib = gib / 1024
+            return String(format: tib < 9.95 ? "%.1fT" : "%.0fT", tib)
+        }
+        if gib >= 1 {
+            return String(format: gib < 9.95 ? "%.1fG" : "%.0fG", gib)
+        }
+        let mib = max(0, Double(bytes) / 1_048_576)
+        return String(format: "%.0fM", mib)
     }
 
     private static func rate(_ bytes: Double) -> (String, Int) {
@@ -51,17 +99,39 @@ struct StatusMetricCell: Equatable {
 
     var spoken: String {
         guard available else { return "\(metric.tag) 측정 불가" }
-        guard let secondaryText else { return text }
-        return "NET 다운로드 \(valueText)/s 업로드 \(secondaryText)/s"
+        let faultNote = fault == .none ? "" : " (\(fault.label))"
+        if let secondaryText { return "NET 다운로드 \(valueText)/s 업로드 \(secondaryText)/s" }
+        if metric == .disk { return "DISK 여유 \(valueText)\(faultNote)" }
+        return "\(metric.tag) \(valueText)\(faultNote)"
     }
 }
 
 struct StatusRenderSpec: Equatable {
-    let style: MenuBarStyle
     var items: [StatusMetricCell]
+    var hiddenAlerts: [StatusMetricCell]
+    var chipBars: [Int]
+    var strainScore: Int
+    var strainTier: StrainTier
+    var systemWorstFault: ComponentFault
     let glyphs: StatusGlyphs
     let increaseContrast: Bool
+    let isDarkAppearance: Bool
     let isPlaceholder: Bool
+
+    var strainLevel: Int {
+        guard strainScore > 0 else { return 0 }
+        if strainScore >= SystemStrain.overdriveScore {
+            return strainScore >= 90 ? 7 : 6
+        }
+        return min(5, max(1, (strainScore * 5 + 79) / 80))
+    }
+
+    var worstFault: ComponentFault {
+        let itemMax = items.map(\.fault).max() ?? .none
+        let hiddenMax = hiddenAlerts.map(\.fault).max() ?? .none
+        let glyphFault: ComponentFault = glyphs.warning ? .warning : .none
+        return max(systemWorstFault, max(itemMax, max(hiddenMax, glyphFault)))
+    }
 }
 
 struct StatusPresentation: Equatable {
@@ -74,96 +144,184 @@ struct StatusPresentation: Equatable {
     private(set) var renderSpec: StatusRenderSpec
     var glyphs: StatusGlyphs { renderSpec.glyphs }
 
+    /// Legacy initializer kept for throttle unit tests.
     init(title: String, tooltip: String, glyphs: StatusGlyphs) {
         self.title = title
         self.tooltip = tooltip
-        options = MenuBarOptions(style: .text)
-        renderSpec = StatusRenderSpec(style: .text, items: [], glyphs: glyphs,
-                                      increaseContrast: false, isPlaceholder: title == Self.placeholder)
+        options = MenuBarOptions(metrics: [])
+        renderSpec = StatusRenderSpec(
+            items: [], hiddenAlerts: [], chipBars: [0, 0, 0],
+            strainScore: 0, strainTier: .nominal, systemWorstFault: .none,
+            glyphs: glyphs, increaseContrast: false, isDarkAppearance: true,
+            isPlaceholder: title == Self.placeholder
+        )
     }
 
     @MainActor
-    init(model: AppModel, increaseContrast: Bool = false) {
+    init(model: AppModel, increaseContrast: Bool = false, isDarkAppearance: Bool = true) {
         self.init(sample: model.screen.sample, options: model.menuBarOptions,
                   glyphs: StatusGlyphs(activity: model.agentActiveRecently, warning: model.hasWarning),
-                  increaseContrast: increaseContrast, agentCount: model.screen.agents.count)
+                  increaseContrast: increaseContrast, isDarkAppearance: isDarkAppearance,
+                  agentCount: model.screen.agents.count)
     }
 
     init(sample: Snapshot?, options: MenuBarOptions, glyphs: StatusGlyphs = .init(activity: false, warning: false),
-         increaseContrast: Bool = false, agentCount: Int = 0) {
+         increaseContrast: Bool = false, isDarkAppearance: Bool = true, agentCount: Int = 0) {
         let options = options.normalized()
         self.options = options
-        let metrics = options.metrics.isEmpty ? MenuBarOptions().metrics : options.metrics
-        let items = sample.map { sample in metrics.map { StatusMetricCell($0, sample: sample) } } ?? []
-        renderSpec = StatusRenderSpec(style: options.style, items: items, glyphs: glyphs,
-                                      increaseContrast: increaseContrast, isPlaceholder: sample == nil)
-        title = options.style == .text ? (sample == nil ? Self.placeholder : items.map(\.text).joined(separator: " · ")) : ""
-        let agents = agentCount > 0 ? ["에이전트 \(agentCount)개 연결됨"] : []
-        tooltip = ([Self.placeholder] + items.map(\.spoken) + agents).joined(separator: " · ")
+        let strain = SystemStrain(sample)
+
+        let items: [StatusMetricCell]
+        let hiddenAlerts: [StatusMetricCell]
+        let chipBars: [Int]
+        if let sample {
+            items = options.metrics.map { StatusMetricCell($0, sample: sample, strain: strain) }
+            // In HUD mode (1+ metrics chosen), auto-surface any faulted hidden metric so severe pressure is never silent.
+            // In 0-metric chip mode, the live chip icon itself signals faults with border color and sparks.
+            hiddenAlerts = options.metrics.isEmpty ? [] : MenuBarMetric.allCases.compactMap { metric in
+                guard !options.metrics.contains(metric), strain.fault(metric.metricID) != .none else { return nil }
+                return StatusMetricCell(metric, sample: sample, strain: strain)
+            }
+            let cpuBar = Self.chipBarLevel(sample.isAvailable("cpu") ? sample.cpu.usagePercent : nil)
+            let gpuBar = Self.chipBarLevel(sample.isAvailable("gpu") ? sample.gpu?.usagePercent : nil)
+            let memBar = Self.chipBarLevel(sample.isAvailable("memory") && sample.memory.totalBytes > 0 ? sample.memory.usedPercent : nil)
+            chipBars = [cpuBar, gpuBar, memBar]
+        } else {
+            items = []
+            hiddenAlerts = []
+            chipBars = [2, 4, 3]
+        }
+
+        let effectiveGlyphs = StatusGlyphs(
+            activity: glyphs.activity,
+            warning: glyphs.warning || !strain.faults.isEmpty || strain.tier == .cyberpsychosis
+        )
+        renderSpec = StatusRenderSpec(
+            items: items,
+            hiddenAlerts: hiddenAlerts,
+            chipBars: chipBars,
+            strainScore: strain.score,
+            strainTier: strain.tier,
+            systemWorstFault: strain.faults.values.max() ?? .none,
+            glyphs: effectiveGlyphs,
+            increaseContrast: increaseContrast,
+            isDarkAppearance: isDarkAppearance,
+            isPlaceholder: sample == nil
+        )
+        title = ""
+
+        var tooltipParts = [Self.placeholder]
+        if let sample {
+            tooltipParts.append("부하 \(strain.score) (\(strain.tier.label))")
+            let spokenMetrics = items.isEmpty
+                ? [MenuBarMetric.cpu, .gpu, .memory].map { StatusMetricCell($0, sample: sample, strain: strain).spoken }
+                : items.map(\.spoken)
+            tooltipParts += spokenMetrics
+            tooltipParts += hiddenAlerts.map(\.spoken)
+        }
+        if agentCount > 0 { tooltipParts.append("에이전트 \(agentCount)개 연결됨") }
+        tooltip = tooltipParts.joined(separator: " · ")
+    }
+
+    private static func chipBarLevel(_ percent: Double?) -> Int {
+        guard let percent, percent.isFinite else { return 0 }
+        return min(6, max(1, Int((min(100, max(0, percent)) * 6 / 100).rounded())))
     }
 
     var accessibilityLabel: String {
-        var readings = renderSpec.items.map(\.spoken)
+        var readings = renderSpec.items.map(\.spoken) + renderSpec.hiddenAlerts.map(\.spoken)
         if readings.isEmpty, !title.isEmpty, title != Self.placeholder { readings = [title] }
-        return ([Self.placeholder] + readings + glyphs.descriptions).joined(separator: " · ")
+        let strainText = renderSpec.isPlaceholder ? [] : ["시스템 부하 \(renderSpec.strainScore) \(renderSpec.strainTier.label)"]
+        return ([Self.placeholder] + strainText + readings + glyphs.descriptions).joined(separator: " · ")
     }
 
     struct ReadingSignature: Equatable {
         let title: String
         let items: [StatusMetricCell]
+        let hiddenAlerts: [StatusMetricCell]
+        let chipBars: [Int]
+        let strainScore: Int
         let placeholder: Bool
     }
 
     var readingSignature: ReadingSignature {
-        ReadingSignature(title: title, items: renderSpec.items, placeholder: renderSpec.isPlaceholder)
+        ReadingSignature(
+            title: title, items: renderSpec.items, hiddenAlerts: renderSpec.hiddenAlerts,
+            chipBars: renderSpec.chipBars, strainScore: renderSpec.strainScore,
+            placeholder: renderSpec.isPlaceholder
+        )
     }
 
-    /// Keep glyphs and the tooltip live. Allow half a refresh of jitter on the second tick.
+    /// Throttle routine numeric updates for 4s while letting fault, tier, glyph, option, or appearance changes apply immediately.
     func holdingTitle(of last: Self?, writtenAt written: TimeInterval?, now: TimeInterval) -> Self {
         guard let last, let written, !last.renderSpec.isPlaceholder, !renderSpec.isPlaceholder,
-              options == last.options, renderSpec.increaseContrast == last.renderSpec.increaseContrast,
+              options == last.options,
+              renderSpec.increaseContrast == last.renderSpec.increaseContrast,
+              renderSpec.isDarkAppearance == last.renderSpec.isDarkAppearance,
+              renderSpec.strainTier == last.renderSpec.strainTier,
+              renderSpec.worstFault == last.renderSpec.worstFault,
+              renderSpec.hiddenAlerts.map(\.metric) == last.renderSpec.hiddenAlerts.map(\.metric),
+              renderSpec.items.map(\.fault) == last.renderSpec.items.map(\.fault),
               now - written < Self.titleInterval - AppModel.refreshInterval / 2 else { return self }
         var held = self
         held.title = last.title
         held.renderSpec.items = last.renderSpec.items
+        held.renderSpec.hiddenAlerts = last.renderSpec.hiddenAlerts
+        held.renderSpec.chipBars = last.renderSpec.chipBars
+        held.renderSpec.strainScore = last.renderSpec.strainScore
         return held
     }
 
-    // Only include values that change the image's pixels. In particular a new percentage
-    // within the same meter segment should never trigger a status item snapshot.
     enum Artwork: Equatable {
-        case icon
-        case glyphsOnly
-        case bars([[Int?]], contrast: Bool)
-        case stacked([StatusMetricCell], contrast: Bool)
+        case liveChip(bars: [Int], strainLevel: Int, worstFault: ComponentFault)
+        case hud(items: [StatusMetricCell], hiddenAlerts: [StatusMetricCell], strainLevel: Int, strainTier: StrainTier)
     }
 
     struct ImageKey: Equatable {
         let artwork: Artwork
-        let glyphs: StatusGlyphs
+        let agentActive: Bool
+        let increaseContrast: Bool
+        let isDarkAppearance: Bool
+
+        var hasColorEmission: Bool {
+            if agentActive { return true }
+            switch artwork {
+            case .liveChip(_, let strainLevel, let worstFault):
+                return worstFault != .none || strainLevel >= 5
+            case .hud(let items, let hiddenAlerts, _, let strainTier):
+                return strainTier != .nominal || !hiddenAlerts.isEmpty || items.contains { $0.fault != .none }
+            }
+        }
+
+        var image: NSImage { PixelMenuBarRenderer.render(self) }
     }
 
     var imageKey: ImageKey {
-        let artwork: Artwork
         let spec = renderSpec
-        if !title.isEmpty {
-            artwork = .glyphsOnly
-        } else if spec.items.isEmpty {
-            artwork = .icon
+        let artwork: Artwork
+        if spec.items.isEmpty && spec.hiddenAlerts.isEmpty {
+            let chipStrain = min(6, max(0, (spec.strainScore * 6 + 99) / 100))
+            artwork = .liveChip(bars: spec.chipBars, strainLevel: chipStrain, worstFault: spec.worstFault)
         } else {
-            switch spec.style {
-            case .icon, .text: artwork = .icon
-            case .bars:
-                artwork = .bars(spec.items.map {
-                    $0.metric == .network ? [$0.segments, $0.secondarySegments] : [$0.segments]
-                }, contrast: spec.increaseContrast)
-            case .stacked: artwork = .stacked(spec.items, contrast: spec.increaseContrast)
-            }
+            artwork = .hud(
+                items: spec.items,
+                hiddenAlerts: spec.hiddenAlerts,
+                strainLevel: spec.strainLevel,
+                strainTier: spec.strainTier
+            )
         }
-        return ImageKey(artwork: artwork, glyphs: glyphs)
+        return ImageKey(
+            artwork: artwork,
+            agentActive: spec.glyphs.activity,
+            increaseContrast: spec.increaseContrast,
+            isDarkAppearance: spec.isDarkAppearance
+        )
     }
 
-    var image: NSImage? { imageKey.image }
+    var image: NSImage? {
+        if !title.isEmpty { return nil }
+        return imageKey.image
+    }
 
     @MainActor
     func apply(to button: NSStatusBarButton, after last: Self?) {
@@ -172,10 +330,10 @@ struct StatusPresentation: Equatable {
             PanelTrace.event("Status write", "", "title")
         }
         let key = imageKey
-        if key != last?.imageKey {
-            let image = key.image
-            button.image = image
-            button.imagePosition = title.isEmpty ? .imageOnly : (image == nil ? .noImage : .imageLeading)
+        if key != last?.imageKey || button.image == nil {
+            let rendered = title.isEmpty ? key.image : nil
+            button.image = rendered
+            button.imagePosition = title.isEmpty ? .imageOnly : (rendered == nil ? .noImage : .imageLeading)
             PanelTrace.event("Status write", "", "image")
         }
         if tooltip != last?.tooltip {
@@ -189,150 +347,11 @@ struct StatusPresentation: Equatable {
     }
 }
 
-private extension StatusPresentation.ImageKey {
-    var image: NSImage? {
-        let leading = glyphs.image
-        let offset = leading.map { $0.size.width + 4 } ?? 0
-        let width: CGFloat
-        switch artwork {
-        case .glyphsOnly: return leading
-        case .icon: width = 16
-        case .bars(let groups, _): width = CGFloat(groups.count * 11 - 3)
-        case .stacked(let items, _): width = items.reduce(-5) { $0 + columnWidth($1) + 5 }
-        }
-        let result = NSImage(size: NSSize(width: offset + width, height: 16), flipped: true) { rect in
-            if let leading {
-                leading.draw(in: NSRect(x: 0, y: (16 - leading.size.height) / 2,
-                                        width: leading.size.width, height: leading.size.height),
-                             from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            }
-            var x = offset
-            switch artwork {
-            case .glyphsOnly: break
-            case .icon: drawIcon(x)
-            case .bars(let groups, let contrast):
-                for group in groups {
-                    drawMeter(group, x: x, contrast: contrast)
-                    x += 11
-                }
-            case .stacked(let items, let contrast):
-                for item in items {
-                    let w = columnWidth(item)
-                    drawColumn(item, center: x + w / 2, contrast: contrast)
-                    x += w + 5
-                }
-            }
-            return true
-        }
-        result.isTemplate = true
-        return result
-    }
-
-    func drawIcon(_ x: CGFloat) {
-        NSColor.black.set()
-        let frame = NSBezierPath()
-        frame.move(to: NSPoint(x: x + 1, y: 4))
-        for (dx, y): (CGFloat, CGFloat) in [(4, 1), (15, 1), (15, 12), (12, 15), (1, 15)] {
-            frame.line(to: NSPoint(x: x + dx, y: y))
-        }
-        frame.close()
-        frame.lineWidth = 1
-        frame.stroke()
-        for (i, height) in [4, 8, 6].enumerated() {
-            NSRect(x: x + 4 + CGFloat(i * 3), y: 12 - CGFloat(height), width: 2, height: CGFloat(height)).fill()
-        }
-    }
-
-    func drawMeter(_ group: [Int?], x: CGFloat, contrast: Bool) {
-        guard group[0] != nil else {
-            NSColor.black.set()
-            let outline = NSBezierPath(rect: NSRect(x: x + 0.5, y: 1.5, width: 7, height: 13))
-            outline.setLineDash([2, 1], count: 2, phase: 0)
-            outline.lineWidth = 1
-            outline.stroke()
-            return
-        }
-        for (i, level) in group.enumerated() {
-            for slot in 0..<5 {
-                let alpha: CGFloat = slot < (level ?? 0) ? 1 : (contrast ? 0.45 : 0.26)
-                NSColor.black.withAlphaComponent(alpha).set()
-                let rect = NSRect(x: x + CGFloat(i * 5), y: CGFloat(13 - slot * 3),
-                                  width: group.count == 1 ? 8 : 3, height: 2)
-                if slot == 0 || slot == 4 {
-                    NSBezierPath(roundedRect: rect, xRadius: 1, yRadius: 1).fill()
-                } else {
-                    rect.fill()
-                }
-            }
-        }
-    }
-
-    func columnWidth(_ item: StatusMetricCell) -> CGFloat { item.metric == .network ? 34 : 28 }
-
-    func drawColumn(_ item: StatusMetricCell, center: CGFloat, contrast: Bool) {
-        func line(_ text: String, _ y: CGFloat, _ font: NSFont, _ alpha: CGFloat) {
-            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.black.withAlphaComponent(alpha)]
-            let string = text as NSString
-            let size = string.size(withAttributes: attrs)
-            let point = NSPoint(x: (center * 2 - size.width).rounded() / 2, y: y - size.height / 2)
-            string.draw(at: point, withAttributes: attrs)
-        }
-        if let up = item.secondaryText {
-            let font = NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .semibold)
-            line("↓" + item.valueText, 4, font, 0.95)
-            line("↑" + up, 12, font, 0.72)
-        } else {
-            line(item.metric.tag, 3.5, .boldSystemFont(ofSize: 7), contrast ? 0.92 : 0.68)
-            line(item.valueText, 11.5, .monospacedDigitSystemFont(ofSize: 9.5, weight: .semibold), 1)
-        }
-    }
-}
-
 struct StatusGlyphs: Equatable {
     var activity: Bool
     var warning: Bool
 
     var descriptions: [String] {
         (activity ? ["에이전트가 조회 중"] : []) + (warning ? ["시스템 경고"] : [])
-    }
-
-    var image: NSImage? {
-        guard activity || warning else { return nil }
-        let gap = S.xs
-        let height = S.warningGlyph
-        let width = (activity ? S.statusGlyph : 0) + (warning ? height : 0) + (activity && warning ? gap : 0)
-        let result = NSImage(size: NSSize(width: width, height: height), flipped: true) { rect in
-            NSColor.black.set()
-            if activity {
-                let w = S.statusGlyph
-                let x = w / 2, y = rect.midY
-                let diamond = NSBezierPath()
-                diamond.move(to: NSPoint(x: x, y: y - x))
-                diamond.line(to: NSPoint(x: w, y: y))
-                diamond.line(to: NSPoint(x: x, y: y + x))
-                diamond.line(to: NSPoint(x: 0, y: y))
-                diamond.line(to: NSPoint(x: x, y: y))
-                diamond.line(to: NSPoint(x: S.xxs, y: y - S.xxs))
-                diamond.close()
-                diamond.fill()
-            }
-            if warning {
-                let x = rect.maxX - height, mid = x + height / 2
-                let triangle = NSBezierPath()
-                triangle.move(to: NSPoint(x: mid, y: 1))
-                triangle.line(to: NSPoint(x: rect.maxX - 1, y: height - 1))
-                triangle.line(to: NSPoint(x: x + 1, y: height - 1))
-                triangle.close()
-                triangle.move(to: NSPoint(x: mid, y: S.xs + 1))
-                triangle.line(to: NSPoint(x: mid, y: S.md))
-                triangle.lineWidth = 1.25
-                triangle.stroke()
-                NSBezierPath(ovalIn: NSRect(x: mid - 0.75, y: height - S.xs, width: 1.5, height: 1.5)).fill()
-            }
-            return true
-        }
-        result.isTemplate = true
-        result.accessibilityDescription = descriptions.joined(separator: " · ")
-        return result
     }
 }

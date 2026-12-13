@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var allowImmediateWindowClose = false
     private var dialog: ConfirmationDialog?
     private var observers = Set<AnyCancellable>()
+    private var appearanceObservation: NSKeyValueObservation?
     private var eventMonitor: Any?
     private lazy var popupHost = makeHost("popover")
     private lazy var windowHost = makeHost("window")
@@ -55,6 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.action = #selector(handleStatusItemClick)
             button.font = S.statusFont
+            appearanceObservation = button.observe(\.effectiveAppearance) { [weak self] _, _ in
+                Task { @MainActor [weak self] in self?.updateButton() }
+            }
         }
         popover.behavior = .transient
         popover.animates = false
@@ -147,7 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private func updateButton() {
         guard let button = statusItem.button else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        let next = StatusPresentation(model: model, increaseContrast: theme.options.increaseContrast)
+        let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let next = StatusPresentation(model: model, increaseContrast: theme.options.increaseContrast, isDarkAppearance: isDark)
             .holdingTitle(of: statusPresentation, writtenAt: statusReadingsWritten, now: now)
         guard next != statusPresentation else { return }
         if next.readingSignature != statusPresentation?.readingSignature { statusReadingsWritten = now }
@@ -177,15 +182,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             item.state = selected ? .on : .off
             return item
         }
-        menu.addItem(withTitle: "표시 방식", action: nil, keyEquivalent: "").isEnabled = false
-        for style in MenuBarStyle.allCases {
-            _ = option(style.label, value: style, selected: options.style == style)
-        }
-        menu.addItem(.separator())
         menu.addItem(withTitle: "표시 항목", action: nil, keyEquivalent: "").isEnabled = false
         for metric in MenuBarMetric.allCases {
-            let item = option(metric.tag, value: metric, selected: options.metrics.contains(metric))
-            item.isEnabled = options.canToggle(metric)
+            _ = option(metric.tag, value: metric, selected: options.metrics.contains(metric))
         }
         menu.addItem(.separator())
         let soundItem = menu.addItem(withTitle: "사운드 효과", action: #selector(toggleSoundEffects), keyEquivalent: "")
@@ -198,13 +197,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     @objc private func selectMenuOption(_ sender: NSMenuItem) {
-        var options = model.menuBarOptions
-        if let style = sender.representedObject as? MenuBarStyle {
-            options.style = style
-        } else if let metric = sender.representedObject as? MenuBarMetric, options.canToggle(metric) {
-            options = options.toggling(metric)
+        if let metric = sender.representedObject as? MenuBarMetric {
+            model.setMenuBarOptions(model.menuBarOptions.toggling(metric))
         }
-        model.setMenuBarOptions(options)
     }
 
     @objc private func toggleSoundEffects() {

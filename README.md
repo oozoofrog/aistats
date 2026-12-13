@@ -4,7 +4,7 @@
 
 Free · MIT License · **100% local** (zero network calls, zero telemetry, zero cloud accounts) · Apple Silicon & Intel Universal (`macOS 14+`)
 
-> **Language note:** The CLI and MCP server (`aistats`) are 100% English. The menu bar app UI is currently Korean in `v0.5.0`; English and multilingual UI support is planned for `v0.5.1`.
+> **Language note:** The CLI and MCP server (`aistats`) are 100% English. The menu bar app UI is currently Korean in `v0.5.1`; English and multilingual UI support is planned for `v0.5.2`.
 
 <p align="center">
   <img src="docs/assets/aistats-demo.gif" alt="AIStats CRT power on/off and Mac internal hardware anatomy demo" width="380">
@@ -21,14 +21,15 @@ aistats install claude-code   # or codex, antigravity, claude-desktop, cursor, a
 ```
 
 Or download the Apple-notarized Universal DMG directly:
-- **[Download AIStats-0.5.0-universal.dmg](https://github.com/oozoofrog/aistats/releases/download/v0.5.0/AIStats-0.5.0-universal.dmg)** (Developer ID signed + notarized + stapled)
-- **[Landing Page](https://oozoofrog.github.io/aistats/)**
+- **[Download AIStats-0.5.1-universal.dmg](https://github.com/oozoofrog/aistats/releases/download/v0.5.1/AIStats-0.5.1-universal.dmg)** (Developer ID signed + notarized + stapled)
+- **[Landing Page](https://oozoofrog.dev/aistats/)**
 
 ## What makes AIStats different
 
-- **Real Mac internal hardware cutaway (`AIStatsMenu`):** Detects your Mac form factor (`Mac mini`, `Mac Studio`, `MacBook Pro`, `MacBook Air`, `iMac`, `Mac Pro`) and maps live **CPU, GPU (IOKit), Memory, Disk, Network, and Battery/Power** readings onto its physical internal blueprint with clickable component inspection and 2-minute CPU/GPU sparklines.
-- **CRT power on/off & procedural Cyberpunk SFX:** Panel open/close plays an interruptible CRT beam ignition/collapse transition (automatically bypassed under macOS Reduce Motion) paired with zero-idle-CPU synthesized Cyberpunk UI sound effects (with an on/off toggle).
-- **Configurable menu bar HUD:** Choose **Stacked** (default, ~86pt), **Bars** (5-segment micro-meters), **Icon**, or **Text**, and toggle individual `CPU` / `GPU` / `MEM` / `NET` indicators from the panel or right-click menu.
+- **Real Mac internal hardware cutaway + Cyberpsychosis strain gauge (`AIStatsMenu`):** Detects your Mac form factor (`Mac mini`, `Mac Studio`, `MacBook Pro`, `MacBook Air`, `iMac`, `Mac Pro`), maps live **CPU, GPU (IOKit), Memory, Disk, Network, and Battery/Power** readings onto its physical internal blueprint, and displays a 20-segment vertical Cyberpsychosis load gauge with procedural electric sparks arcing off stressed chips (such as `MEM` under severe memory pressure).
+- **1px pixel-art Cyberpunk menu bar HUD:** Integer-grid bitmap glyphs, mini vertical strain gauge, and 5 toggleable metrics (`CPU`, `GPU`, `MEM`, `DISK`, `NET`; turning all 5 off switches to a live 16×16 Cyberdeck chip icon). Monochrome template in normal states; selective color break (cyan agent pulse, amber/crimson inverted alert badges with pixel sparks) on pressure or overload.
+- **Unified Kiroshi 3-tab Process module (`SCAN` / `TRACE` / `ORPHAN`):** Links `#1` CPU/MEM culprit processes directly to hardware overload badges (`⚡원인`), traces per-agent process trees in a single-axis vertical view with a Kiroshi node inspector and clamped `ThresholdStepper` alerts, and keeps orphaned background processes always visible in a dedicated danger card with safe SIGTERM confirmation.
+- **CRT power on/off & Lo-Fi Analog Synth × Cyberpunk SFX:** Interruptible CRT beam ignition/collapse transition (bypassed under macOS Reduce Motion) paired with zero-idle-CPU stereo procedural audio (4-pole ladder filter, detuned analog saw/sub, tape saturation, dark dub chamber; toggleable on/off).
 - **MCP server built for agent token budgets (`aistats`):** Every MCP response stays under **4 KiB**, supports `since` delta cursors to avoid repeated payloads, tracks per-agent process trees and orphaned background processes, and replaces shell `sleep` loops with `wait_for`.
 
 <p align="center">

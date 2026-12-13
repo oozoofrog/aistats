@@ -151,13 +151,17 @@ struct TerminationConsent: Consent {
 
     @MainActor func confirm(_ model: AppModel) { model.terminate(row) }
 
-    static func elapsed(_ seconds: TimeInterval) -> String {
-        let s = max(0, Int(seconds))
-        if s < 60 { return "\(s)초" }
-        if s < 3600 { return "\(s / 60)분" }
-        if s < 86400 { return "\(s / 3600)시간 \(s % 3600 / 60)분" }
-        return "\(s / 86400)일 \(s % 86400 / 3600)시간"
-    }
+    static func elapsed(_ seconds: TimeInterval) -> String { elapsedText(seconds) }
+}
+
+/// A Korean elapsed time, coarse to fine: "59초", "12분", "3시간 5분", "2일 1시간".
+/// Shared by the termination dialog, the orphan rows and the TRACE inspector.
+func elapsedText(_ seconds: TimeInterval) -> String {
+    let s = seconds.isFinite ? max(0, Int(seconds)) : 0
+    if s < 60 { return "\(s)초" }
+    if s < 3600 { return "\(s / 60)분" }
+    if s < 86400 { return "\(s / 3600)시간 \(s % 3600 / 60)분" }
+    return "\(s / 86400)일 \(s % 86400 / 3600)시간"
 }
 
 extension OrphanTermination.Outcome {
@@ -176,55 +180,210 @@ extension OrphanTermination.Outcome {
     var isError: Bool { self != .exited }
 }
 
-struct OrphanPanel: View {
-    let report: OrphanReport
-    let results: [AppModel.TerminationResult]
-    let terminate: (OrphanReport.Row) -> Void
-    @FocusState.Binding var focus: PanelFocus?
-    @AppStorage(Lineage.closedPanelKey) private var closedPanel = false
-    @State private var expanded = true
+extension AppModel.TerminationResult {
+    /// Stable identity of a result: a later result for the same pid and name replaces it (`AppModel.showTermination`).
+    var key: String { "\(pid)/\(name)" }
+    var isPending: Bool { !isError && message.hasSuffix("…") }
+}
 
-    var body: some View {
-        DisclosureGroup("남은 프로세스", isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: S.xxs) {
-                Text(Self.coverage(report)).foregroundStyle(Ink.muted.color).fixedSize(horizontal: false, vertical: true)
-                ForEach(report.processes, id: \.startToken) { row in
-                    HStack(spacing: S.xs) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("\(row.name) · PID \(row.pid)").font(Theme.TypeRole.data.font).lineLimit(1)
-                            Text("\(row.session) · \(Format.bytes(row.memoryBytes))").foregroundStyle(Ink.muted.color).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                        let id = PanelFocus.orphan(row.pid, row.startToken)
-                        Button("종료…") { terminate(row) }
-                            .buttonStyle(PanelButtonStyle(kind: .secondary, focused: focus == id))
-                            .focusable().focusEffectDisabled().focused($focus, equals: id)
-                            .onKeyPress(keys: [.space, .return]) { _ in terminate(row); return .handled }
-                            .accessibilityLabel("\(row.name) PID \(row.pid) 종료")
-                    }
-                }
-                ForEach(results.indices, id: \.self) { i in
-                    Text("\(results[i].name) (PID \(results[i].pid)): \(results[i].message)")
-                        .foregroundStyle(results[i].isError ? Ink.amber.color : Ink.text.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                KeyToggle(title: "패널을 닫아도 계보 기록", isOn: $closedPanel)
-            }.padding(.leading, 6)
-        }
-        .environment(\.colorScheme, .dark)
-        .foregroundStyle(Ink.text.color)
-    }
-
-    private static let coverageDate: DateFormatter = {
+/// The coverage sentence and its tone. Healthy coverage is muted; gaps are amber; an unreadable store is magenta.
+enum OrphanCoverage {
+    private static let date: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "M월 d일 HH:mm"
         return f
     }()
 
-    static func coverage(_ r: OrphanReport) -> String {
+    static func text(_ r: OrphanReport) -> String {
         guard r.reason == nil else { return "이 버전에서 읽을 수 없는 계보 기록 형식입니다." }
         guard let since = r.coverageSince else { return "계보 기록이 아직 없습니다. 에이전트 세션이 연결된 동안 기록합니다." }
         let head = r.matched == 0 ? "남은 프로세스 없음" : "남은 프로세스 \(r.matched)개"
-        return "\(head) · \(coverageDate.string(from: since)) 이후 기록 기준 · 기록 공백 \(r.coverageGaps)회"
+        return "\(head) · \(date.string(from: since)) 이후 기록 기준 · 기록 공백 \(r.coverageGaps)회"
+    }
+
+    /// Nil for healthy coverage.
+    static func tone(_ r: OrphanReport) -> (symbol: String, ink: Ink)? {
+        if r.reason != nil { return ("xmark.square", .magenta) }
+        if r.coverageGaps > 0 || r.coverageSince == nil { return ("exclamationmark.triangle", .amber) }
+        return nil
+    }
+
+    static func line(_ r: OrphanReport, theme: Theme) -> some View {
+        let tone = tone(r)
+        return HStack(alignment: .top, spacing: S.iconGap) {
+            if let tone { Glyph(symbol: tone.symbol, color: tone.ink).padding(.top, S.xxs) }
+            Text(text(r))
+                .foregroundStyle(tone?.ink == .magenta ? Ink.magenta.color : theme.detail)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Theme.TypeRole.body.font)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The danger card under the process module. It never hides behind a tab: it shows whenever an orphan is
+/// matched, and also, without the danger chrome, while a termination result is still on screen.
+struct OrphanDangerCard: View {
+    let report: OrphanReport
+    let results: [AppModel.TerminationResult]
+    let terminate: (OrphanReport.Row) -> Void
+    let content: PanelContent
+    @FocusState.Binding var focus: PanelFocus?
+    @Environment(\.panelTheme) private var theme
+
+    static func isShown(_ report: OrphanReport?, results: [AppModel.TerminationResult]) -> Bool {
+        isDanger(report) || (report != nil && !results.isEmpty)
+    }
+
+    static func isDanger(_ report: OrphanReport?) -> Bool { (report?.matched ?? 0) > 0 }
+
+    /// Results matched to their live row by pid and name, and the rest in their given order.
+    static func partition(rows: [OrphanReport.Row], results: [AppModel.TerminationResult])
+        -> (byRow: [String: AppModel.TerminationResult], unmatched: [AppModel.TerminationResult]) {
+        let live = Set(rows.map { "\($0.pid)/\($0.name)" })
+        var byRow: [String: AppModel.TerminationResult] = [:]
+        var unmatched: [AppModel.TerminationResult] = []
+        for result in results {
+            if live.contains(result.key) { if byRow[result.key] == nil { byRow[result.key] = result } }
+            else if !unmatched.contains(where: { $0.key == result.key }) { unmatched.append(result) }
+        }
+        return (byRow, unmatched)
+    }
+
+    var body: some View {
+        let danger = Self.isDanger(report)
+        let split = Self.partition(rows: report.processes, results: results)
+        VStack(alignment: .leading, spacing: S.rowGap) {
+            if danger {
+                StaticArtwork(artwork: .hazard, decoration: content.decoration).equatable()
+                    .frame(height: S.hazardHeight)
+            }
+            HStack(alignment: .center, spacing: S.sm) {
+                Glyph(symbol: danger ? "exclamationmark.triangle.fill" : "checkmark.square", color: danger ? .danger : .green,
+                      size: S.warningGlyph)
+                content.instrument("// ORPHANS", color: danger ? .danger : .muted)
+                if danger {
+                    Text(verbatim: "\(report.matched)")
+                        .font(Theme.TypeRole.data.font.bold()).monospacedDigit()
+                        .foregroundStyle(Ink.ground.color)
+                        .padding(.horizontal, S.xs)
+                        .background(Chamfer(cut: S.xs).fill(Ink.danger.color))
+                        .accessibilityLabel("\(report.matched)개")
+                }
+                Spacer(minLength: 0)
+            }
+            Text(danger ? "종료된 세션이 남긴 프로세스" : "남은 프로세스 없음")
+                .font(Theme.TypeRole.heading.font)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(report.processes, id: \.startToken) { row in
+                rowView(row, result: split.byRow["\(row.pid)/\(row.name)"])
+            }
+            if report.truncated {
+                Text("외 \(max(0, report.matched - report.processes.count))개").font(Theme.TypeRole.body.font).foregroundStyle(theme.detail)
+            }
+            ForEach(split.unmatched, id: \.key) { outcome($0) }
+            OrphanCoverage.line(report, theme: theme)
+        }
+        .padding(S.cardInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { CardSurface(outline: danger ? .danger : .muted, opacity: danger ? 1 : FX.neutralOutline) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(danger ? "남은 프로세스 \(report.matched)개" : "프로세스 종료 결과")
+    }
+
+    private func ended(_ row: OrphanReport.Row) -> String {
+        if let at = row.endedAt { return "세션 종료 \(elapsedText(report.observedAt.timeIntervalSince(at))) 전" }
+        return "세션 종료 시각 불명"
+    }
+
+    private func cpu(_ seconds: Double) -> String {
+        seconds < 60 ? String(format: "CPU %.1f초", seconds) : "CPU " + elapsedText(seconds)
+    }
+
+    private func rowView(_ row: OrphanReport.Row, result: AppModel.TerminationResult?) -> some View {
+        let id = PanelFocus.orphan(row.pid, row.startToken)
+        let shape = Chamfer(cut: S.smallChamfer)
+        return VStack(alignment: .leading, spacing: S.xs) {
+            HStack(alignment: .center, spacing: S.sm) {
+                VStack(alignment: .leading, spacing: S.xxs) {
+                    HStack(spacing: S.xs) {
+                        Text(verbatim: "▲").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.danger.color)
+                            .accessibilityHidden(true)
+                        Text(row.name).font(Theme.TypeRole.heading.font).lineLimit(1).truncationMode(.middle)
+                        Text(verbatim: "PID \(row.pid)").font(Theme.TypeRole.data.font).monospacedDigit()
+                            .foregroundStyle(theme.detail).fixedSize()
+                    }
+                    Text("\(row.session) · \(ended(row)) · \(Format.bytes(row.memoryBytes)) · \(cpu(row.cpuSeconds))")
+                        .font(Theme.TypeRole.data.font).monospacedDigit()
+                        .foregroundStyle(theme.detail)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(row.endedAt == nil ? "종료 시각을 알 수 없음 · 마지막 확인 이후 계산" : "")
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: S.xs)
+                Button { terminate(row) } label: {
+                    HStack(spacing: S.xs) {
+                        Image(systemName: "xmark.octagon").foregroundStyle(Ink.danger.color)
+                        Text("종료…")
+                    }
+                }
+                .buttonStyle(PanelButtonStyle(kind: .secondary, focused: focus == id, outline: .danger))
+                .focusable().focusEffectDisabled().focused($focus, equals: id)
+                .onKeyPress(keys: [.space, .return]) { _ in terminate(row); return .handled }
+                .accessibilityLabel("\(row.name) PID \(row.pid) 종료")
+                .fixedSize()
+            }
+            if let result { outcome(result) }
+        }
+        .padding(S.sm)
+        .background {
+            shape.fill(Ink.ground.color.opacity(0.6))
+                .overlay { shape.strokeBorder(theme.options.increaseContrast ? Ink.focus.color : Ink.danger.color.opacity(FX.neutralOutline),
+                                              lineWidth: theme.boundary) }
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// One termination outcome: a busy hexagon while pending, a check when it exited, a magenta mark on an error.
+    private func outcome(_ result: AppModel.TerminationResult) -> some View {
+        let symbol = result.isPending ? "hexagon" : result.isError ? "xmark.square" : "checkmark"
+        let ink: Ink = result.isPending ? .cyan : result.isError ? .magenta : .green
+        return HStack(alignment: .top, spacing: S.iconGap) {
+            Glyph(symbol: symbol, color: ink).padding(.top, S.xxs)
+            Text(verbatim: "\(result.name) (PID \(result.pid)): \(result.message)")
+                .foregroundStyle(result.isError ? Ink.magenta.color : Ink.text.color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(Theme.TypeRole.body.font)
+        .padding(.horizontal, S.xs)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The ORPHAN tab: coverage status and the lineage recording setting, apart from the danger card.
+struct OrphanConfigTab: View {
+    let report: OrphanReport?
+    @AppStorage(Lineage.closedPanelKey) private var closedPanel = false
+    @Environment(\.panelTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: S.rowGap) {
+            if let report {
+                OrphanCoverage.line(report, theme: theme)
+                if report.matched > 0 {
+                    HStack(spacing: S.iconGap) {
+                        Glyph(symbol: "arrow.down", color: .danger)
+                        Text("종료할 수 있는 프로세스는 아래 위험 카드에 있습니다.")
+                            .foregroundStyle(theme.detail)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(Theme.TypeRole.body.font)
+                }
+            } else {
+                Text("계보 기록을 확인하는 중…").font(Theme.TypeRole.body.font).foregroundStyle(theme.detail)
+            }
+            KeyToggle(title: "패널을 닫아도 계보 기록", isOn: $closedPanel)
+                .font(Theme.TypeRole.body.font)
+        }
     }
 }

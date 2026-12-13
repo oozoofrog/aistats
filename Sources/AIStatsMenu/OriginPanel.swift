@@ -12,6 +12,10 @@ extension OriginMetric {
         switch self { case .cpu: return "%"; case .memory: return "MiB"; case .disk: return "MiB/s" }
     }
     var defaultThreshold: Double { self == .memory ? 1024 : self == .disk ? 1 : 85 }
+    /// Short chip title for the shared SORT rail.
+    var tag: String {
+        switch self { case .cpu: return "CPU"; case .memory: return "MEM"; case .disk: return "DISK" }
+    }
 
     func reading(_ row: AgentSessions.Busy) -> String {
         switch self {
@@ -22,14 +26,19 @@ extension OriginMetric {
     }
 }
 
+/// Why a process has no agent origin, in the words both the alert and the TRACE inspector use.
+func originReasonText(_ reason: String?) -> String {
+    switch reason {
+    case "no_agent_ancestor": return "launchd에서 추적 종료"
+    case "walk_limit": return "상위 프로세스 추적 한도 도달"
+    default: return "상위 프로세스를 확인할 수 없음"
+    }
+}
+
 extension AgentSessions.Busy {
     var originLabel: String {
         if let agentPid { return "\(agentName ?? "에이전트") (PID \(agentPid))" }
-        switch unattributed {
-        case "no_agent_ancestor": return "launchd에서 추적 종료"
-        case "walk_limit": return "상위 프로세스 추적 한도 도달"
-        default: return "상위 프로세스를 확인할 수 없음"
-        }
+        return originReasonText(unattributed)
     }
 }
 
@@ -44,8 +53,9 @@ struct OriginAlertRule: Equatable {
     static func current(_ defaults: UserDefaults = .standard) -> Self? {
         guard defaults.bool(forKey: "originAlerts"),
               let metric = OriginMetric(rawValue: defaults.string(forKey: "originMetric") ?? "cpu") else { return nil }
-        let value = (defaults.object(forKey: "originThreshold." + metric.rawValue) as? NSNumber)?.doubleValue ?? metric.defaultThreshold
-        guard value.isFinite && value > 0 else { return nil }
+        let stored = (defaults.object(forKey: "originThreshold." + metric.rawValue) as? NSNumber)?.doubleValue ?? metric.defaultThreshold
+        // A value stored before the stepper (0, negative or out of range) is clamped, so the rule never turns off silently.
+        let value = ThresholdStepper.clamp(stored, metric)
         return Self(metric: metric, threshold: metric == .cpu ? value : value * 1_048_576)
     }
 }
@@ -75,34 +85,79 @@ final class OriginCrossings: @unchecked Sendable {
     }
 }
 
+/// The TRACE tab of the process module: the ALERT strip above the origin tree and its inspector.
+/// The sort metric belongs to the module header, so the alert binds to the same metric the tree sorts by.
 struct OriginPanel: View {
-    let tree: ProcessTree
-    @AppStorage("originMetric") private var metric = OriginMetric.cpu
-    @AppStorage("originAlerts") private var enabled = false
-    @State private var showTree = true
+    let tree: ProcessTree?
+    let metric: OriginMetric
+    let scale: ProcessScale
+    var request: TraceRequest?
+    var narrow = false
+    /// Fixture state for the alert toggle, so a render does not depend on stored defaults.
+    var alertsPin: Bool?
+    @AppStorage("originAlerts") private var storedEnabled = false
     @State private var requesting = false
     @State private var message = ""
     @State private var offerSettings = false
+    @Environment(\.panelTheme) private var theme
+
+    private var enabled: Bool {
+        get { alertsPin ?? storedEnabled }
+        nonmutating set { storedEnabled = newValue }
+    }
 
     var body: some View {
-        DisclosureGroup("프로세스 트리", isExpanded: $showTree) {
-            VStack(alignment: .leading) {
-                KeyChoice(label: "정렬 기준", options: OriginMetric.allCases.map { ($0, $0.label) }, selection: $metric)
-                ProcessTreeView(tree: tree, metric: metric)
-                OriginThreshold(metric: metric).id(metric)
-                KeyToggle(title: "선택한 기준 도달 시 알림", isOn: Binding(get: { enabled }, set: toggle), disabled: requesting)
-                if !message.isEmpty {
-                    Text(message).fixedSize(horizontal: false, vertical: true)
-                    if offerSettings {
-                        KeyButton(title: "알림 설정 열기") {
-                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.oozoofrog.aistats")!)
-                        }
+        VStack(alignment: .leading, spacing: S.rowGap) {
+            alertStrip
+            if !message.isEmpty {
+                HStack(alignment: .top, spacing: S.iconGap) {
+                    Glyph(symbol: "exclamationmark.triangle", color: .amber)
+                        .padding(.top, S.xxs)
+                    Text(message).foregroundStyle(theme.detail).fixedSize(horizontal: false, vertical: true)
+                }
+                if offerSettings {
+                    KeyButton(title: "알림 설정 열기") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.oozoofrog.aistats")!)
                     }
                 }
-            }.padding(.leading, 6)
+            }
+            if let tree {
+                ProcessTreeView(tree: tree, metric: metric, scale: scale, request: request, narrow: narrow)
+            } else {
+                Text("프로세스 계보를 읽는 중…").font(Theme.TypeRole.body.font).foregroundStyle(theme.detail)
+            }
         }
-        .environment(\.colorScheme, .dark)
-        .foregroundStyle(Ink.text.color)
+    }
+
+    private var alertStrip: some View {
+        let alertToggle = KeyToggle(title: "도달 시 알림", isOn: Binding(get: { enabled }, set: toggle), disabled: requesting)
+            .fixedSize()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: S.sm) {
+                alertToggle
+                Spacer(minLength: S.xs)
+                threshold.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: S.xs) {
+                alertToggle
+                threshold
+            }
+        }
+        .font(Theme.TypeRole.body.font)
+        .padding(.horizontal, S.sm).padding(.vertical, S.xs)
+        .background {
+            Chamfer(cut: S.xs).fill(Ink.ground.color.opacity(0.75))
+                .overlay { Chamfer(cut: S.xs).strokeBorder(theme.options.increaseContrast ? Ink.focus.color : Ink.track.color, lineWidth: theme.boundary) }
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private var threshold: some View {
+        if enabled {
+            ThresholdStepper(metric: metric).id(metric)
+        } else {
+            Text("알림 꺼짐 · \(metric.label) 기준").font(Theme.TypeRole.data.font).foregroundStyle(theme.detail)
+        }
     }
 
     private func toggle(_ value: Bool) {
@@ -113,6 +168,7 @@ struct OriginPanel: View {
             message = "알림을 사용하려면 AIStats 앱을 여세요."
             return
         }
+        ThresholdStepper.normalize(metric)
         requesting = true
         Task { @MainActor in
             defer { requesting = false }
@@ -141,24 +197,24 @@ struct OriginPanel: View {
 
 /// Segmented choice that Tab reaches without macOS Keyboard Navigation; Left and Right change the selection.
 struct KeyChoice<Value: Hashable>: View {
+    enum Arrangement { case row, wrap, stretch }
+
     let label: String
     let options: [(value: Value, title: String)]
     @Binding var selection: Value
+    var activeInk = Ink.cyan
+    var arrangement = Arrangement.row
+    /// A danger count drawn after the title, with a glyph so it does not rely on color.
+    var badge: (Value) -> Int? = { _ in nil }
+    var help: (Value) -> String = { _ in "" }
     @FocusState private var focused: Bool
+    @Environment(\.panelTheme) private var theme
 
     var body: some View {
-        HStack(spacing: S.xxs) {
+        let layout = arrangement == .wrap ? AnyLayout(WrapLayout(spacing: S.xxs)) : AnyLayout(HStackLayout(spacing: S.xxs))
+        layout {
             ForEach(options.indices, id: \.self) { i in
-                let option = options[i]
-                let on = option.value == selection
-                Text(option.title)
-                    .lineLimit(1).fixedSize()
-                    .padding(.horizontal, S.sm).padding(.vertical, S.xxs)
-                    .foregroundStyle(on ? Ink.ground.color : Ink.text.color)
-                    .background(on ? Ink.cyan.color : Ink.track.color, in: Chamfer(cut: S.xs))
-                    .contentShape(Rectangle())
-                    .onTapGesture { if selection != option.value { selection = option.value }; focused = true }
-                    .id(option.value)
+                chip(options[i])
             }
         }
         .padding(S.xxs)
@@ -178,9 +234,47 @@ struct KeyChoice<Value: Hashable>: View {
         }
         .accessibilityRepresentation {
             Picker(label, selection: $selection) {
-                ForEach(options.indices, id: \.self) { Text(options[$0].title).tag(options[$0].value) }
+                ForEach(options.indices, id: \.self) { i in
+                    let option = options[i]
+                    Text(badge(option.value).map { "\(option.title), 위험 \($0)개" } ?? option.title).tag(option.value)
+                }
             }.pickerStyle(.radioGroup)
         }
+    }
+
+    private func chip(_ option: (value: Value, title: String)) -> some View {
+        let on = option.value == selection
+        let stretch = arrangement == .stretch
+        return HStack(spacing: S.xxs) {
+            Text(option.title)
+                .lineLimit(1)
+                .minimumScaleFactor(stretch ? 0.8 : 1)
+            if let count = badge(option.value) {
+                HStack(spacing: 1) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 7, weight: .bold))
+                    Text(verbatim: "\(count)").monospacedDigit()
+                }
+                .font(.system(size: 10, weight: .heavy))
+                .foregroundStyle(Ink.ground.color)
+                .padding(.horizontal, S.xxs)
+                .background(Chamfer(cut: 2).fill(Ink.danger.color))
+                .fixedSize()
+            }
+        }
+        .fixedSize(horizontal: !stretch, vertical: false)
+        .padding(.horizontal, S.sm).padding(.vertical, stretch ? S.xs : S.xxs)
+        .frame(maxWidth: stretch ? .infinity : nil)
+        .foregroundStyle(on ? Ink.ground.color : Ink.text.color)
+        .background(on ? activeInk.color : Ink.track.color, in: Chamfer(cut: S.xs))
+        .overlay {
+            if on && theme.options.increaseContrast {
+                Chamfer(cut: S.xs).strokeBorder(Ink.focus.color, lineWidth: S.baseStroke).accessibilityHidden(true)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { if selection != option.value { selection = option.value }; focused = true }
+        .help(help(option.value))
+        .id(option.value)
     }
 }
 
@@ -227,18 +321,111 @@ struct KeyToggle: View {
     }
 }
 
-private struct OriginThreshold: View {
+/// Keyboard-first alert threshold: `ALERT [◂] 85 % [▸]`. Left and Right step it, Shift steps ten times.
+/// The value is clamped to a positive range per metric, so `OriginAlertRule.current` never turns off silently.
+struct ThresholdStepper: View {
     let metric: OriginMetric
     @AppStorage private var threshold: Double
+    @FocusState private var focused: Bool
+    @Environment(\.panelTheme) private var theme
+
     init(metric: OriginMetric) {
         self.metric = metric
-        _threshold = AppStorage(wrappedValue: metric.defaultThreshold, "originThreshold." + metric.rawValue)
+        _threshold = AppStorage(wrappedValue: metric.defaultThreshold, Self.key(metric))
     }
+
+    static func key(_ metric: OriginMetric) -> String { "originThreshold." + metric.rawValue }
+
+    /// One step, in the metric's threshold unit (% · MiB · MiB/s).
+    static func step(_ metric: OriginMetric) -> Double {
+        switch metric { case .cpu: return 5; case .memory: return 256; case .disk: return 1 }
+    }
+
+    static func range(_ metric: OriginMetric) -> ClosedRange<Double> {
+        switch metric { case .cpu: return 5...1600; case .memory: return 256...65536; case .disk: return 1...1024 }
+    }
+
+    /// Always finite and > 0. A non-finite value falls back to the metric's default.
+    static func clamp(_ value: Double, _ metric: OriginMetric) -> Double {
+        let range = range(metric)
+        guard value.isFinite else { return metric.defaultThreshold }
+        return min(range.upperBound, max(range.lowerBound, value))
+    }
+
+    static func stepped(_ value: Double, _ metric: OriginMetric, by steps: Int) -> Double {
+        clamp(clamp(value, metric) + Double(steps) * step(metric), metric)
+    }
+
+    /// Writes back a stored value the stepper could not show, so the readout and the alert rule agree.
+    static func normalize(_ metric: OriginMetric, defaults: UserDefaults = .standard) {
+        let key = key(metric)
+        guard let stored = (defaults.object(forKey: key) as? NSNumber)?.doubleValue else { return }
+        let clamped = clamp(stored, metric)
+        if clamped != stored { defaults.set(clamped, forKey: key) }
+    }
+
+    static func readout(_ value: Double) -> String { String(format: "%.0f", value) }
+
+    private var spokenUnit: String {
+        switch metric { case .cpu: return "퍼센트"; case .memory: return "메비바이트"; case .disk: return "메비바이트 매 초" }
+    }
+
     var body: some View {
-        HStack {
-            Text("알림 기준 (\(metric.thresholdUnit))")
-            TextField("양수", value: $threshold, format: .number)
-                .accessibilityLabel("알림 기준 \(metric.thresholdUnit)")
+        let value = Self.clamp(threshold, metric)
+        HStack(spacing: S.xs) {
+            Text(verbatim: "ALERT").font(.system(size: 10, weight: .heavy, design: .monospaced)).foregroundStyle(theme.detail)
+            arrow("◂", by: -1, enabled: value > Self.range(metric).lowerBound)
+            HStack(alignment: .firstTextBaseline, spacing: S.xxs) {
+                Text(verbatim: Self.readout(value)).font(Theme.TypeRole.reading.font).monospacedDigit()
+                Text(verbatim: metric.thresholdUnit).font(Theme.TypeRole.data.font).foregroundStyle(theme.detail)
+            }
+            .foregroundStyle(Ink.amber.color)
+            .padding(.horizontal, S.sm)
+            .background {
+                Chamfer(cut: S.xs).fill(Ink.ground.color)
+                    .overlay { Chamfer(cut: S.xs).strokeBorder(theme.options.increaseContrast ? Ink.focus.color : Ink.amber.color, lineWidth: S.baseStroke) }
+            }
+            arrow("▸", by: 1, enabled: value < Self.range(metric).upperBound)
         }
+        .padding(S.xxs)
+        .focusable().focusEffectDisabled().focused($focused)
+        .overlay {
+            if focused {
+                Chamfer(cut: S.smallChamfer).strokeBorder(Ink.focus.color, lineWidth: S.focusStroke)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+            let steps = (press.key == .leftArrow ? -1 : 1) * (press.modifiers.contains(.shift) ? 10 : 1)
+            threshold = Self.stepped(threshold, metric, by: steps)
+            return .handled
+        }
+        .onAppear { Self.normalize(metric) }
+        .help("←/→ \(Self.readout(Self.step(metric))) \(metric.thresholdUnit)씩, Shift는 10배")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("알림 기준 · \(metric.label)")
+        .accessibilityValue("\(Self.readout(value)) \(spokenUnit)")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: threshold = Self.stepped(threshold, metric, by: 1)
+            case .decrement: threshold = Self.stepped(threshold, metric, by: -1)
+            @unknown default: break
+            }
+        }
+    }
+
+    private func arrow(_ glyph: String, by steps: Int, enabled: Bool) -> some View {
+        Text(verbatim: glyph)
+            .font(.system(size: 11, weight: .black))
+            .frame(width: 20, height: 20)
+            .foregroundStyle(enabled ? Ink.text.color : theme.detail.opacity(0.5))
+            .background(Ink.track.color, in: Chamfer(cut: 3))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard enabled else { return }
+                focused = true
+                threshold = Self.stepped(threshold, metric, by: steps)
+            }
+            .accessibilityHidden(true)
     }
 }

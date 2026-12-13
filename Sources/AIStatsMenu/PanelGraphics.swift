@@ -464,6 +464,134 @@ struct CardSurface: View {
     }
 }
 
+/// Discrete heat slots for one process reading. Static: no frame cell, no animation, safe under Reduce Motion.
+/// A nil fraction draws a dashed track, which means "not measured", never zero.
+struct HeatBar: View, Equatable {
+    let fraction: Double?
+    var ink = Ink.cyan
+    var slots = 12
+    @Environment(\.panelTheme) private var theme
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.fraction == rhs.fraction && lhs.ink == rhs.ink && lhs.slots == rhs.slots
+    }
+
+    /// 0...1 fill of one slot. A measured nonzero fraction always lights part of the first slot.
+    static func fill(_ fraction: Double, slot: Int, of slots: Int) -> Double {
+        guard slots > 0, fraction.isFinite else { return 0 }
+        let lit = min(1, max(0, fraction)) * Double(slots)
+        let value = min(1, max(0, lit - Double(slot)))
+        return slot == 0 && fraction > 0 ? max(value, 0.25) : value
+    }
+
+    var body: some View {
+        let contrast = theme.options.increaseContrast
+        let detail = theme.detail
+        Canvas { context, size in
+            guard slots > 0, size.width > 0, size.height > 0 else { return }
+            let rect = CGRect(origin: .zero, size: size)
+            guard let fraction else {
+                context.stroke(Path(rect.insetBy(dx: S.baseStroke / 2, dy: S.baseStroke / 2)), with: .color(detail),
+                               style: StrokeStyle(lineWidth: S.baseStroke, dash: [S.xs, S.slotGap]))
+                return
+            }
+            let gap = size.width >= CGFloat(slots) * 3 ? S.slotGap : 1
+            let width = max(0, (size.width - CGFloat(slots - 1) * gap) / CGFloat(slots))
+            var track = Path()
+            var lit = Path()
+            for i in 0..<slots {
+                let slot = CGRect(x: CGFloat(i) * (width + gap), y: 0, width: width, height: size.height)
+                track.addRect(slot)
+                let fill = width * Self.fill(fraction, slot: i, of: slots)
+                if fill > 0 { lit.addRect(CGRect(x: slot.minX, y: 0, width: fill, height: slot.height)) }
+            }
+            context.fill(track, with: .color(Ink.track.color))
+            context.fill(lit, with: .color(ink.color))
+            if contrast, !lit.isEmpty {
+                context.stroke(lit, with: .color(Ink.text.color), lineWidth: S.baseStroke)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A chamfered fault badge with a glyph, so a process fault never relies on color alone.
+/// `text` nil draws the glyph only, for tight rows; the badge keeps an accessibility label either way.
+struct FaultTag: View {
+    let fault: ComponentFault
+    var text: String?
+
+    static func symbol(_ fault: ComponentFault) -> String {
+        fault == .critical ? "bolt.fill" : "exclamationmark.triangle.fill"
+    }
+
+    var body: some View {
+        if fault != .none {
+            let ink = ProcessHeat.ink(fault)
+            HStack(spacing: S.xxs) {
+                Image(systemName: Self.symbol(fault))
+                    .resizable().scaledToFit()
+                    .frame(width: 8, height: 8)
+                if let text {
+                    Text(verbatim: text).font(.system(size: 10, weight: .heavy)).lineLimit(1).fixedSize()
+                }
+            }
+            .foregroundStyle(Ink.ground.color)
+            .padding(.horizontal, text == nil ? S.xxs : S.xs)
+            .padding(.vertical, 1)
+            .background(Chamfer(cut: S.xs - 1).fill(ink.color))
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text.map { "\(fault.label), \($0)" } ?? fault.label)
+        }
+    }
+}
+
+/// Left-to-right rows that wrap instead of scrolling sideways.
+struct WrapLayout: Layout {
+    var spacing = S.xxs
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        return CGSize(width: rows.map(\.width).max() ?? 0,
+                      height: rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(width: bounds.width, subviews: subviews) {
+            var x = bounds.minX
+            for index in row.indices {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct Row { var indices: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(.unspecified)
+            let next = row.indices.isEmpty ? size.width : row.width + spacing + size.width
+            if !row.indices.isEmpty, next > width {
+                rows.append(row)
+                row = Row()
+            }
+            row.width = row.indices.isEmpty ? size.width : row.width + spacing + size.width
+            row.height = max(row.height, size.height)
+            row.indices.append(index)
+        }
+        if !row.indices.isEmpty { rows.append(row) }
+        return rows
+    }
+}
+
 enum PanelButtonKind {
     case primary, secondary, destructive
 
@@ -479,15 +607,18 @@ enum PanelButtonKind {
 struct PanelButtonStyle: ButtonStyle {
     var kind = PanelButtonKind.secondary
     var focused = false
+    /// The resting outline of a `.secondary` button, for example `.danger` on a row action that only opens a dialog.
+    var outline: Ink?
 
     func makeBody(configuration: Configuration) -> some View {
-        Chrome(configuration: configuration, kind: kind, focused: focused)
+        Chrome(configuration: configuration, kind: kind, focused: focused, restingOutline: outline)
     }
 
     private struct Chrome: View {
         let configuration: Configuration
         let kind: PanelButtonKind
         let focused: Bool
+        let restingOutline: Ink?
         @Environment(\.panelTheme) private var theme
         @State private var hovering = false
 
@@ -520,7 +651,7 @@ struct PanelButtonStyle: ButtonStyle {
         private var outline: Ink {
             if theme.options.increaseContrast { return .focus }
             if configuration.isPressed || hovering { return kind == .secondary ? .cyan : .ground }
-            return kind == .secondary ? .muted : kind.background
+            return kind == .secondary ? restingOutline ?? .muted : kind.background
         }
 
         private var width: CGFloat {

@@ -13,6 +13,38 @@ struct MacAnatomyLayout {
     let fans: [CGRect]
     let components: [MetricID: [CGRect]]
 
+    static let gaugeGap: CGFloat = 4
+
+    /// Gauge and slot column widths for a stage width: 26 pt gauge at the 380 pt panel, 22 pt at 320 pt.
+    static func columns(for width: CGFloat) -> (gauge: CGFloat, column: CGFloat) {
+        let gauge: CGFloat = width < 320 ? 22 : 26
+        return (gauge, min(100, ((width - gauge - gaugeGap) * 0.30).rounded()))
+    }
+
+    /// The chassis rect inside the schematic canvas.
+    func board(in size: CGSize) -> CGRect {
+        let width = max(1, min(size.width - 18, (size.height - 26) * aspect))
+        let height = width / aspect
+        return CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+    }
+
+    func transform(in size: CGSize) -> CGAffineTransform {
+        let board = board(in: size)
+        return CGAffineTransform(translationX: board.minX, y: board.minY).scaledBy(x: board.width, y: board.height)
+    }
+
+    /// Callout trace from a slot card's edge to the component, in canvas points.
+    func leader(_ id: MetricID, in size: CGSize) -> [CGPoint] {
+        let row = CGFloat((MetricID.left.firstIndex(of: id) ?? MetricID.right.firstIndex(of: id)) ?? 0)
+        let h = Self.slotHeight
+        let start = CGPoint(x: id.onLeft ? 0 : size.width, y: h / 2 + row * (h + Self.gap))
+        let end = anchor(id).applying(transform(in: size))
+        let sign: CGFloat = id.onLeft ? 1 : -1
+        let length = min(abs(end.y - start.y), max(0, abs(end.x - start.x) - 8), 23)
+        let elbow = CGPoint(x: start.x + 5 * sign, y: end.y + (start.y > end.y ? length : -length))
+        return [start, CGPoint(x: elbow.x, y: start.y), elbow, CGPoint(x: elbow.x + sign * length, y: end.y), end]
+    }
+
     func anchor(_ id: MetricID) -> CGPoint {
         let rect = components[id]![0]
         // Land above the storage bank so the MEM and SSD traces stay separate.
@@ -96,10 +128,12 @@ private extension MetricID {
     static let left: [Self] = [.cpu, .gpu, .network]
     static let right: [Self] = [.memory, .disk, .battery]
     var onLeft: Bool { Self.left.contains(self) }
+    var seed: Int { (Self.allCases.firstIndex(of: self) ?? 0) + 1 }
 
-    func ink(_ metric: MetricDisplay) -> Ink {
+    func ink(_ metric: MetricDisplay, _ fault: ComponentFault = .none) -> Ink {
         if !metric.available { return .muted }
-        if metric.warning { return .amber }
+        if fault == .critical { return .danger }
+        if fault == .warning || metric.warning { return .amber }
         switch self {
         case .cpu: return .yellow
         case .gpu: return .magenta
@@ -123,6 +157,11 @@ extension PanelData {
         }
     }
 
+    /// The fault shown on a slot: the measured fault, or the metric's own warning flag.
+    func slotFault(_ id: MetricID) -> ComponentFault {
+        max(fault(id), display(id)?.warning == true ? .warning : .none)
+    }
+
     func hardwareContext(_ id: MetricID) -> String {
         let hardware = screen.hardware
         switch id {
@@ -140,18 +179,35 @@ struct MacAnatomyView: View {
     let data: PanelData
     @Binding var selection: MetricID
     let focus: FocusState<PanelFocus?>.Binding
+    /// The `.spark` loop. Only the small spark and gauge layers observe it.
+    var sparkCell: FrameCell? = nil
+    /// Pins the spark phase for fixtures and tests.
+    var staticSparkPhase: Double? = nil
     @Environment(\.panelTheme) private var theme
 
     var body: some View {
         GeometryReader { proxy in
-            let width = min(100, (proxy.size.width * 0.30).rounded())
+            let columns = MacAnatomyLayout.columns(for: proxy.size.width)
+            let layout = MacAnatomyLayout(data.screen.hardware.formFactor)
             HStack(spacing: 0) {
-                column(MetricID.left).frame(width: width)
-                MacSchematicCanvas(layout: MacAnatomyLayout(data.screen.hardware.formFactor),
-                                   data: data, selection: selection, options: theme.options)
+                CyberpsychosisGauge(strain: data.strain, options: theme.options, sparkCell: sparkCell,
+                                    staticPhase: staticSparkPhase)
+                    .frame(width: columns.gauge)
+                    .padding(.trailing, MacAnatomyLayout.gaugeGap)
+                column(MetricID.left).frame(width: columns.column)
+                MacSchematicCanvas(layout: layout, data: data, selection: selection, options: theme.options)
+                    .overlay {
+                        if !data.strain.faults.isEmpty {
+                            SparkPhaseReader(cell: staticSparkPhase == nil ? sparkCell : nil) { phase in
+                                SparkCanvas(layout: layout, data: data,
+                                            phase: staticSparkPhase ?? phase ?? SparkGeometry.restingPhase,
+                                            options: theme.options)
+                            }
+                        }
+                    }
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
-                column(MetricID.right).frame(width: width)
+                column(MetricID.right).frame(width: columns.column)
             }
         }
         .frame(height: MacAnatomyLayout.stageHeight)
@@ -168,9 +224,12 @@ struct MacAnatomyView: View {
     private func slot(_ id: MetricID, _ metric: MetricDisplay) -> some View {
         let label = data.label(id)
         let active = selection == id
-        let color = id.ink(metric).color
+        let fault = data.slotFault(id)
+        let ink = id.ink(metric, fault)
+        let color = ink.color
         let shape = Chamfer(cut: S.smallChamfer)
-        let status = metric.available ? (metric.warning ? "경고" : "정상") : "사용 불가"
+        let causes = data.strain.causes(for: id).map(\.text)
+        let status = metric.available ? ([fault.label] + causes).joined(separator: ", ") : "사용 불가"
         return Button {
             if selection != id {
                 selection = id
@@ -187,7 +246,8 @@ struct MacAnatomyView: View {
                 }
                 HStack(spacing: 3) {
                     if !metric.available { Image(systemName: "minus.square") }
-                    else if metric.warning { Image(systemName: "exclamationmark.triangle") }
+                    else if fault == .critical { Image(systemName: "bolt.trianglebadge.exclamationmark") }
+                    else if fault == .warning { Image(systemName: "exclamationmark.triangle") }
                     Text(verbatim: metric.compactReading ?? metric.reading)
                         .font((id == .network || !metric.available ? Theme.TypeRole.data : .reading).font)
                         .monospacedDigit()
@@ -210,7 +270,7 @@ struct MacAnatomyView: View {
             .padding(.horizontal, 7)
             .frame(maxWidth: .infinity)
             .frame(height: MacAnatomyLayout.slotHeight)
-            .background { CardSurface(cut: S.smallChamfer, outline: id.ink(metric), opacity: active ? 1 : 0.55) }
+            .background { CardSurface(cut: S.smallChamfer, outline: ink, opacity: active || fault != .none ? 1 : 0.55) }
             .overlay {
                 if active {
                     shape.strokeBorder(theme.options.increaseContrast ? Ink.focus.color : color, lineWidth: 2)
@@ -222,6 +282,7 @@ struct MacAnatomyView: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .help(causes.joined(separator: "\n"))
         .focusEffectDisabled()
         .focused(focus, equals: .metric(id))
         .accessibilityLabel([label.tag, label.name, metric.reading, status, active ? "선택됨" : ""]
@@ -238,12 +299,8 @@ private struct MacSchematicCanvas: View {
 
     var body: some View {
         Canvas { context, size in
-            let width = max(1, min(size.width - 18, (size.height - 26) * layout.aspect))
-            let height = width / layout.aspect
-            let board = CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2,
-                               width: width, height: height)
-            let transform = CGAffineTransform(translationX: board.minX, y: board.minY)
-                .scaledBy(x: width, y: height)
+            let board = layout.board(in: size)
+            let transform = layout.transform(in: size)
             chassis(&context, board)
             for fan in layout.fans { blower(&context, fan.applying(transform)) }
             for id in MetricID.allCases {
@@ -252,15 +309,12 @@ private struct MacSchematicCanvas: View {
                     package(&context, rect.applying(transform), id, metric, stencil: index == 0)
                 }
             }
-            for ids in [MetricID.left, MetricID.right] {
-                for (row, id) in ids.enumerated() {
-                    guard let metric = data.display(id) else { continue }
-                    let h = MacAnatomyLayout.slotHeight
-                    let y = h / 2 + CGFloat(row) * (h + MacAnatomyLayout.gap)
-                    let start = CGPoint(x: id.onLeft ? 0 : size.width, y: y)
-                    leader(&context, start, layout.anchor(id).applying(transform),
-                           ink: id.ink(metric), active: selection == id)
-                }
+            for id in MetricID.left + MetricID.right {
+                guard let metric = data.display(id) else { continue }
+                var points = layout.leader(id, in: size)
+                // A critical component shorts its trace: the kink is static, its spark node animates.
+                if data.fault(id) == .critical, let kinked = SparkGeometry.kink(points) { points = kinked.points }
+                leader(&context, points, ink: id.ink(metric, data.slotFault(id)), active: selection == id)
             }
         }
     }
@@ -347,8 +401,9 @@ private struct MacSchematicCanvas: View {
     private func package(_ context: inout GraphicsContext, _ rect: CGRect, _ id: MetricID,
                          _ metric: MetricDisplay, stencil: Bool) {
         let active = id == selection
-        let ink = id.ink(metric).color
-        let outline = options.increaseContrast && metric.available ? Ink.text.color : ink
+        let fault = data.slotFault(id)
+        let ink = id.ink(metric, fault).color
+        let outline = options.increaseContrast && metric.available && fault != .critical ? Ink.text.color : ink
         let shape = Path(roundedRect: rect, cornerRadius: 1)
         let level = max(0, min(1, metric.fraction ?? 0))
         context.fill(shape, with: .color(Ink.ground.color))
@@ -359,7 +414,7 @@ private struct MacSchematicCanvas: View {
         }
         context.fill(shape, with: .color(ink.opacity(0.09 + level * 0.21)))
         context.stroke(shape, with: .color(outline),
-                       style: StrokeStyle(lineWidth: active || options.increaseContrast ? 2 : 1,
+                       style: StrokeStyle(lineWidth: active || options.increaseContrast || fault == .critical ? 2 : 1,
                                           dash: metric.available ? [] : [2, 2]))
         if active {
             var ticks = Path()
@@ -395,20 +450,269 @@ private struct MacSchematicCanvas: View {
         }
     }
 
-    private func leader(_ context: inout GraphicsContext, _ start: CGPoint, _ end: CGPoint, ink: Ink, active: Bool) {
-        let sign: CGFloat = start.x == 0 ? 1 : -1
-        let length = min(abs(end.y - start.y), max(0, abs(end.x - start.x) - 8), 23)
-        let elbow = CGPoint(x: start.x + 5 * sign, y: end.y + (start.y > end.y ? length : -length))
+    private func leader(_ context: inout GraphicsContext, _ points: [CGPoint], ink: Ink, active: Bool) {
+        guard let end = points.last else { return }
         var path = Path()
-        path.move(to: start)
-        path.addLine(to: CGPoint(x: elbow.x, y: start.y))
-        path.addLine(to: elbow)
-        path.addLine(to: CGPoint(x: elbow.x + sign * length, y: end.y))
-        path.addLine(to: end)
+        path.addLines(points)
         context.stroke(path, with: .color(Ink.ground.color), lineWidth: 3)
         context.stroke(path, with: .color(ink.color), lineWidth: active ? 2 : 1)
         let dot = Path(ellipseIn: CGRect(origin: end, size: .zero).insetBy(dx: -2, dy: -2))
         context.fill(dot, with: .color(ink.color))
         context.stroke(dot, with: .color(Ink.ground.color))
+    }
+}
+
+extension StrainTier {
+    var ink: Ink {
+        switch self {
+        case .nominal: return .cyan
+        case .elevated: return .yellow
+        case .cyberpsychosis: return .danger
+        }
+    }
+}
+
+/// Reads the `.spark` phase in a small subtree, so a 15 fps tick re-renders only that subtree.
+/// A nil cell renders the content once with a nil phase.
+struct SparkPhaseReader<Content: View>: View {
+    let cell: FrameCell?
+    let content: (Double?) -> Content
+
+    var body: some View {
+        if let cell { Live(cell: cell, content: content) } else { content(nil) }
+    }
+
+    private struct Live: View {
+        @ObservedObject var cell: FrameCell
+        let content: (Double?) -> Content
+
+        var body: some View {
+            content(cell.frame.phase)
+                // The loop's clock starts at the first drawn seed, as with the NSView effect surfaces.
+                .onChange(of: cell.frame, initial: true) { _, frame in cell.recordDraw(frame) }
+        }
+    }
+}
+
+/// Vertical system-strain gauge: 20 segments bottom to top, cyan to 59, yellow and amber to 79,
+/// and a bracketed, hatched overdrive zone from the 80 tick up.
+struct CyberpsychosisGauge: View {
+    static let segmentCount = 20
+    /// First segment of the overdrive zone (80 %).
+    static let overdriveSegment = 16
+
+    let strain: SystemStrain
+    let options: DisplayOptions
+    var sparkCell: FrameCell? = nil
+    var staticPhase: Double? = nil
+
+    /// Lit segments for a score. Each segment covers 5 points; a score of 80 lights the first overdrive segment.
+    static func litSegments(_ score: Int) -> Int {
+        score <= 0 ? 0 : min(segmentCount, score / 5 + 1)
+    }
+
+    var body: some View {
+        let tier = strain.tier
+        let ink = tier.ink
+        GeometryReader { proxy in
+            let compact = proxy.size.width < 24
+            VStack(spacing: 2) {
+                Image(systemName: tier.symbol)
+                    .font(.system(size: compact ? 10 : 12, weight: .bold))
+                    .foregroundStyle(tier == .nominal ? (options.increaseContrast ? Ink.text : Ink.muted).color : ink.color)
+                    .frame(height: 14)
+                Text(verbatim: tier.tag)
+                    .font(.system(size: compact ? 7 : 8, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(ink.color)
+                SparkPhaseReader(cell: tier == .cyberpsychosis && staticPhase == nil ? sparkCell : nil) { phase in
+                    GaugeBar(strain: strain, phase: staticPhase ?? phase ?? SparkGeometry.restingPhase, options: options)
+                }
+                .padding(.vertical, 3)
+                Text("\(strain.score)")
+                    .font(.system(size: compact ? 10 : 11, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(ink.color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .padding(.vertical, 6)
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .frame(height: MacAnatomyLayout.stageHeight)
+        .background { CardSurface(cut: 5, outline: ink, opacity: tier == .nominal ? FX.neutralOutline : 1) }
+        .contentShape(Rectangle())
+        .help(strain.helpText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(strain.accessibilityLabel)
+    }
+}
+
+private struct GaugeBar: View {
+    let strain: SystemStrain
+    let phase: Double
+    let options: DisplayOptions
+
+    static func ink(_ segment: Int) -> Ink {
+        if segment >= CyberpsychosisGauge.overdriveSegment { return .danger }
+        if segment >= 14 { return .amber }
+        if segment >= 12 { return .yellow }
+        return .cyan
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let count = CyberpsychosisGauge.segmentCount
+            let over = CyberpsychosisGauge.overdriveSegment
+            let lit = CyberpsychosisGauge.litSegments(strain.score)
+            let pitch = size.height / CGFloat(count)
+            let inset: CGFloat = 5
+            let barX = inset, barWidth = max(1, size.width - inset * 2)
+            func segment(_ i: Int) -> CGRect {
+                CGRect(x: barX, y: size.height - CGFloat(i + 1) * pitch + 1, width: barWidth, height: max(1, pitch - 2))
+            }
+            let overdrive = strain.tier == .cyberpsychosis
+            let step = SparkGeometry.step(phase)
+            let danger = Ink.danger.color
+
+            if overdrive, options.gutterEffects, lit > over {
+                var glow = context
+                glow.addFilter(.blur(radius: FX.overdriveGlowRadius))
+                let pulse = 0.6 + 0.3 * sin(phase * 2 * .pi)
+                for i in over..<lit { glow.fill(Path(segment(i).insetBy(dx: -1.5, dy: 0)), with: .color(danger.opacity(pulse))) }
+            }
+            for i in 0..<count {
+                let rect = segment(i)
+                if i < lit {
+                    context.fill(Path(rect), with: .color(Self.ink(i).color))
+                    if overdrive, i >= over, options.increaseContrast {
+                        context.stroke(Path(rect.insetBy(dx: 0.5, dy: 0.5)), with: .color(Ink.text.color), lineWidth: 1)
+                    }
+                } else {
+                    context.fill(Path(rect), with: .color(Ink.track.color.opacity(0.6)))
+                    guard i >= over else { continue }
+                    // Hazard hatching marks the unlit overdrive slots without relying on color.
+                    var hatch = context
+                    hatch.clip(to: Path(rect))
+                    var lines = Path()
+                    var x = rect.minX - rect.height
+                    while x < rect.maxX {
+                        lines.move(to: CGPoint(x: x, y: rect.maxY))
+                        lines.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
+                        x += 3
+                    }
+                    hatch.stroke(lines, with: .color(danger.opacity(0.6)), lineWidth: 1)
+                }
+            }
+            if overdrive, !options.increaseContrast, lit > over {
+                // Stepped glitch: one lit overdrive slice tears sideways with a cyan ghost.
+                for (n, salt) in [0, 7].enumerated() {
+                    let j = over + (step + salt) % (lit - over)
+                    let dx: CGFloat = (step + n) % 2 == 0 ? 2 : -2
+                    let rect = segment(j)
+                    let slice = CGRect(x: rect.minX + dx, y: rect.minY + rect.height * 0.25,
+                                       width: rect.width, height: max(1, rect.height * 0.5))
+                    context.fill(Path(slice), with: .color(danger))
+                    context.fill(Path(CGRect(x: rect.minX - dx, y: rect.midY - 0.5, width: rect.width, height: 1)),
+                                 with: .color(Ink.cyan.color.opacity(0.85)))
+                }
+            }
+            let top = segment(count - 1).minY - 1.5
+            let bottom = segment(over).maxY + 1.5
+            var bracket = Path()
+            for (x, arm) in [(barX - 3, CGFloat(2.5)), (barX + barWidth + 3, CGFloat(-2.5))] {
+                bracket.move(to: CGPoint(x: x + arm, y: top))
+                bracket.addLine(to: CGPoint(x: x, y: top))
+                bracket.addLine(to: CGPoint(x: x, y: bottom))
+                bracket.addLine(to: CGPoint(x: x + arm, y: bottom))
+            }
+            context.stroke(bracket, with: .color(danger.opacity(overdrive || options.increaseContrast ? 1 : 0.75)),
+                           lineWidth: options.increaseContrast ? 1.5 : 1)
+            let y = size.height - CGFloat(over) * pitch
+            var tick = Path()
+            tick.move(to: CGPoint(x: 0, y: y))
+            tick.addLine(to: CGPoint(x: size.width, y: y))
+            if options.gutterEffects {
+                var glow = context
+                glow.addFilter(.blur(radius: 2))
+                glow.stroke(tick, with: .color(danger), lineWidth: 2.5)
+            }
+            context.stroke(tick, with: .color(danger), lineWidth: 1.2)
+        }
+    }
+}
+
+/// Electric arcs, hot particles, chromatic ghosts and short-circuit nodes over stressed components.
+private struct SparkCanvas: View {
+    let layout: MacAnatomyLayout
+    let data: PanelData
+    let phase: Double
+    let options: DisplayOptions
+
+    var body: some View {
+        Canvas { context, size in
+            let transform = layout.transform(in: size)
+            let step = SparkGeometry.step(phase)
+            for id in MetricID.allCases {
+                let fault = data.fault(id)
+                guard fault != .none, data.display(id) != nil, let bank = layout.components[id] else { continue }
+                for (index, unit) in bank.enumerated() {
+                    let rect = unit.applying(transform)
+                    if !options.reduceMotion, !options.increaseContrast {
+                        let offset = FX.chromaticOffset * ((step + index) % 2 == 0 ? 1 : -1)
+                        let outline = Path(roundedRect: rect, cornerRadius: 1)
+                        context.stroke(outline.offsetBy(dx: offset, dy: 0), with: .color(Ink.cyan.color.opacity(0.6)), lineWidth: 0.8)
+                        context.stroke(outline.offsetBy(dx: -offset, dy: 0), with: .color(Ink.danger.color.opacity(0.6)), lineWidth: 0.8)
+                    }
+                    let sparks = SparkGeometry(rect: rect, fault: fault, phase: phase, seed: id.seed * 16 + index)
+                    for (k, arc) in sparks.arcs.enumerated() { bolt(&context, arc, fault: fault, index: k) }
+                    for (j, dash) in sparks.dashes.enumerated() {
+                        var path = Path()
+                        path.move(to: dash.from)
+                        path.addLine(to: dash.to)
+                        let ink: Ink = options.increaseContrast ? .text
+                            : fault == .warning ? .yellow : [Ink.text, .danger, .cyan][j % 3]
+                        context.stroke(path, with: .color(ink.color), lineWidth: FX.sparkDash)
+                    }
+                }
+                if fault == .critical, let kink = SparkGeometry.kink(layout.leader(id, in: size)) {
+                    node(&context, kink.node, rays: SparkGeometry.node(at: kink.node, phase: phase, seed: id.seed))
+                }
+            }
+        }
+    }
+
+    private func bolt(_ context: inout GraphicsContext, _ points: [CGPoint], fault: ComponentFault, index: Int) {
+        var path = Path()
+        path.addLines(points)
+        let style = StrokeStyle(lineWidth: FX.sparkStroke, lineCap: .round, lineJoin: .miter)
+        if options.increaseContrast {
+            context.stroke(path, with: .color(Ink.text.color), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            return
+        }
+        let ink: Ink = fault == .warning ? .amber : [Ink.cyan, .danger, .text][index % 3]
+        if options.gutterEffects {
+            var glow = context
+            glow.addFilter(.blur(radius: FX.sparkGlowRadius))
+            glow.stroke(path, with: .color(ink.color.opacity(0.9)), lineWidth: FX.sparkGlowStroke)
+        }
+        context.stroke(path, with: .color(ink.color), style: style)
+        context.stroke(path, with: .color(.white.opacity(0.95)), lineWidth: FX.sparkCore)
+    }
+
+    private func node(_ context: inout GraphicsContext, _ center: CGPoint, rays: [SparkGeometry.Dash]) {
+        let dot = Path(ellipseIn: CGRect(x: center.x - 1.6, y: center.y - 1.6, width: 3.2, height: 3.2))
+        if options.gutterEffects {
+            var glow = context
+            glow.addFilter(.blur(radius: FX.sparkGlowRadius))
+            glow.fill(Path(ellipseIn: CGRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7)),
+                      with: .color(Ink.danger.color))
+        }
+        var lines = Path()
+        for ray in rays {
+            lines.move(to: ray.from)
+            lines.addLine(to: ray.to)
+        }
+        context.stroke(lines, with: .color(Ink.text.color), lineWidth: 1)
+        context.fill(dot, with: .color(Ink.text.color))
     }
 }

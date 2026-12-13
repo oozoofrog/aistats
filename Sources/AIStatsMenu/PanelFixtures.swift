@@ -1,5 +1,5 @@
 import AppKit
-import StatsCore
+@_spi(Fixtures) import StatsCore
 import SwiftUI
 
 enum PanelFixtures {
@@ -75,6 +75,76 @@ enum PanelFixtures {
         )
     }
 
+    /// Every component past its fault threshold: CPU 92 %, GPU 88 %, MEM 94 % under critical pressure,
+    /// critical thermal state and 4 GiB of free disk. Desktop power (no battery).
+    static func cyberpsychosisScreen() throws -> ScreenSnapshot {
+        var snapshot = try screen(warning: true)
+        snapshot.sample?.cpu.usagePercent = 92
+        snapshot.sample?.gpu?.usagePercent = 88
+        if let total = snapshot.sample?.memory.totalBytes {
+            snapshot.sample?.memory.usedBytes = UInt64(Double(total) * 0.94)
+        }
+        snapshot.sample?.memory.pressure = "critical"
+        snapshot.sample?.thermalState = "critical"
+        snapshot.sample?.disk?.availableBytes = 4 * 1024 * 1024 * 1024
+        snapshot.sample?.battery = nil
+        return snapshot
+    }
+
+    /// The process module fixtures: a critical CPU slot whose top row is the culprit, an origin tree with two
+    /// agent sessions under one host app, two orphans and a pending plus a failed termination.
+    static func processScreen() throws -> ScreenSnapshot {
+        var snapshot = try screen()
+        snapshot.sample?.battery = nil
+        snapshot.sample?.cpu.usagePercent = 97
+        let top = """
+        [{"pid": 4821, "name": "node", "cpuPercent": 132.5, "memoryBytes": 1288490188, "startToken": "649996400"},
+         {"pid": 5102, "name": "swift-frontend", "cpuPercent": 88.0, "memoryBytes": 734003200, "startToken": "649999100"},
+         {"pid": 88, "name": "WindowServer", "cpuPercent": 12.3, "memoryBytes": 561000000},
+         {"pid": 3, "name": "AIStatsMenu", "cpuPercent": 5.0, "memoryBytes": 120000000}]
+        """
+        snapshot.topProcesses = try JSONDecoder().decode([ProcessUsage].self, from: Data(top.utf8))
+        let now = snapshot.sample?.timestamp ?? Date(timeIntervalSince1970: 650_000_000)
+        func at(_ secondsAgo: Double) -> Date { now.addingTimeInterval(-secondsAgo) }
+        typealias P = ProcessTree.FixtureProcess
+        let mib: UInt64 = 1_048_576
+        snapshot.tree = ProcessTree(fixture: [
+            P(pid: 300, ppid: 1, name: "iTerm2", started: at(9000), cpuPercent: 2.1, memoryBytes: 310 * mib),
+            P(pid: 310, ppid: 300, name: "zsh", started: at(8000), cpuPercent: 0, memoryBytes: 4 * mib),
+            P(pid: 311, ppid: 300, name: "zsh", started: at(7900), cpuPercent: 0, memoryBytes: 4 * mib),
+            P(pid: 400, ppid: 310, name: "claude", started: at(7000), cpuPercent: 9.4, memoryBytes: 420 * mib),
+            P(pid: 401, ppid: 400, name: "aistats", started: at(6900), cpuPercent: 0.4, memoryBytes: 18 * mib),
+            P(pid: 4821, ppid: 400, name: "node", started: at(3600), cpuPercent: 132.5, memoryBytes: 1229 * mib, diskBytesPerSecond: 2_400_000),
+            P(pid: 4822, ppid: 4821, name: "esbuild", started: at(3500), cpuPercent: 6.2, memoryBytes: 82 * mib),
+            P(pid: 500, ppid: 311, name: "codex", started: at(6000), cpuPercent: 3.0, memoryBytes: 260 * mib),
+            P(pid: 501, ppid: 500, name: "aistats", started: at(5900), cpuPercent: 0.2, memoryBytes: 17 * mib),
+            P(pid: 5100, ppid: 500, name: "swift-build", started: at(900), cpuPercent: 4.0, memoryBytes: 140 * mib),
+            P(pid: 5101, ppid: 5100, name: "swift-frontend", started: at(400), cpuPercent: 41.0, memoryBytes: 512 * mib),
+            P(pid: 5102, ppid: 5100, name: "swift-frontend", started: at(300), cpuPercent: 88.0, memoryBytes: 700 * mib),
+            P(pid: 600, ppid: 1, name: "Xcode", started: at(20000), cpuPercent: 1.2, memoryBytes: 900 * mib),
+            P(pid: 601, ppid: 600, name: "SourceKitService", started: at(19000), cpuPercent: 0.8, memoryBytes: 610 * mib),
+            P(pid: 700, ppid: 1, name: "Slack", started: at(30000), cpuPercent: 0.5, memoryBytes: 380 * mib),
+        ], sessions: [(serverPid: 401, agentPid: 400, name: "claude-code"), (serverPid: 501, agentPid: 500, name: "codex")], at: now)
+        let ended = LineageIdentity(pid: 90, startToken: "649990000")
+        snapshot.orphans = OrphanReport(observedAt: now, coverageSince: at(2 * 86400), coverageGaps: 1, processes: [
+            .init(pid: 7311, startToken: "649995000", name: "node", memoryBytes: 412 * mib, cpuSeconds: 12.4, startedAt: at(5000),
+                  session: "claude-7f3a", endedAt: at(240), endedAfter: nil, agent: ended),
+            .init(pid: 7420, startToken: "649996000", name: "vite", memoryBytes: 188 * mib, cpuSeconds: 95.2, startedAt: at(4000),
+                  session: "codex-12bc", endedAt: nil, endedAfter: at(1800), agent: ended),
+        ])
+        snapshot.terminations = [
+            .init(pid: 7311, name: "node", message: "SIGTERM을 보내는 중…", isError: false),
+            .init(pid: 7002, name: "python3", message: OrphanTermination.Outcome.stillRunning.message, isError: true),
+        ]
+        return snapshot
+    }
+
+    /// Scrolls the process fixtures so the module starts near the top of the viewport.
+    static let processOffset: CGFloat = 372
+
+    /// Spark phase pinned for fault fixtures, so their arcs are the same in every render.
+    static let sparkPhase = 0.37
+
     @MainActor
     static func render(to directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -84,6 +154,7 @@ enum PanelFixtures {
             ("menubar-expanded", false, S.panelWidth, nil, .init()),
             ("menubar-expanded-narrow", false, 320, nil, .init(increaseContrast: true)),
             ("warning", true, S.panelWidth, nil, .init()),
+            ("cyberpsychosis", true, S.panelWidth, nil, .init()),
             ("narrow-accessible", true, 320, nil, .init(reduceMotion: true, increaseContrast: true, reduceTransparency: true)),
             ("narrow-actions", true, 320, nil, .init(reduceMotion: true, increaseContrast: true)),
             ("boot-start", false, S.panelWidth, 0, .init()),
@@ -96,6 +167,23 @@ enum PanelFixtures {
             ("mac-studio", false, S.panelWidth, nil, .init()),
             ("crt-on-mid", false, S.panelWidth, nil, .init()),
             ("crt-off-mid", false, S.panelWidth, nil, .init()),
+            ("processes-scan", false, S.panelWidth, nil, .init()),
+            ("processes-trace", false, S.panelWidth, nil, .init()),
+            ("processes-orphans", false, S.panelWidth, nil, .init()),
+            ("processes-narrow-accessible", false, 320, nil, .init(reduceMotion: true, increaseContrast: true, reduceTransparency: true)),
+            ("processes-narrow-orphans", false, 320, nil, .init(reduceMotion: true, increaseContrast: true, reduceTransparency: true)),
+        ]
+        let pins: [String: ProcessModule.Pin] = [
+            "processes-trace": .init(tab: .trace, tracePid: 4821),
+            "processes-orphans": .init(tab: .orphan),
+            "processes-narrow-accessible": .init(tab: .trace, tracePid: 4821, alerts: true),
+            "processes-narrow-orphans": .init(tab: .orphan),
+        ]
+        let offsets: [String: CGFloat] = [
+            "narrow-actions": 540,
+            "processes-scan": processOffset, "processes-trace": processOffset,
+            "processes-orphans": processOffset, "processes-narrow-accessible": processOffset,
+            "processes-narrow-orphans": processOffset,
         ]
         for fixture in fixtures {
             var snapshot: ScreenSnapshot
@@ -104,6 +192,10 @@ enum PanelFixtures {
                 snapshot = try screen(formFactor: .macBookPro, modelIdentifier: "Mac16,7")
             case "mac-studio":
                 snapshot = try screen(formFactor: .macStudio, chipName: "Apple M4 Max", modelIdentifier: "Mac16,9")
+            case "cyberpsychosis":
+                snapshot = try cyberpsychosisScreen()
+            case let name where name.hasPrefix("processes-"):
+                snapshot = try processScreen()
             default:
                 // The shared telemetry test input includes a battery. Desktop renders use AC.
                 snapshot = try screen(warning: fixture.warning)
@@ -124,12 +216,16 @@ enum PanelFixtures {
                 if time >= 4 { host.tick(3.94) }
                 host.tick(time)
             }
+            if fixture.name == "warning" || fixture.name == "cyberpsychosis" {
+                // The seeded loop starts at phase 0; pin a mid-period frame with visible arcs.
+                host.cells[.spark]?.set(.phase(sparkPhase))
+            }
             let spy = RegistrationSpy()
             let content = PanelContent(data: data, theme: Theme(options: fixture.options),
                                        size: CGSize(width: fixture.width, height: S.panelHeight),
                                        decoration: DecorationContext(host: "fixture", exposure: exposure, usesCanvas: true), cells: host.cells,
                                        perform: spy.perform, refreshRegistrations: spy.refresh, confirm: spy.confirm)
-            let offset: CGFloat = fixture.name == "narrow-actions" ? 540 : 0
+            let offset = offsets[fixture.name] ?? 0
             let phase: CRTPhase
             switch fixture.name {
             case "crt-on-mid": phase = .turningOn(progress: 0.42)
@@ -138,7 +234,8 @@ enum PanelFixtures {
             }
             let renderer = ImageRenderer(content: CRTStageView(frame: CRTMath.frame(for: phase)) {
                 PanelView(content: content, fixtureScrollOffset: offset,
-                          initialSelectedMetric: fixture.name == "gpu-selected" ? .gpu : .cpu, showMenuBarOptions: expanded)
+                          initialSelectedMetric: fixture.name == "gpu-selected" ? .gpu : fixture.name == "cyberpsychosis" ? .memory : .cpu,
+                          showMenuBarOptions: expanded, processPin: pins[fixture.name] ?? .init(tab: .scan))
             }
                 .environment(\.locale, Locale(identifier: "ko_KR")))
             renderer.scale = 2
@@ -157,47 +254,70 @@ enum PanelFixtures {
 
     @MainActor
     private static func renderMenuBar(to directory: URL) throws {
-        let sample = try screen().sample
-        var missing = sample
-        missing?.gpu = nil
-        let states = ["Normal", "Agent active", "Warning", "GPU unavailable"]
-        let rows = states.indices.map { index in
-            MenuBarStyle.allCases.map { style in
-                StatusPresentation(sample: index == 3 ? missing : sample,
-                                   options: MenuBarOptions(style: style, metrics: MenuBarMetric.allCases),
-                                   glyphs: StatusGlyphs(activity: index == 1, warning: index == 2))
-            }
+        let normalSample = try screen().sample
+        let warningSample = try screen(warning: true).sample
+        let cyberSample = try cyberpsychosisScreen().sample
+        var memWarnSample = normalSample
+        memWarnSample?.memory.pressure = "warning"
+        var missingGPU = normalSample
+        missingGPU?.gpu = nil
+
+        struct RowSpec {
+            let label: String
+            let sample: Snapshot?
+            let options: MenuBarOptions
+            let activity: Bool
         }
+
+        let specs: [RowSpec] = [
+            RowSpec(label: "Default (CPU GPU MEM)", sample: normalSample, options: MenuBarOptions(), activity: false),
+            RowSpec(label: "All 5 (CPU GPU MEM DISK NET)", sample: normalSample, options: MenuBarOptions(metrics: MenuBarMetric.allCases), activity: false),
+            RowSpec(label: "Agent active", sample: normalSample, options: MenuBarOptions(), activity: true),
+            RowSpec(label: "MEM warning", sample: memWarnSample, options: MenuBarOptions(metrics: MenuBarMetric.allCases), activity: false),
+            RowSpec(label: "MEM critical + Low disk (OVR)", sample: warningSample, options: MenuBarOptions(metrics: MenuBarMetric.allCases), activity: false),
+            RowSpec(label: "Full Cyberpsychosis (OVR 91)", sample: cyberSample, options: MenuBarOptions(metrics: MenuBarMetric.allCases), activity: true),
+            RowSpec(label: "Hidden DISK alert (CPU MEM only)", sample: warningSample, options: MenuBarOptions(metrics: [.cpu, .memory]), activity: false),
+            RowSpec(label: "All off — Live chip (Normal)", sample: normalSample, options: MenuBarOptions(metrics: []), activity: false),
+            RowSpec(label: "All off — Live chip (Critical + Agent)", sample: cyberSample, options: MenuBarOptions(metrics: []), activity: true),
+            RowSpec(label: "GPU unavailable", sample: missingGPU, options: MenuBarOptions(metrics: [.cpu, .gpu, .memory, .disk]), activity: false),
+        ]
+
         let sheet = VStack(spacing: 0) {
-            ForEach([false, true], id: \.self) { dark in
-                Grid(alignment: .leading, horizontalSpacing: 30, verticalSpacing: 0) {
+            ForEach([true, false], id: \.self) { dark in
+                Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 0) {
                     GridRow {
-                        Text(dark ? "DARK" : "LIGHT")
-                        ForEach(MenuBarStyle.allCases, id: \.self) { style in
-                            Text(style.rawValue.uppercased())
-                        }
+                        Text(dark ? "DARK MENU BAR" : "LIGHT MENU BAR")
+                        Text("PIXEL HUD (1X)")
+                        Text("PIXEL HUD (2X MAGNIFIED)")
                     }
                     .font(.system(size: 10, weight: .bold)).tracking(1).opacity(0.7)
-                    .frame(height: 32)
-                    ForEach(states.indices, id: \.self) { row in
+                    .frame(height: 28)
+                    ForEach(specs.indices, id: \.self) { row in
+                        let spec = specs[row]
+                        let status = StatusPresentation(
+                            sample: spec.sample,
+                            options: spec.options,
+                            glyphs: StatusGlyphs(activity: spec.activity, warning: false),
+                            isDarkAppearance: dark
+                        )
                         GridRow {
-                            Text(states[row]).font(.system(size: 12, weight: .medium))
-                            ForEach(rows[row].indices, id: \.self) { column in
-                                let status = rows[row][column]
-                                HStack(spacing: 4) {
-                                    if let image = status.image {
-                                        Image(nsImage: image).renderingMode(.template)
-                                    }
-                                    if !status.title.isEmpty { Text(status.title).font(Font(S.statusFont)) }
-                                }
+                            Text(spec.label).font(.system(size: 11, weight: .medium))
+                            if let image = status.image {
+                                Image(nsImage: image)
+                                    .renderingMode(image.isTemplate ? .template : .original)
+                                Image(nsImage: image)
+                                    .interpolation(.none)
+                                    .renderingMode(image.isTemplate ? .template : .original)
+                                    .resizable()
+                                    .frame(width: image.size.width * 2, height: image.size.height * 2)
                             }
                         }
-                        .frame(height: 32)
+                        .frame(height: 40)
                     }
                 }
-                .padding(.horizontal, 22).padding(.vertical, 12)
+                .padding(.horizontal, 22).padding(.vertical, 14)
                 .foregroundStyle(dark ? Color.white : Color.black)
-                .background(Color(white: dark ? 0.12 : 0.95))
+                .background(Color(white: dark ? 0.11 : 0.94))
             }
         }
         let renderer = ImageRenderer(content: sheet)
@@ -236,7 +356,8 @@ enum PanelFixtures {
             let content = PanelContent(data: data, theme: Theme(), size: CGSize(width: S.panelWidth, height: S.panelHeight),
                                        decoration: DecorationContext(host: "demo", exposure: exposure, usesCanvas: true),
                                        cells: host.cells, perform: { _, _ in }, refreshRegistrations: {}, confirm: { _ in })
-            return AnyView(PanelView(content: content, fixtureScrollOffset: 0, initialSelectedMetric: spec.metric)
+            return AnyView(PanelView(content: content, fixtureScrollOffset: 0, initialSelectedMetric: spec.metric,
+                                     processPin: .init(tab: .scan))
                 .environment(\.locale, Locale(identifier: "ko_KR")))
         }
         for i in 0..<195 {

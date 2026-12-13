@@ -8,6 +8,8 @@ enum PanelFocus: Hashable {
     case action(AgentTarget, String)
     /// The `종료…` action of one orphan row, by pid and Start Token.
     case orphan(Int32, String)
+    /// One SCAN row of the process module, by pid and Start Token ("" when the sampler had none).
+    case process(Int32, String)
     case metric(MetricID)
     case menuBarToggle
     case quit
@@ -78,19 +80,53 @@ final class PanelContent: ObservableObject {
     func artwork(_ id: EffectID, _ artwork: Artwork) -> some View {
         MotionArtwork(cell: cells[id]!, artwork: artwork, decoration: decoration).equatable()
     }
+
+    /// A decoding instrument label. Titles in `InstrumentLayout.known` reuse one layout, so `.equatable()` holds.
+    func instrument(_ title: String, role: Theme.TypeRole = .instrument, color: Ink = .muted) -> some View {
+        InstrumentLabel(layout: InstrumentLayout.named(title, role: role), color: color,
+                        boot: cells[.boot]!, decoration: decoration).equatable()
+    }
+
+    /// A section heading: magenta latin instrument tag over the Korean title.
+    func heading(_ latin: String, _ korean: String) -> some View {
+        VStack(alignment: .leading, spacing: S.xxs) {
+            instrument(latin, color: .magenta)
+            Text(korean).font(Theme.TypeRole.heading.font)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    /// Corner brackets that slide in with the boot. `group` picks the start delay (0...2).
+    func brackets(_ group: Int) -> some View {
+        artwork(.boot, .brackets(group)).padding(-FX.bracketSlide)
+    }
+}
+
+private struct FixtureRenderKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True inside `ImageRenderer` fixtures, where scroll views are replaced by clipped stacks.
+    var fixtureRender: Bool {
+        get { self[FixtureRenderKey.self] }
+        set { self[FixtureRenderKey.self] = newValue }
+    }
 }
 
 struct PanelView: View {
     @ObservedObject var content: PanelContent
     let fixtureScrollOffset: CGFloat?
+    let processPin: ProcessModule.Pin?
     @State private var showMenuBarOptions = false
     @State private var selectedMetric: MetricID
 
     init(content: PanelContent, fixtureScrollOffset: CGFloat? = nil, initialSelectedMetric: MetricID = .cpu,
-         showMenuBarOptions: Bool = false) {
+         showMenuBarOptions: Bool = false, processPin: ProcessModule.Pin? = nil) {
         _showMenuBarOptions = State(initialValue: showMenuBarOptions)
         self.content = content
         self.fixtureScrollOffset = fixtureScrollOffset
+        self.processPin = processPin
         _selectedMetric = State(initialValue: initialSelectedMetric)
     }
 
@@ -122,6 +158,7 @@ struct PanelView: View {
         }
         .foregroundStyle(Ink.text.color)
         .environment(\.panelTheme, content.theme)
+        .environment(\.fixtureRender, fixtureScrollOffset != nil)
         .onChange(of: content.focusRequest, initial: true) { _, request in
             guard let request, content.decoration.exposure.isCurrent else { return }
             if let restored = PanelFocus.restored(request.target, in: screen) { focus = restored }
@@ -140,16 +177,16 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: S.sectionGap) {
             if !data.warnings.isEmpty { warnings }
             if let metric = data.display(selectedMetric), screen.sample != nil {
-                MacAnatomyView(data: data, selection: $selectedMetric, focus: $focus)
+                MacAnatomyView(data: data, selection: $selectedMetric, focus: $focus, sparkCell: content.cells[.spark])
                 inspector(metric)
             } else {
                 Label("측정 중…", systemImage: "waveform.path")
                     .font(Theme.TypeRole.body.font)
                     .foregroundStyle(content.theme.detail)
             }
-            if !screen.topProcesses.isEmpty { processes }
-            if let tree = screen.tree { OriginPanel(tree: tree) }
-            if let orphans = screen.orphans { OrphanPanel(report: orphans, results: screen.terminations, terminate: content.terminate, focus: $focus) }
+            if ProcessModule.isShown(screen) {
+                ProcessModule(content: content, data: data, focus: $focus, pin: processPin)
+            }
             agents
             if !screen.otherClients.isEmpty { clients }
             if !screen.recentCalls.isEmpty { calls }
@@ -282,17 +319,12 @@ struct PanelView: View {
         .accessibilityIdentifier("aistats.menuBarToggle")
 
         if showMenuBarOptions {
-            KeyChoice(label: "표시", options: MenuBarStyle.allCases.map { ($0, $0.label) },
-                      selection: Binding(get: { options.style }, set: { style in
-                          content.setMenuBarOptions(MenuBarOptions(style: style, metrics: options.metrics))
-                      }))
             HStack(spacing: S.xxs) {
                 ForEach(MenuBarMetric.allCases, id: \.self) { metric in
                     KeyToggle(title: metric.tag, isOn: Binding(
                         get: { options.metrics.contains(metric) },
                         set: { _ in content.setMenuBarOptions(options.toggling(metric)) }
-                    ), disabled: !options.canToggle(metric))
-                    .disabled(!options.canToggle(metric))
+                    ))
                     .frame(maxWidth: .infinity)
                 }
             }
@@ -327,17 +359,10 @@ struct PanelView: View {
         .keyboardShortcut("q")
     }
 
-    private func heading(_ latin: String, _ korean: String) -> some View {
-        VStack(alignment: .leading, spacing: S.xxs) {
-            instrument(latin, color: .magenta)
-            Text(korean).font(Theme.TypeRole.heading.font)
-                .accessibilityAddTraits(.isHeader)
-        }
-    }
+    private func heading(_ latin: String, _ korean: String) -> some View { content.heading(latin, korean) }
 
     private func instrument(_ title: String, role: Theme.TypeRole = .instrument, color: Ink = .muted) -> some View {
-        InstrumentLabel(layout: InstrumentLayout.named(title, role: role), color: color,
-                        boot: content.cells[.boot]!, decoration: content.decoration).equatable()
+        content.instrument(title, role: role, color: color)
     }
 
     private var warnings: some View {
@@ -438,29 +463,7 @@ struct PanelView: View {
             .frame(height: S.slotHeight)
     }
 
-    private func brackets(_ group: Int) -> some View {
-        content.artwork(.boot, .brackets(group)).padding(-FX.bracketSlide)
-    }
-
-    private var processes: some View {
-        VStack(alignment: .leading, spacing: S.rowGap) {
-            heading("// PROCESSES", "CPU 상위 프로세스")
-            Grid(alignment: .leading, horizontalSpacing: S.md, verticalSpacing: S.rowGap) {
-                ForEach(data.processRows) { row in
-                    GridRow {
-                        Text(verbatim: row.name).lineLimit(1).truncationMode(.middle)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityLabel(Text(verbatim: row.accessibilityLabel))
-                        Text(verbatim: row.cpu).gridColumnAlignment(.trailing)
-                            .accessibilityHidden(true)
-                        Text(verbatim: row.memory).foregroundStyle(content.theme.detail).gridColumnAlignment(.trailing)
-                            .accessibilityHidden(true)
-                    }
-                }
-            }
-            .font(Theme.TypeRole.data.font)
-        }
-    }
+    private func brackets(_ group: Int) -> some View { content.brackets(group) }
 
     private var agents: some View {
         VStack(alignment: .leading, spacing: S.rowGap) {
@@ -638,7 +641,7 @@ final class InstrumentLayout: Equatable {
         return (role, glyphs)
     })
     private static let known = Dictionary(uniqueKeysWithValues:
-        ["AISTATS", "// SYSTEM", "// PROCESSES", "// AGENTS", "// CLIENTS", "// CALLS", "CPU", "GPU", "PWR", "MEM", "DISK", "NET", "BATTERY"]
+        ["AISTATS", "// SYSTEM", "// PROCESSES", "// ORPHANS", "// AGENTS", "// CLIENTS", "// CALLS", "CPU", "GPU", "PWR", "MEM", "DISK", "NET", "BATTERY"]
             .map { ($0, InstrumentLayout($0, role: $0 == "AISTATS" ? .wordmark : .instrument)) })
 
     static func named(_ title: String, role: Theme.TypeRole) -> InstrumentLayout {

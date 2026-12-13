@@ -191,6 +191,13 @@ struct Theme {
         static let busyGlyph: CGFloat = 12
         static let busyStroke: CGFloat = 1.5
         static let busyLength = 1.0 / 3
+        static let sparkGlowRadius: CGFloat = 2.5
+        static let sparkGlowStroke: CGFloat = 3.2
+        static let sparkStroke: CGFloat = 1.4
+        static let sparkCore: CGFloat = 0.6
+        static let sparkDash: CGFloat = 1.2
+        static let chromaticOffset: CGFloat = 1.2
+        static let overdriveGlowRadius: CGFloat = 3
     }
 
     enum Motion {
@@ -206,6 +213,7 @@ struct Theme {
         static let chart = 4.0
         static let grid = 16.0
         static let hazard = 1.2
+        static let spark = 1.2
         static let shimmer = 8.0
         static let warning = 0.150
         static let warningCooldown = 1.0
@@ -217,6 +225,7 @@ struct Theme {
         static let loopFPS = 15.0
         static let quietGutterFPS = 8.0
         static let quietChartFPS = 10.0
+        static let quietSparkFPS = 12.0
         static let easeOut = (0.20, 0.80, 0.20, 1.0)
     }
 }

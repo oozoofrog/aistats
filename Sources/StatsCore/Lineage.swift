@@ -628,6 +628,20 @@ public struct OrphanReport: Encodable, Sendable {
     }
 }
 
+// In an extension, so the memberwise initializer that `collect` uses stays.
+extension OrphanReport {
+    /// A report for rendered fixtures, without reading the store or the process table.
+    @_spi(Fixtures) public init(observedAt: Date, coverageSince: Date?, coverageGaps: Int = 0, reason: String? = nil, processes: [Row] = []) {
+        self.observedAt = observedAt
+        self.coverageSince = coverageSince
+        self.lastObservedAt = coverageSince == nil ? nil : observedAt
+        self.coverageGaps = coverageGaps
+        self.reason = reason
+        self.processes = processes
+        self.matched = processes.count
+    }
+}
+
 /// The app termination action of ADR 0009: re-verification, one SIGTERM to the pid alone, and a check after 2 s.
 public enum OrphanTermination {
     public enum Outcome: Equatable, Sendable { case exited, stillRunning, refused(String), failed(Int32) }

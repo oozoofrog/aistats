@@ -1,35 +1,36 @@
 import Foundation
 
-enum MenuBarStyle: String, CaseIterable, Codable, Equatable {
-    case icon, bars, stacked, text
-
-    var label: String {
-        switch self {
-        case .icon: "아이콘"
-        case .bars: "게이지"
-        case .stacked: "스택"
-        case .text: "텍스트"
-        }
-    }
-}
-
 enum MenuBarMetric: String, CaseIterable, Codable, Hashable {
-    case cpu, gpu, memory, network
+    case cpu, gpu, memory, disk, network
 
     var tag: String {
         switch self {
         case .cpu: "CPU"
         case .gpu: "GPU"
         case .memory: "MEM"
+        case .disk: "DISK"
         case .network: "NET"
         }
     }
 }
 
 struct MenuBarOptions: Codable, Equatable {
-    var style: MenuBarStyle = .stacked
     var metrics: [MenuBarMetric] = [.cpu, .gpu, .memory]
     static let defaultsKey = "menuBarOptions"
+
+    init(metrics: [MenuBarMetric] = [.cpu, .gpu, .memory]) {
+        self.metrics = metrics
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case metrics
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded = try container.decodeIfPresent([MenuBarMetric].self, forKey: .metrics) ?? [.cpu, .gpu, .memory]
+        self.metrics = MenuBarMetric.allCases.filter(decoded.contains)
+    }
 
     static func load(from defaults: UserDefaults = .standard) -> Self {
         guard let data = defaults.data(forKey: defaultsKey),
@@ -44,22 +45,19 @@ struct MenuBarOptions: Codable, Equatable {
     }
 
     func normalized() -> Self {
-        let ordered = MenuBarMetric.allCases.filter(metrics.contains)
-        return Self(style: style, metrics: style != .icon && ordered.isEmpty ? [.cpu] : ordered)
+        Self(metrics: MenuBarMetric.allCases.filter(metrics.contains))
     }
 
     var summaryText: String {
-        style == .icon ? style.label : "\(style.label) · \(normalized().metrics.map(\.tag).joined(separator: " "))"
+        let active = normalized().metrics
+        return active.isEmpty ? "칩 아이콘" : active.map(\.tag).joined(separator: " ")
     }
 
-    func canToggle(_ metric: MenuBarMetric) -> Bool {
-        style != .icon && metrics != [metric]
-    }
+    func canToggle(_ metric: MenuBarMetric) -> Bool { true }
 
     func toggling(_ metric: MenuBarMetric) -> Self {
         var next = normalized()
         if next.metrics.contains(metric) {
-            guard style == .icon || next.metrics.count > 1 else { return next }
             next.metrics.removeAll { $0 == metric }
         } else {
             next.metrics.append(metric)

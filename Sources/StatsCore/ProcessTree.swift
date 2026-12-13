@@ -187,6 +187,45 @@ public struct ProcessTree: Sendable {
         }
     }
 
+    /// One process of a fixture tree. Readings are taken as measured; nil is "not measured".
+    @_spi(Fixtures) public struct FixtureProcess {
+        public var pid: Int32
+        public var ppid: Int32
+        public var name: String
+        public var started: Date
+        public var cpuPercent: Double?
+        public var memoryBytes: UInt64?
+        public var diskBytesPerSecond: Double?
+
+        public init(pid: Int32, ppid: Int32, name: String, started: Date, cpuPercent: Double? = nil,
+                    memoryBytes: UInt64? = nil, diskBytesPerSecond: Double? = nil) {
+            self.pid = pid; self.ppid = ppid; self.name = name; self.started = started
+            self.cpuPercent = cpuPercent; self.memoryBytes = memoryBytes; self.diskBytesPerSecond = diskBytesPerSecond
+        }
+    }
+
+    /// A liveness-free tree for rendered fixtures. Sessions are (server pid, agent pid, name).
+    /// Builds through the same initializer as `measure`, with verification that accepts every row.
+    @_spi(Fixtures) public init(fixture processes: [FixtureProcess], sessions: [(serverPid: Int32, agentPid: Int32, name: String)], at date: Date) {
+        func token(_ p: FixtureProcess) -> String { String(Int(p.started.timeIntervalSince1970)) }
+        let entries = processes.map { p in
+            Proc.Entry(pid: p.pid, ppid: p.ppid, comm: String(p.name.prefix(15)), startSec: Int(p.started.timeIntervalSince1970), startUsec: 0)
+        }
+        let rows = processes.map { p in
+            ProcessUsage(cpuPaired: p.cpuPercent != nil, diskRate: p.diskBytesPerSecond, startToken: token(p), pid: p.pid,
+                         name: p.name, cpuPercent: p.cpuPercent ?? 0, memoryBytes: p.memoryBytes ?? 0)
+        }
+        let byPid = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+        let presences = sessions.compactMap { s -> ActivityStore.Presence? in
+            guard let server = byPid[s.serverPid], let agent = byPid[s.agentPid] else { return nil }
+            var p = ActivityStore.Presence(name: s.name, pid: s.serverPid, client: nil, connectedAt: date, lastSeen: date, startToken: token(server))
+            p.agentPid = s.agentPid
+            p.agentStartToken = token(agent)
+            return p
+        }
+        self.init(entries: entries, processes: rows, sessions: presences, at: date, reuseSampleName: true) { _, _ in true }
+    }
+
     private static func sanitize(_ raw: String) -> String {
         let hasControl = raw.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F || ($0.value >= 0x80 && $0.value <= 0x9F) }
         guard hasControl else { return raw }
