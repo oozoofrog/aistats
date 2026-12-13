@@ -75,6 +75,8 @@ struct SystemStrain: Equatable {
     static let saturatedPercent = 95.0
     static let lowDiskBytes: UInt64 = PanelWarning.lowDiskFloor
     static let criticalDiskBytes: UInt64 = 5 * 1024 * 1024 * 1024
+    static let busyNetworkBytesPerSecond: Double = 500_000_000
+    static let saturatedNetworkBytesPerSecond: Double = 900_000_000
 
     /// 0...100.
     let score: Int
@@ -128,6 +130,13 @@ struct SystemStrain: Equatable {
         if let disk = s.disk, s.isAvailable("disk"), disk.totalBytes > 0, disk.availableBytes < Self.lowDiskBytes {
             let fault: ComponentFault = disk.availableBytes < Self.criticalDiskBytes ? .critical : .warning
             causes.append(Cause(metric: .disk, fault: fault, text: "디스크 여유 \(Format.bytes(disk.availableBytes))"))
+        }
+        if s.isAvailable("network") {
+            let totalRate = max(0, s.network.receivedBytesPerSecond) + max(0, s.network.sentBytesPerSecond)
+            if totalRate >= Self.busyNetworkBytesPerSecond {
+                let fault: ComponentFault = totalRate >= Self.saturatedNetworkBytesPerSecond ? .critical : .warning
+                causes.append(Cause(metric: .network, fault: fault, text: "네트워크 대역폭 \(Format.rate(totalRate))"))
+            }
         }
 
         var faults: [MetricID: ComponentFault] = [:]

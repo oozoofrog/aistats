@@ -334,46 +334,97 @@ enum PanelFixtures {
     @MainActor
     static func renderDemoFrames(to directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        for cue in [CyberSoundCue.crtOn, .select, .crtOff] {
+        for cue in [CyberSoundCue.crtOn, .select, .toggle, .warning, .crtOff] {
             try CyberSynth.wavData(for: cue).write(to: directory.appendingPathComponent("\(cue.rawValue).wav"), options: .atomic)
         }
-        // 30 fps × 6.5 s = 195 frames:
-        // 0..2: dark, 3..14: CRT on, 15..59: Mac mini CPU, 60..104: Mac mini GPU,
-        // 105..144: MacBook Pro, 145..179: Mac Studio, 180..190: CRT off, 191..194: dark
-        let specs: [(form: MacFormFactor, chip: String, id: String, metric: MetricID, battery: Bool)] = [
-            (.macMini, "Apple M4 Pro", "Mac16,11", .cpu, false),
-            (.macMini, "Apple M4 Pro", "Mac16,11", .gpu, false),
-            (.macBookPro, "Apple M4 Pro", "Mac16,7", .cpu, true),
-            (.macStudio, "Apple M4 Max", "Mac16,9", .gpu, false),
-        ]
-        let views: [AnyView] = try specs.map { spec in
-            var snap = try screen(formFactor: spec.form, chipName: spec.chip, modelIdentifier: spec.id)
-            if !spec.battery { snap.sample?.battery = nil }
-            let data = PanelData(snap)
+        // 30 fps × 8.0 s = 240 frames:
+        // 0..2: dark, 3..14: CRT on, 15..44: Mac mini CPU, 45..74: Mac mini GPU,
+        // 75..104: MacBook Pro, 105..134: Mac Studio,
+        // 135..150: Cascade 1 (CPU sparks), 151..166: Cascade 2 (+GPU),
+        // 167..182: Cascade 3 (+MEM), 183..198: Cascade 4 (+DISK),
+        // 199..220: Cascade 5 (+NET all 5 sparking),
+        // 221..232: CRT off, 233..239: dark
+        struct DemoScene {
+            let host: HostMotion
+            let view: AnyView
+        }
+
+        func makeScene(_ snapshot: ScreenSnapshot, metric: MetricID) -> DemoScene {
+            let data = PanelData(snapshot)
             let exposure = Exposure()
             let host = HostMotion(host: "demo", clock: AnimationClock(time: { 0 }))
             host.expose(exposure, data: data)
             let content = PanelContent(data: data, theme: Theme(), size: CGSize(width: S.panelWidth, height: S.panelHeight),
                                        decoration: DecorationContext(host: "demo", exposure: exposure, usesCanvas: true),
                                        cells: host.cells, perform: { _, _ in }, refreshRegistrations: {}, confirm: { _ in })
-            return AnyView(PanelView(content: content, fixtureScrollOffset: 0, initialSelectedMetric: spec.metric,
-                                     processPin: .init(tab: .scan))
+            let view = AnyView(PanelView(content: content, fixtureScrollOffset: 0, initialSelectedMetric: metric,
+                                         processPin: .init(tab: .scan))
                 .environment(\.locale, Locale(identifier: "ko_KR")))
+            return DemoScene(host: host, view: view)
         }
-        for i in 0..<195 {
+
+        let baseSpecs: [(form: MacFormFactor, chip: String, id: String, metric: MetricID, battery: Bool)] = [
+            (.macMini, "Apple M4 Pro", "Mac16,11", .cpu, false),
+            (.macMini, "Apple M4 Pro", "Mac16,11", .gpu, false),
+            (.macBookPro, "Apple M4 Pro", "Mac16,7", .cpu, true),
+            (.macStudio, "Apple M4 Max", "Mac16,9", .gpu, false),
+        ]
+        var scenes: [DemoScene] = try baseSpecs.map { spec in
+            var snap = try screen(formFactor: spec.form, chipName: spec.chip, modelIdentifier: spec.id)
+            if !spec.battery { snap.sample?.battery = nil }
+            return makeScene(snap, metric: spec.metric)
+        }
+
+        // 5-stage sequential overload cascade on Mac mini: CPU -> GPU -> MEM -> DISK -> NET
+        var cascade = try screen(formFactor: .macMini, chipName: "Apple M4 Pro", modelIdentifier: "Mac16,11")
+        cascade.sample?.battery = nil
+
+        // Stage 1 (index 4): CPU critical sparks
+        cascade.sample?.cpu.usagePercent = 96.4
+        scenes.append(makeScene(cascade, metric: .cpu))
+
+        // Stage 2 (index 5): CPU + GPU critical sparks
+        cascade.sample?.gpu?.usagePercent = 95.8
+        scenes.append(makeScene(cascade, metric: .gpu))
+
+        // Stage 3 (index 6): CPU + GPU + MEM critical sparks
+        cascade.sample?.memory.usedBytes = 32_298_154_065 // 94%
+        cascade.sample?.memory.pressure = "critical"
+        scenes.append(makeScene(cascade, metric: .memory))
+
+        // Stage 4 (index 7): CPU + GPU + MEM + DISK critical sparks
+        cascade.sample?.disk?.availableBytes = 4_294_967_296 // 4.0 GiB
+        scenes.append(makeScene(cascade, metric: .disk))
+
+        // Stage 5 (index 8): CPU + GPU + MEM + DISK + NET all 5 sparking
+        cascade.sample?.network.receivedBytesPerSecond = 960_000_000 // 960 MB/s
+        cascade.sample?.network.sentBytesPerSecond = 180_000_000     // 180 MB/s
+        scenes.append(makeScene(cascade, metric: .network))
+
+        for i in 0..<240 {
             let phase: CRTPhase
-            let scene: Int
+            let sceneIndex: Int
             switch i {
-            case 0..<3: phase = .off; scene = 0
-            case 3..<15: phase = .turningOn(progress: Double(i - 3) / 11.0); scene = 0
-            case 15..<60: phase = .on; scene = 0
-            case 60..<105: phase = .on; scene = 1
-            case 105..<145: phase = .on; scene = 2
-            case 145..<180: phase = .on; scene = 3
-            case 180..<191: phase = .turningOff(progress: Double(i - 180) / 10.0); scene = 3
-            default: phase = .off; scene = 3
+            case 0..<3: phase = .off; sceneIndex = 0
+            case 3..<15: phase = .turningOn(progress: Double(i - 3) / 11.0); sceneIndex = 0
+            case 15..<45: phase = .on; sceneIndex = 0
+            case 45..<75: phase = .on; sceneIndex = 1
+            case 75..<105: phase = .on; sceneIndex = 2
+            case 105..<135: phase = .on; sceneIndex = 3
+            case 135..<151: phase = .on; sceneIndex = 4
+            case 151..<167: phase = .on; sceneIndex = 5
+            case 167..<183: phase = .on; sceneIndex = 6
+            case 183..<199: phase = .on; sceneIndex = 7
+            case 199..<221: phase = .on; sceneIndex = 8
+            case 221..<233: phase = .turningOff(progress: Double(i - 221) / 11.0); sceneIndex = 8
+            default: phase = .off; sceneIndex = 8
             }
-            let renderer = ImageRenderer(content: CRTStageView(frame: CRTMath.frame(for: phase)) { views[scene] })
+            if sceneIndex >= 4 {
+                // Live crackling spark phase (~15 fps quantized steps) during the 5-stage cascade.
+                let sparkPhase = (Double(i - 135) / 26.0).truncatingRemainder(dividingBy: 1.0)
+                scenes[sceneIndex].host.cells[.spark]?.set(.phase(sparkPhase))
+            }
+            let renderer = ImageRenderer(content: CRTStageView(frame: CRTMath.frame(for: phase)) { scenes[sceneIndex].view })
             renderer.scale = 2
             guard let cg = renderer.cgImage,
                   let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
