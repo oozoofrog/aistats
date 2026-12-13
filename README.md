@@ -4,10 +4,10 @@
 
 Free · MIT License · **100% local** (zero network calls, zero telemetry, zero cloud accounts) · Apple Silicon & Intel Universal (`macOS 14+`)
 
-> **Language note:** The CLI and MCP server (`aistats`) are 100% English. The menu bar app UI is currently Korean in `v0.5.1`; English and multilingual UI support is planned for `v0.5.2`.
+> **Language note:** The CLI and MCP server (`aistats`) are 100% English. The menu bar app UI is currently Korean in `v0.5.1`; English and multilingual UI support is planned for an upcoming release.
 
 <p align="center">
-  <img src="docs/assets/aistats-demo.gif" alt="AIStats CRT power on/off and Mac internal hardware anatomy demo" width="380">
+  <img src="docs/assets/aistats-demo.gif" alt="AIStats CRT power on/off, Mac internal hardware anatomy, and sequential CPU, GPU, MEM, DISK, and NET spark cascade" width="380">
 </p>
 
 ## Quick install
@@ -33,7 +33,11 @@ Or download the Apple-notarized Universal DMG directly:
 - **MCP server built for agent token budgets (`aistats`):** Every MCP response stays under **4 KiB**, supports `since` delta cursors to avoid repeated payloads, tracks per-agent process trees and orphaned background processes, and replaces shell `sleep` loops with `wait_for`.
 
 <p align="center">
-  <img src="docs/assets/menubar-modes.png" alt="AIStats menu bar modes in Light and Dark mode" width="760">
+  <img src="docs/assets/menubar-modes.png" alt="AIStats 1px pixel-art menu bar HUD in Dark and Light mode" width="760">
+</p>
+
+<p align="center">
+  <img src="docs/assets/aistats-processes.png" alt="AIStats Kiroshi 3-tab Process module: SCAN top culprits, TRACE agent process tree and inspector, and ORPHAN danger card" width="760">
 </p>
 
 Requires macOS 14 or later. Only the current user's processes are readable (others need root).
