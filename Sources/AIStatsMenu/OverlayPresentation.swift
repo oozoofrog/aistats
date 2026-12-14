@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 import StatsCore
 import Swiftal
 
@@ -303,5 +304,54 @@ enum OverlayPanelPlacement {
         }
         return CGPoint(x: max(visibleFrame.minX, min(x, maxX)),
                        y: max(visibleFrame.minY, min(y, maxY)))
+    }
+
+    /// Places the main panel directly over the HUD anchored to the same screen corner,
+    /// so expanding from the HUD keeps the pointer inside the panel and stays within `visibleFrame`.
+    static func morphFrame(for panelSize: CGSize, over hudFrame: CGRect,
+                           corner: OverlayCorner, visibleFrame: CGRect) -> CGRect {
+        let size = CGSize(width: min(panelSize.width, visibleFrame.width),
+                          height: min(panelSize.height, visibleFrame.height))
+        let rawX: CGFloat
+        let rawY: CGFloat
+        switch corner {
+        case .bottomRight:
+            rawX = hudFrame.maxX - size.width
+            rawY = hudFrame.minY
+        case .topRight:
+            rawX = hudFrame.maxX - size.width
+            rawY = hudFrame.maxY - size.height
+        case .bottomLeft:
+            rawX = hudFrame.minX
+            rawY = hudFrame.minY
+        case .topLeft:
+            rawX = hudFrame.minX
+            rawY = hudFrame.maxY - size.height
+        }
+        let maxX = visibleFrame.maxX - size.width
+        let maxY = visibleFrame.maxY - size.height
+        let x = max(visibleFrame.minX, min(rawX, maxX))
+        let y = max(visibleFrame.minY, min(rawY, maxY))
+        return CGRect(origin: CGPoint(x: x, y: y), size: size)
+    }
+
+    /// Layer transform mapping a view's full `target` bounds onto `source` (both in screen coordinates),
+    /// independent of the layer's `anchorPoint`, enabling zero-relayout GPU morphing.
+    static func morphTransform(from source: CGRect, to target: CGRect,
+                               anchorPoint: CGPoint = .zero) -> CATransform3D {
+        guard target.width > 0, target.height > 0, source.width > 0, source.height > 0 else {
+            return CATransform3DIdentity
+        }
+        let sx = source.width / target.width
+        let sy = source.height / target.height
+        let localX = source.minX - target.minX
+        let localY = source.minY - target.minY
+        let ax = anchorPoint.x * target.width
+        let ay = anchorPoint.y * target.height
+        let tx = localX - ax * (1 - sx)
+        let ty = localY - ay * (1 - sy)
+        var transform = CATransform3DMakeTranslation(tx, ty, 0)
+        transform = CATransform3DScale(transform, sx, sy, 1)
+        return transform
     }
 }

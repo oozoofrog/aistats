@@ -494,7 +494,43 @@ struct OverlayHUDTests {
         }
     }
 
-    @MainActor @Test func hoverRoutesOnlyButtonClicksAndRestoresClickThrough() async throws {
+    @Test func morphFrameAnchorsOverHUDCornerAndTransformMapsEndpoints() {
+        let panelSize = CGSize(width: 380, height: 500)
+        let bounds = CGRect(x: 0, y: 40, width: 1440, height: 900)
+        let hudSize = CGSize(width: 280, height: 88)
+        for corner in OverlayCorner.allCases {
+            let hud = OverlayPlacement.frame(size: hudSize, corner: corner, offset: .zero, visibleFrame: bounds)
+            let panel = OverlayPanelPlacement.morphFrame(for: panelSize, over: hud, corner: corner, visibleFrame: bounds)
+            #expect(bounds.contains(panel))
+            #expect(panel.contains(hud))
+            switch corner {
+            case .bottomRight:
+                #expect(panel.maxX == hud.maxX && panel.minY == hud.minY)
+            case .topRight:
+                #expect(panel.maxX == hud.maxX && panel.maxY == hud.maxY)
+            case .bottomLeft:
+                #expect(panel.minX == hud.minX && panel.minY == hud.minY)
+            case .topLeft:
+                #expect(panel.minX == hud.minX && panel.maxY == hud.maxY)
+            }
+            for anchor in [CGPoint.zero, CGPoint(x: 0.5, y: 0.5)] {
+                let t = OverlayPanelPlacement.morphTransform(from: hud, to: panel, anchorPoint: anchor)
+                let ax = anchor.x * panel.width, ay = anchor.y * panel.height
+                func map(_ p: CGPoint) -> CGPoint {
+                    let dx = p.x - ax, dy = p.y - ay
+                    let rx = t.m11 * dx + t.m21 * dy + t.m41 + ax
+                    let ry = t.m12 * dx + t.m22 * dy + t.m42 + ay
+                    return CGPoint(x: panel.minX + rx, y: panel.minY + ry)
+                }
+                let lo = map(.zero)
+                let hi = map(CGPoint(x: panel.width, y: panel.height))
+                #expect(abs(lo.x - hud.minX) < 1e-3 && abs(lo.y - hud.minY) < 1e-3)
+                #expect(abs(hi.x - hud.maxX) < 1e-3 && abs(hi.y - hud.maxY) < 1e-3)
+            }
+        }
+    }
+
+    @MainActor @Test func hoverScanSweepsAndTriggersSeamlessPanelTransition() async throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -506,10 +542,14 @@ struct OverlayHUDTests {
         defaults.set(false, forKey: CyberSoundPlayer.defaultsKey)
         let model = AppModel(directory: directory, defaults: defaults)
         let panel = TestHUDPanel()
-        let host = OverlayHost(model: model, theme: Theme(options: .init(reduceMotion: true)), panel: panel)
+        let host = OverlayHost(model: model, theme: Theme(), panel: panel)
+        host.hoverDwellDuration = .milliseconds(40)
+        var pressedButtons = 0
+        host.pointerButtons = { pressedButtons }
         defer { panel.orderOut(nil) }
-        var calls: [(CGRect, NSScreen)] = []
-        host.onOpenPanel = { calls.append(($0, $1)) }
+        var calls: [(CGRect, OverlayCorner, NSScreen)] = []
+        host.onOpenPanel = { calls.append(($0, $1, $2)) }
+
         for style in OverlayStyle.allCases {
             let options = OverlayHUDOptions(isEnabled: true, style: style)
             model.setOverlayOptions(options)
@@ -520,69 +560,73 @@ struct OverlayHUDTests {
             let passes = hud.engine.layoutPassCount
             let body = NSPoint(x: frame.midX, y: frame.midY)
             let outside = NSPoint(x: frame.maxX + 1, y: frame.midY)
-            let target = NSPoint(x: frame.maxX - 16, y: frame.maxY - 16)
+
+            // Outside: idle, click-through, no scan beam.
             host.handlePointerLocation(outside)
-            #expect(host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents)
-            #expect(host.openPanelView?.isHidden != false)
-            let rest = try #require(hud.engine.latestScene)
-            #expect(rest.hitRegions.isEmpty)
+            #expect(host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents && host.scanLayer == nil)
+
+            // Pressed mouse button (e.g. dragging another window over the HUD) must never trigger a scan.
+            pressedButtons = 1
+            host.handlePointerLocation(body)
+            #expect(!host.hovered && host.scanLayer == nil)
+            pressedButtons = 0
+
+            // Brief glance across the HUD starts a GPU scan beam, stays click-through, and cancels on early exit.
             host.handlePointerLocation(body)
             #expect(host.hovered && panel.ignoresMouseEvents)
-            let button = try #require(host.openPanelView)
-            #expect(!button.isHidden && button.layer?.animation(forKey: "reveal") == nil)
-            #expect(panel.convertToScreen(button.convert(button.bounds, to: nil)) == SwiftalOpenPanelButton.screenRect(in: frame))
-            host.handlePointerLocation(target)
-            #expect(!panel.ignoresMouseEvents)
-            host.handlePointerLocation(body)
-            #expect(panel.ignoresMouseEvents && host.hovered)
-            host.handlePointerLocation(target)
+            #expect(host.scanLayer?.animation(forKey: "scanSweep") != nil)
+            #expect(hud.engine.layoutPassCount == passes)
             host.handlePointerLocation(outside)
-            #expect(!host.hovered && panel.ignoresMouseEvents && button.isHidden)
-            host.handlePointerLocation(target)
-            let point = panel.convertPoint(fromScreen: target)
-            let view = button.metalView
-            #expect(panel.contentView?.hitTest(point) === view)
-            let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: point,
-                modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
-                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-            #expect(view.acceptsFirstMouse(for: click))
-            view.mouseDown(with: click)
-            await Task.yield()
-            #expect(calls.count == 1 && calls.first?.0 == frame && calls.first?.1 === screen)
-            #expect(panel.isVisible && panel.ignoresMouseEvents && !host.hovered)
-            #expect(hud.layer?.animation(forKey: "openPanel") == nil)
+            #expect(!host.hovered && host.scanLayer == nil && panel.ignoresMouseEvents)
+            try await Task.sleep(for: .milliseconds(70))
+            #expect(calls.isEmpty)
+
+            // Sustained hover completes the scan and triggers the seamless transition with zero extra layout.
+            host.handlePointerLocation(body)
+            #expect(host.hovered && host.scanLayer != nil && panel.ignoresMouseEvents)
+            for _ in 0..<40 where calls.isEmpty {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(calls.count == 1)
+            #expect(calls.first?.0 == frame && calls.first?.1 == options.corner && calls.first?.2 === screen)
+            #expect(!host.hovered && host.scanLayer == nil && panel.ignoresMouseEvents)
             #expect(model.overlayOptions == options && OverlayHUDOptions.load(from: defaults) == options)
             #expect(panel.frame == frame && hud.engine.layoutPassCount == passes)
-            #expect(hud.engine.latestScene?.textRuns.map(\.frame) == rest.textRuns.map(\.frame))
-            host.handlePointerLocation(target)
-            view.mouseDown(with: click)
+
+            // Suppressing HUD for panel hides it without altering preferences, and restoring with requireExit
+            // prevents an immediate re-open loop while the pointer still sits over the HUD.
+            host.setSuppressedForPanel(true, animated: false)
+            #expect(host.suppressedForPanel && !panel.isVisible && !host.isMonitoringPointer)
+            #expect(model.overlayOptions.isEnabled)
+            host.setSuppressedForPanel(false, animated: false, requireExit: true)
+            #expect(!host.suppressedForPanel && panel.isVisible && host.isMonitoringPointer)
+            host.handlePointerLocation(body)
+            #expect(!host.hovered && host.scanLayer == nil)
+            host.handlePointerLocation(outside)
+            host.handlePointerLocation(body)
+            #expect(host.hovered && host.scanLayer != nil)
+
+            // Modal, occlusion, move mode and disable each cancel an in-flight scan cleanly.
             host.setModalSuspended(true)
-            host.handlePointerLocation(target)
-            await Task.yield()
-            #expect(calls.count == 1 && !host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents)
+            #expect(!host.isMonitoringPointer && !host.hovered && host.scanLayer == nil)
             host.setModalSuspended(false)
-            host.handlePointerLocation(target)
+            host.handlePointerLocation(body)
             panel.exposed = false
-            #expect(!host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents)
+            #expect(!host.isMonitoringPointer && !host.hovered && host.scanLayer == nil)
             panel.exposed = true
-            host.handlePointerLocation(target)
-            #expect(host.hovered && !panel.ignoresMouseEvents)
+            host.handlePointerLocation(body)
+            #expect(host.hovered)
             host.toggleMoveMode()
-            #expect(!host.isMonitoringPointer && !host.hovered && panel.isMovableByWindowBackground)
+            #expect(!host.isMonitoringPointer && !host.hovered && host.scanLayer == nil && panel.isMovableByWindowBackground)
             host.toggleMoveMode()
             #expect(host.isMonitoringPointer && panel.ignoresMouseEvents)
-            host.handlePointerLocation(target)
             model.setOverlayOptions(OverlayHUDOptions())
-            #expect(!host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents)
-            #expect(host.openPanelView == nil && host.hostingView == nil)
-            #expect(button.superview == nil && hud.window == nil)
+            host.settings(Theme(options: .init(reduceMotion: true)))
+            model.setOverlayOptions(OverlayHUDOptions())
+            #expect(!host.isMonitoringPointer && !host.hovered && host.scanLayer == nil && panel.ignoresMouseEvents)
+            host.settings(Theme())
             calls.removeAll()
         }
-        model.setOverlayOptions(OverlayHUDOptions(isEnabled: true))
-        host.handlePointerLocation(NSPoint(x: panel.frame.maxX - 16, y: panel.frame.maxY - 16))
-        #expect(host.hovered && !panel.ignoresMouseEvents)
-        panel.orderOut(nil)
-        #expect(!host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents)
     }
 
     @MainActor @Test func swiftalHUDUsesBundledFontsClearCornersAndLockHitRegion() throws {
