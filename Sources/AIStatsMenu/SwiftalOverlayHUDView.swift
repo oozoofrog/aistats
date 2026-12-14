@@ -17,6 +17,7 @@ struct SwiftalOverlayState: Equatable, Sendable {
     let presentation: OverlayPresentation
     let theme: Theme
     let unlocked: Bool
+    var hovered = false
     var availableWidth: CGFloat?
     var fanRotors: [GPURotor] = []
     var sparkPhaseOverride: Double? = nil
@@ -31,9 +32,45 @@ struct SwiftalOverlayState: Equatable, Sendable {
     }
 }
 
+struct SwiftalOpenPanelButton: SwiftalView {
+    let title: String
+    let onOpenPanel: @Sendable () -> Void
+
+    static let side: CGFloat = 22
+    static let inset: CGFloat = 5
+
+    static func screenRect(in frame: CGRect) -> CGRect {
+        CGRect(x: frame.maxX - inset - side, y: frame.maxY - inset - side, width: side, height: side)
+    }
+
+    var body: some SwiftalView {
+        Button(action: onOpenPanel) {
+            Text("↗").font(FontSpec(size: 16, weight: .bold))
+                .foregroundColor(Ink.focus.rgba)
+                .frame(width: Float(Self.side), height: Float(Self.side))
+                .background(Ink.ground.rgba)
+                .chamfer(5, border: Ink.cyan.rgba, borderWidth: 1.5)
+        }
+        .cursor(.pointingHand)
+        .accessibility(identifier: "aistats.overlay.openPanel", label: title, role: .button)
+    }
+}
+
 struct SwiftalOverlayHUDView: SwiftalView {
     let state: SwiftalOverlayState
-    var onLock: @Sendable () -> Void = {}
+    let onLock: @Sendable () -> Void
+    let onOpenPanel: @Sendable () -> Void
+
+    init(state: SwiftalOverlayState, onLock: @escaping @Sendable () -> Void = {}) {
+        self.init(state: state, onLock: onLock, onOpenPanel: {})
+    }
+
+    init(state: SwiftalOverlayState, onLock: @escaping @Sendable () -> Void,
+         onOpenPanel: @escaping @Sendable () -> Void) {
+        self.state = state
+        self.onLock = onLock
+        self.onOpenPanel = onOpenPanel
+    }
 
     private var p: OverlayPresentation { state.presentation }
     private var xray: Bool { p.style == .xray }
@@ -82,6 +119,10 @@ struct SwiftalOverlayHUDView: SwiftalView {
                         .border(Ink.yellow.rgba, cornerRadius: 13)
                 }
                 .padding(EdgeInsets(top: Float(footerY - 13), leading: Float(footerRight - 40)))
+            } else if state.hovered {
+                let inset = SwiftalOpenPanelButton.inset
+                SwiftalOpenPanelButton(title: p.openPanelTitle, onOpenPanel: onOpenPanel)
+                    .padding(EdgeInsets(top: Float(inset), leading: Float(width - inset - SwiftalOpenPanelButton.side)))
             }
         }
         .clipped()

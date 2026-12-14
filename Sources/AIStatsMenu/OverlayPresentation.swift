@@ -180,6 +180,7 @@ struct FanRotorBank: Equatable, Sendable {
 struct OverlayPresentation: Equatable {
     // Swiftal builds its scene on a separate queue, outside the caller's task-local scope.
     let lockTitle = L10n.text("hud.lock")
+    let openPanelTitle = L10n.text("hud.openPanel")
     let style: OverlayStyle
     let formFactor: MacFormFactor
     let cutaway: CutawayReadings
@@ -277,5 +278,30 @@ extension OverlayPresentation {
         case .warning: Ink.ground.rgb.toward(Ink.amber.rgb, by: 0.15)
         case .critical: Ink.ground.rgb.toward(RGB(hex: 0xEB1743), by: 0.23)
         }
+    }
+}
+
+enum OverlayPanelPlacement {
+    static func windowOrigin(for panelSize: CGSize, anchoredNear hudFrame: CGRect,
+                             visibleFrame: CGRect) -> CGPoint {
+        let gap: CGFloat = 10
+        let maxX = visibleFrame.maxX - panelSize.width
+        let maxY = visibleFrame.maxY - panelSize.height
+        var x = hudFrame.midX - panelSize.width / 2
+        var y = hudFrame.maxY - panelSize.height
+        if hudFrame.maxX + gap <= maxX {
+            x = hudFrame.maxX + gap
+        } else if hudFrame.minX - gap - panelSize.width >= visibleFrame.minX {
+            x = hudFrame.minX - gap - panelSize.width
+        } else if hudFrame.minY - gap - panelSize.height >= visibleFrame.minY {
+            y = hudFrame.minY - gap - panelSize.height
+        } else if hudFrame.maxY + gap <= maxY {
+            y = hudFrame.maxY + gap
+        } else {
+            x = visibleFrame.midX - panelSize.width / 2
+            y = visibleFrame.midY - panelSize.height / 2
+        }
+        return CGPoint(x: max(visibleFrame.minX, min(x, maxX)),
+                       y: max(visibleFrame.minY, min(y, maxY)))
     }
 }

@@ -99,6 +99,7 @@
 "hud.agents" = "Agents: %@";
 "hud.label" = "AIStats Overlay HUD";
 "hud.lock" = "Lock";
+"hud.openPanel" = "Open Panel";
 "hud.strip" = "Strip";
 "login.approval" = "Allow AIStats in System Settings › Login Items.";
 "login.disableFailed" = "Couldn’t disable Launch at Login. Check System Settings › Login Items.";

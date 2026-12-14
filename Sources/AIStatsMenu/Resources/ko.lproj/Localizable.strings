@@ -99,6 +99,7 @@
 "hud.agents" = "에이전트 %@개";
 "hud.label" = "AIStats 오버레이 HUD";
 "hud.lock" = "고정";
+"hud.openPanel" = "패널 열기";
 "hud.strip" = "스트립";
 "login.approval" = "시스템 설정 › 로그인 항목에서 AIStats를 허용하세요.";
 "login.disableFailed" = "로그인 시 자동 실행을 끄지 못했습니다. 시스템 설정 › 로그인 항목에서 확인하세요.";

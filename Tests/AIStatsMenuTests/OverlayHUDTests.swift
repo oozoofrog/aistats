@@ -16,6 +16,11 @@ private final class TestHUDPanel: OverlayHUDPanel {
     override var occlusionState: NSWindow.OcclusionState { exposed ? .visible : [] }
 }
 
+private final class TestStandaloneWindow: NSWindow {
+    var minimized = false
+    override var isMiniaturized: Bool { minimized }
+}
+
 struct OverlayHUDTests {
     @MainActor @Test func crtPreferencePersistsAndPublishesToHUD() throws {
         let suite = UUID().uuidString
@@ -105,6 +110,79 @@ struct OverlayHUDTests {
                 #expect(frame.size == larger)
             }
         }
+    }
+
+    @Test func mainPanelFitsBesideEveryCornerAndFallsBackVerticallyThenToCenter() {
+        let panel = CGSize(width: 380, height: 500)
+        for screen in [CGRect(x: 0, y: 40, width: 1440, height: 900), display] {
+            func place(_ hud: CGRect, in bounds: CGRect) -> CGRect {
+                let origin = OverlayPanelPlacement.windowOrigin(for: panel, anchoredNear: hud, visibleFrame: bounds)
+                let frame = CGRect(origin: origin, size: panel)
+                #expect(bounds.contains(frame))
+                return frame
+            }
+            for corner in OverlayCorner.allCases {
+                let hud = OverlayPlacement.frame(size: size, corner: corner, offset: .zero, visibleFrame: screen)
+                let frame = place(hud, in: screen)
+                switch corner {
+                case .bottomLeft, .topLeft: #expect(frame.minX == hud.maxX + 10)
+                case .bottomRight, .topRight: #expect(frame.maxX == hud.minX - 10)
+                }
+            }
+            let middle = CGRect(x: screen.midX - 125, y: screen.midY, width: 250, height: 48)
+            #expect(place(middle, in: screen).minX == middle.maxX + 10)
+            let narrow = CGRect(x: screen.minX, y: screen.minY, width: 480, height: screen.height)
+            let bottom = CGRect(origin: narrow.origin, size: size)
+            let top = bottom.offsetBy(dx: narrow.width - size.width, dy: narrow.height - size.height)
+            #expect(place(bottom, in: narrow).minY == bottom.maxY + 10)
+            #expect(place(top, in: narrow).maxY == top.minY - 10)
+            let center = place(bottom.offsetBy(dx: 20, dy: 390), in: narrow)
+            #expect(center.midX == narrow.midX && center.midY == narrow.midY)
+        }
+    }
+
+    @MainActor @Test func standaloneOnlyReanchorsOnFirstOpenAndAfterClose() throws {
+        _ = NSApplication.shared
+        let screen = try #require(NSScreen.main)
+        let bounds = screen.visibleFrame
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let model = AppModel(directory: directory, defaults: defaults)
+        let host = PanelHost(id: "window", model: model, theme: Theme(options: .init(reduceMotion: true)),
+                             confirm: { _, _ in })
+        let window = TestStandaloneWindow(contentViewController: host.controller)
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.setContentSize(host.size)
+        defer {
+            window.orderOut(nil)
+            host.close()
+        }
+        let hud = CGRect(origin: bounds.origin, size: size)
+        host.openStandalone(window, anchoredNear: hud, on: screen)
+        let first = window.frame
+        #expect(bounds.contains(first))
+        #expect(first.origin == OverlayPanelPlacement.windowOrigin(for: first.size, anchoredNear: hud, visibleFrame: bounds))
+        let moved = NSPoint(x: bounds.maxX - first.width - 1, y: bounds.minY + 1)
+        window.setFrameOrigin(moved)
+        window.orderFrontRegardless()
+        let positioned = window.frame
+        host.openStandalone(window, anchoredNear: hud, on: screen)
+        #expect(window.frame == positioned)
+        window.orderOut(nil)
+        window.minimized = true
+        host.openStandalone(window, anchoredNear: hud, on: screen)
+        #expect(window.frame == positioned && host.presentation == 1)
+        window.minimized = false
+        host.close()
+        host.window = nil
+        host.openStandalone(window, anchoredNear: hud, on: screen)
+        #expect(host.window === window && host.presentation == 2)
+        #expect(window.frame == first)
     }
 
     @Test func magneticSnapTreatsAxesIndependentlyAndPreservesFreePlacement() {
@@ -381,6 +459,124 @@ struct OverlayHUDTests {
         #expect(host.panel.ignoresMouseEvents)
         #expect(gate.ticket() == nil)
         #expect(acquisitions == 0)
+    }
+
+    @MainActor @Test func hoverSceneOnlyAddsTheOpenPanelControl() throws {
+        for style in OverlayStyle.allCases {
+            var screen = try PanelFixtures.screen()
+            screen.overlayOptions.style = style
+            var state = SwiftalOverlayState(presentation: project(screen), theme: Theme(), unlocked: false)
+            let viewport = state.viewport
+            let taps = Signal(0)
+            func scene() -> SwiftalEngine {
+                let view = SwiftalOverlayHUDView(state: state, onLock: {}, onOpenPanel: { taps.value += 1 })
+                return SwiftalEngine(root: view, viewport: state.viewport)
+            }
+            let rest = scene().buildSceneSync()
+            #expect(rest.hitRegions.isEmpty)
+            #expect(!rest.textRuns.contains { $0.text == "↗" })
+            state.hovered = true
+            let engine = scene()
+            let hover = engine.buildSceneSync()
+            #expect(state.viewport == viewport)
+            #expect(hover.textRuns.filter { $0.text != "↗" }.map(\.frame) == rest.textRuns.map(\.frame))
+            #expect(hover.accessibilityNodes.contains {
+                $0.identifier == "aistats.overlay.openPanel" && $0.role == .button && $0.label == L10n.text("hud.openPanel")
+            })
+            let hit = try #require(hover.hitRegions.first?.frame)
+            #expect(hit.width == 22 && hit.height == 22 && hit.maxX == viewport.width - 5 && hit.y == 5)
+            #expect(engine.handleTap(at: Point2D(x: hit.midX, y: hit.midY)))
+            #expect(taps.value == 1)
+        }
+    }
+
+    @MainActor @Test func hoverRoutesOnlyButtonClicksAndRestoresClickThrough() async throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        defaults.set(false, forKey: CyberSoundPlayer.defaultsKey)
+        let model = AppModel(directory: directory, defaults: defaults)
+        let panel = TestHUDPanel()
+        let host = OverlayHost(model: model, theme: Theme(options: .init(reduceMotion: true)), panel: panel)
+        defer { panel.orderOut(nil) }
+        var calls: [(CGRect, NSScreen)] = []
+        host.onOpenPanel = { calls.append(($0, $1)) }
+        for style in OverlayStyle.allCases {
+            let options = OverlayHUDOptions(isEnabled: true, style: style)
+            model.setOverlayOptions(options)
+            let hud = try #require(host.hostingView)
+            await hud.engine.waitUntilIdle()
+            let frame = panel.frame
+            let screen = try #require(panel.screen)
+            let passes = hud.engine.layoutPassCount
+            let body = NSPoint(x: frame.midX, y: frame.midY)
+            let outside = NSPoint(x: frame.maxX + 1, y: frame.midY)
+            let target = NSPoint(x: frame.maxX - 16, y: frame.maxY - 16)
+            host.handlePointerLocation(outside)
+            #expect(host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents)
+            #expect(host.openPanelView?.isHidden != false)
+            let rest = try #require(hud.engine.latestScene)
+            #expect(rest.hitRegions.isEmpty)
+            host.handlePointerLocation(body)
+            #expect(host.hovered && panel.ignoresMouseEvents)
+            let button = try #require(host.openPanelView)
+            #expect(!button.isHidden && button.layer?.animation(forKey: "reveal") == nil)
+            #expect(panel.convertToScreen(button.convert(button.bounds, to: nil)) == SwiftalOpenPanelButton.screenRect(in: frame))
+            host.handlePointerLocation(target)
+            #expect(!panel.ignoresMouseEvents)
+            host.handlePointerLocation(body)
+            #expect(panel.ignoresMouseEvents && host.hovered)
+            host.handlePointerLocation(target)
+            host.handlePointerLocation(outside)
+            #expect(!host.hovered && panel.ignoresMouseEvents && button.isHidden)
+            host.handlePointerLocation(target)
+            let point = panel.convertPoint(fromScreen: target)
+            let view = button.metalView
+            #expect(panel.contentView?.hitTest(point) === view)
+            let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: point,
+                modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            #expect(view.acceptsFirstMouse(for: click))
+            view.mouseDown(with: click)
+            await Task.yield()
+            #expect(calls.count == 1 && calls.first?.0 == frame && calls.first?.1 === screen)
+            #expect(panel.isVisible && panel.ignoresMouseEvents && !host.hovered)
+            #expect(hud.layer?.animation(forKey: "openPanel") == nil)
+            #expect(model.overlayOptions == options && OverlayHUDOptions.load(from: defaults) == options)
+            #expect(panel.frame == frame && hud.engine.layoutPassCount == passes)
+            #expect(hud.engine.latestScene?.textRuns.map(\.frame) == rest.textRuns.map(\.frame))
+            host.handlePointerLocation(target)
+            view.mouseDown(with: click)
+            host.setModalSuspended(true)
+            host.handlePointerLocation(target)
+            await Task.yield()
+            #expect(calls.count == 1 && !host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents)
+            host.setModalSuspended(false)
+            host.handlePointerLocation(target)
+            panel.exposed = false
+            #expect(!host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents)
+            panel.exposed = true
+            host.handlePointerLocation(target)
+            #expect(host.hovered && !panel.ignoresMouseEvents)
+            host.toggleMoveMode()
+            #expect(!host.isMonitoringPointer && !host.hovered && panel.isMovableByWindowBackground)
+            host.toggleMoveMode()
+            #expect(host.isMonitoringPointer && panel.ignoresMouseEvents)
+            host.handlePointerLocation(target)
+            model.setOverlayOptions(OverlayHUDOptions())
+            #expect(!host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents)
+            calls.removeAll()
+        }
+        model.setOverlayOptions(OverlayHUDOptions(isEnabled: true))
+        host.handlePointerLocation(NSPoint(x: panel.frame.maxX - 16, y: panel.frame.maxY - 16))
+        #expect(host.hovered && !panel.ignoresMouseEvents)
+        panel.orderOut(nil)
+        #expect(!host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents)
     }
 
     @MainActor @Test func swiftalHUDUsesBundledFontsClearCornersAndLockHitRegion() throws {

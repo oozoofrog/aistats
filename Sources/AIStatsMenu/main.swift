@@ -66,6 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         popover.contentViewController = popupHost.controller
         model.statusUpdates.sink { [weak self] in self?.updateButton() }.store(in: &observers)
         updateButton()
+        overlayHost.onOpenPanel = { [weak self] anchorFrame, screen in
+            self?.openMainPanel(fromHUDFrame: anchorFrame, on: screen)
+        }
         overlayHost.restore()
 
         DisplayOptions.observeChanges { [weak self] in self?.updateSettings() }
@@ -127,7 +130,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         windowHost.setApplicationHidden(false)
     }
 
-    private func showWindow() {
+    private func openMainPanel(fromHUDFrame frame: CGRect, on screen: NSScreen) {
+        guard dialog == nil else { return }
+        showWindow(anchoredNear: frame, on: screen)
+    }
+
+    private func showWindow(anchoredNear hudFrame: CGRect? = nil, on screen: NSScreen? = nil) {
         if window == nil {
             let w = NSWindow(contentViewController: windowHost.controller)
             w.title = "AIStats"
@@ -135,17 +143,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             w.setContentSize(windowHost.size)
             w.isReleasedWhenClosed = false
             w.delegate = self
-            w.center()
+            if hudFrame == nil { w.center() }
             window = w
-            windowHost.window = w
         }
         guard let window else { return }
+        windowHost.openStandalone(window, anchoredNear: hudFrame, on: screen)
         NSApp.activate(ignoringOtherApps: true)
-        windowHost.open(on: window.screen ?? NSScreen.main)
-        if window.isMiniaturized {
-            window.deminiaturize(nil)
-            return
-        }
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         windowHost.reconcile()
     }
@@ -362,6 +366,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if confirmed { consent.confirm(model) }
         let focus = consent.focus
         DispatchQueue.main.async { [weak host] in host?.restoreFocus(focus, presentation: presentation) }
+    }
+}
+
+extension PanelHost {
+    func openStandalone(_ window: NSWindow, anchoredNear hudFrame: CGRect?, on screen: NSScreen?) {
+        // A reopen can beat the deferred controller cleanup in windowWillClose.
+        self.window = window
+        guard let hudFrame, let screen, !window.isVisible, !window.isMiniaturized else {
+            open(on: window.screen ?? NSScreen.main)
+            return
+        }
+        open(on: screen)
+        // Include the title bar in the fit, even on displays shorter than the panel.
+        let bounds = screen.visibleFrame
+        var frame = window.frame
+        frame.size.width = min(frame.width, bounds.width)
+        frame.size.height = min(frame.height, bounds.height)
+        frame.origin = OverlayPanelPlacement.windowOrigin(for: frame.size, anchoredNear: hudFrame, visibleFrame: bounds)
+        window.setFrame(frame, display: false)
     }
 }
 

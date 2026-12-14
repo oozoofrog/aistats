@@ -5,6 +5,12 @@ import Swiftal
 class OverlayHUDPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+    var didOrderOut: (() -> Void)?
+
+    override func orderOut(_ sender: Any?) {
+        super.orderOut(sender)
+        didOrderOut?()
+    }
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
@@ -19,6 +25,7 @@ class OverlayHUDPanel: NSPanel {
         animationBehavior = .none
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        acceptsMouseMovedEvents = true
         ignoresMouseEvents = true
         setAccessibilityElement(false)
     }
@@ -38,9 +45,15 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     private var placement: OverlayHUDOptions?
     private var enabled = false
     private var unlocked = false
+    var onOpenPanel: ((CGRect, NSScreen) -> Void)?
+    private(set) var hovered = false
+    private(set) var openPanelView: SwiftalHostView?
+    private var pointerMonitors: AnyCancellable?
+    var isMonitoringPointer: Bool { pointerMonitors != nil }
     private var suspended = false
     private var asleep = false
     private var inactive = false
+    private var awaitingOcclusion = true
     private var positioning = false
     private var positionedFrame: CGRect?
     private var dragSettle: Task<Void, Never>?
@@ -58,10 +71,16 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         self.theme = theme
         super.init()
         self.panel.delegate = self
+        self.panel.didOrderOut = { [weak self] in self?.updateInteraction() }
         self.panel.appearance = NSAppearance(named: .darkAqua)
         model.statusUpdates.sink { [weak self] in self?.sync() }.store(in: &observers)
         NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: self.panel)
-            .sink { [weak self] _ in self?.sync() }.store(in: &observers)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.awaitingOcclusion = false
+                if self.panel.isVisible { self.sync() }
+                else { self.updateInteraction() }
+            }.store(in: &observers)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in
                 self?.positionedFrame = nil
@@ -94,6 +113,10 @@ final class OverlayHost: NSObject, NSWindowDelegate {
 
     func settings(_ theme: Theme) {
         self.theme = theme
+        if !allowsMotion {
+            openPanelView?.layer?.removeAnimation(forKey: "reveal")
+            hostingView?.layer?.removeAnimation(forKey: "openPanel")
+        }
         presentation = nil
         sync()
     }
@@ -108,14 +131,119 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         updateInteraction()
     }
 
+    private var visible: Bool {
+        enabled && !asleep && !inactive && panel.isVisible && panel.occlusionState.contains(.visible)
+    }
+
     private func updateInteraction() {
-        let interactive = unlocked && !suspended
-        panel.ignoresMouseEvents = !interactive
-        panel.isMovableByWindowBackground = interactive
+        let active = enabled && panel.isVisible && !suspended && !asleep && !inactive
+        let exposed = panel.occlusionState.contains(.visible)
+        if exposed { awaitingOcclusion = false }
+        // Keep Move usable immediately after orderFront, before the first occlusion notification.
+        let movable = active && unlocked && (exposed || awaitingOcclusion)
+        let monitor = active && !unlocked && exposed
+        guard monitor != isMonitoringPointer || movable != panel.isMovableByWindowBackground else { return }
+        if monitor {
+            startMonitoringPointer()
+        } else {
+            pointerMonitors = nil
+            setHovered(false)
+        }
+        panel.ignoresMouseEvents = !movable
+        panel.isMovableByWindowBackground = movable
+        updateAccessibility(movable)
+    }
+
+    private func startMonitoringPointer() {
+        let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
+            self?.handlePointerLocation(NSEvent.mouseLocation)
+        }
+        let local = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            self?.handlePointerLocation(NSEvent.mouseLocation)
+            return event
+        }
+        pointerMonitors = AnyCancellable {
+            if let global { NSEvent.removeMonitor(global) }
+            if let local { NSEvent.removeMonitor(local) }
+        }
+    }
+
+    private func updateAccessibility(_ interactive: Bool) {
         panel.setAccessibilityElement(interactive)
         panel.setAccessibilityIdentifier(interactive ? "aistats.overlay" : nil)
         panel.setAccessibilityLabel(interactive ? L10n.text("hud.label") : nil)
         hostingView?.setAccessibilityElement(interactive)
+    }
+
+    func handlePointerLocation(_ screenPoint: NSPoint) {
+        guard isMonitoringPointer else { return }
+        let frame = panel.frame
+        let inside = frame.contains(screenPoint)
+        guard inside || hovered else { return }
+        setHovered(inside)
+        let hit = hovered && SwiftalOpenPanelButton.screenRect(in: frame).contains(screenPoint)
+        let clickThrough = !hit
+        if panel.ignoresMouseEvents != clickThrough { panel.ignoresMouseEvents = clickThrough }
+    }
+
+    // Composite the small control independently so hover never invalidates the telemetry scene.
+    private func setHovered(_ value: Bool) {
+        guard value != hovered else { return }
+        if !value {
+            hovered = false
+            panel.ignoresMouseEvents = true
+            openPanelView?.isHidden = true
+            openPanelView?.layer?.removeAnimation(forKey: "reveal")
+            updateAccessibility(false)
+            return
+        }
+        guard let host = hostingView, let title = presentation?.openPanelTitle else { return }
+        let rect = panel.convertFromScreen(SwiftalOpenPanelButton.screenRect(in: panel.frame))
+        let frame = host.convert(rect, from: nil)
+        if openPanelView == nil {
+            let button = SwiftalOpenPanelButton(title: title) { [weak self] in
+                Task { @MainActor [weak self] in self?.openPanel() }
+            }
+            do {
+                let view = try SwiftalHostView(root: button, clearColor: .clear, context: SwiftalMetalContext.shared())
+                view.acceptsFirstMouseClick = true
+                view.frame = frame
+                view.wantsLayer = true
+                view.toolTip = title
+                view.frameRatePolicy = .onDemand
+                host.addSubview(view)
+                // A direct entry over the control must accept the very first click.
+                _ = view.engine.buildSceneSync()
+                openPanelView = view
+            } catch {
+                NSLog("AIStats HUD button initialization failed: %@", String(describing: error))
+                return
+            }
+        }
+        guard let view = openPanelView else { return }
+        hovered = true
+        updateAccessibility(true)
+        if view.frame != frame { view.frame = frame }
+        view.isHidden = false
+        if allowsMotion {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = 0.12
+            view.layer?.add(fade, forKey: "reveal")
+        }
+    }
+
+    private func openPanel() {
+        guard hovered, visible, !unlocked, !suspended, let screen = panel.screen else { return }
+        setHovered(false)
+        if allowsMotion {
+            let pulse = CAKeyframeAnimation(keyPath: "opacity")
+            pulse.values = [1, 0.78, 1]
+            pulse.duration = 0.18
+            hostingView?.layer?.add(pulse, forKey: "openPanel")
+        }
+        onOpenPanel?(panel.frame, screen)
     }
 
     // Reconcile visibility before checking occlusion. An ordered-out panel is always occluded.
@@ -126,7 +254,8 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         let modeChanged = unlocked != model.screen.overlayUnlocked
         unlocked = model.screen.overlayUnlocked
         if modeChanged { presentation = nil }
-        if toggled || modeChanged { updateInteraction() }
+        if toggled { awaitingOcclusion = enabled }
+        updateInteraction()
         if toggled && !restoring && model.soundEnabled {
             CyberSoundPlayer.shared.play(enabled ? .crtOn : .crtOff)
         }
@@ -184,12 +313,12 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         if opening {
             pendingLaunch = true
             panel.orderFrontRegardless()
+            updateInteraction()
         }
         updateEffect(next)
     }
 
     private func updateEffect(_ next: OverlayPresentation) {
-        let visible = panel.isVisible && panel.occlusionState.contains(.visible) && enabled && !asleep && !inactive
         model.setOverlayVisible(visible)
         // AppKit may deliver the first occlusion update after a settings change.
         // Keep hit regions current even while frame delivery is suspended.
@@ -341,7 +470,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
                 blur.addSubview(hostingView)
                 panel.contentView = blur
             }
-            updateInteraction()
+            updateAccessibility(panel.isMovableByWindowBackground || hovered)
         }
         if #available(macOS 26.0, *), let glass = panel.contentView as? NSGlassEffectView {
             glass.cornerRadius = next.style.cornerRadius
@@ -367,7 +496,11 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         placement = options
         positioning = true
         defer { positioning = false }
-        if panel.frame != frame { panel.setFrame(frame, display: true) }
+        if panel.frame != frame {
+            setHovered(false)
+            panel.setFrame(frame, display: true)
+            if isMonitoringPointer { handlePointerLocation(NSEvent.mouseLocation) }
+        }
         positionedFrame = panel.frame
     }
 
