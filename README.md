@@ -23,6 +23,7 @@ aistats install claude-code   # or codex, antigravity, claude-desktop, cursor, a
 Or download the Apple-notarized Universal DMG directly:
 - **[Download AIStats-0.7.0-universal.dmg](https://github.com/oozoofrog/aistats/releases/download/v0.7.0/AIStats-0.7.0-universal.dmg)** (Developer ID signed + notarized + stapled)
 - **[Landing Page](https://oozoofrog.dev/aistats/)**
+- **[Glama MCP Directory](https://glama.ai/mcp/servers/oozoofrog/aistats)** — browse tools and quality score
 
 ## What makes AIStats different
 
