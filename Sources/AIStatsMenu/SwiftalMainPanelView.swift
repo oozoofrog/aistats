@@ -1,0 +1,219 @@
+import Foundation
+import StatsCore
+import Swiftal
+
+struct SwiftalProcessPanelState: Equatable, Sendable {}
+
+struct SwiftalPanelState: Equatable, Sendable {
+    var data: PanelData
+    var theme = Theme()
+    var size: CGSize
+    var selectedMetric: MetricID = .cpu
+    var fanRotors: [GPURotor] = []
+    var showMenuBarOptions = false
+    var processState = SwiftalProcessPanelState()
+    var focusedID: String?
+    var bootEpoch: Double?
+    var pinnedPhase: Double?
+    // Swiftal resolves bodies on its own queue, outside the caller's task-local scope.
+    var language = L10n.language
+
+    var contentWidth: Float { Float(size.width - 2 * S.panelInset) }
+    var animated: Bool { !theme.options.reduceMotion && pinnedPhase == nil }
+    var readings: CutawayReadings {
+        CutawayReadings(data.screen, strain: data.strain, options: theme.options, metrics: data.metrics)
+    }
+
+    // The screen revision covers process/settings changes. Also compare the visible
+    // telemetry projection for fixtures, which can share the same revision.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        let a = lhs.data, b = rhs.data
+        return a.screen.revision == b.screen.revision && lhs.theme == rhs.theme && lhs.size == rhs.size
+            && lhs.selectedMetric == rhs.selectedMetric && lhs.fanRotors == rhs.fanRotors
+            && lhs.showMenuBarOptions == rhs.showMenuBarOptions && lhs.processState == rhs.processState
+            && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
+            && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
+            && a.screen.launchAtLogin == b.screen.launchAtLogin && a.warnings == b.warnings
+            && a.strain == b.strain && lhs.readings == rhs.readings
+            && a.hardwareContext(lhs.selectedMetric) == b.hardwareContext(rhs.selectedMetric)
+            && a.inspectorLines(lhs.selectedMetric) == b.inspectorLines(rhs.selectedMetric)
+    }
+
+    func effect(_ kind: GPUProceduralEffect, period: Double, pitch: Float = 0, stroke: Float = 0) -> GPUEffectDescriptor {
+        GPUEffectDescriptor(kind: kind, parameters: SIMD4(pitch, stroke, 0, 0),
+                            speed: animated ? Float(1 / period) : 0, phase: Float(pinnedPhase ?? 0))
+    }
+}
+
+struct SwiftalPanelActions: Sendable {
+    var onSelectMetric: @Sendable (MetricID) -> Void = { _ in }
+    var onQuit: @Sendable () -> Void = {}
+    var onProcessChange: @Sendable (SwiftalProcessPanelState) -> Void = { _ in }
+    var onToggleMenuBarOptions: @Sendable () -> Void = {}
+    var onSetLaunchAtLogin: @Sendable (Bool) -> Void = { _ in }
+}
+
+/// Retain one pair per host. Ring writes notify the renderer independently of the view tree.
+final class SwiftalPanelChartStreams: Sendable {
+    let cpu = GPURingStream(capacity: AppModel.sparklineLength, maxValue: 100)
+    let gpu = GPURingStream(capacity: AppModel.sparklineLength, maxValue: 100)
+
+    init(_ screen: ScreenSnapshot) { update(screen) }
+
+    func update(_ screen: ScreenSnapshot) {
+        update(cpu, screen.cpuHistory)
+        update(gpu, screen.gpuHistory)
+    }
+
+    private func update(_ stream: GPURingStream, _ history: [CPUPoint]) {
+        stream.replace(with: history.suffix(AppModel.sparklineLength).lazy.map {
+            $0.value.isFinite ? Float(min(100, max(0, $0.value))) : 0
+        })
+    }
+}
+
+struct SwiftalMainPanelView: SwiftalView {
+    let state: SwiftalPanelState
+    let actions: SwiftalPanelActions
+    let streams: SwiftalPanelChartStreams
+    private let extraBody: AnySwiftalView
+    private let bootTime: Signal<Double>?
+
+    init(state: SwiftalPanelState, actions: SwiftalPanelActions = .init(), streams: SwiftalPanelChartStreams,
+         @Swiftal.ViewBuilder extraBody: () -> some SwiftalView = { EmptyView() }) {
+        self.state = state
+        self.actions = actions
+        self.streams = streams
+        self.extraBody = AnySwiftalView(extraBody())
+        // Only the finite glyph substitutions change text. No recurring animation timer.
+        guard state.animated, let epoch = state.bootEpoch else {
+            bootTime = nil
+            return
+        }
+        let start = max(0, GPUMotionClock.now() - epoch)
+        let elapsed = Signal(start)
+        bootTime = elapsed
+        for tick in stride(from: Motion.glyphInterval, through: Motion.decode, by: Motion.glyphInterval) where tick > start {
+            DispatchQueue.global().asyncAfter(deadline: .now() + tick - start) { [weak elapsed] in
+                elapsed?.update { $0 = max($0, tick) }
+            }
+        }
+    }
+
+    var body: some SwiftalView {
+        L10n.withLocale(state.language.rawValue) { panel }
+    }
+
+    private var panel: some SwiftalView {
+        VStack(spacing: Float(S.sectionGap)) {
+            header
+            Swiftal.ScrollView {
+                VStack(spacing: Float(S.sectionGap)) {
+                    if !state.data.warnings.isEmpty { warnings }
+                    if state.data.screen.sample != nil {
+                        SwiftalMacAnatomySection(state: state, actions: actions, streams: streams)
+                    } else {
+                        Text(L10n.text("metric.loading")).foregroundColor(Ink.text.rgba)
+                    }
+                    extraBody
+                }
+                .padding(horizontal: Float(S.panelInset), vertical: Float(S.xs))
+            }
+            footer
+        }
+        .padding(vertical: Float(S.panelInset))
+        .frame(width: Float(state.size.width), height: Float(state.size.height))
+        .background {
+            Canvas { frame, out in
+                out.roundedRect(frame, fill: Ink.ground.rgba)
+                guard state.theme.options.gutterEffects else { return }
+                out.effect(state.effect(.grid, period: Motion.grid, pitch: Float(S.gridTile), stroke: 1),
+                           in: frame, color: Ink.cyan.rgba.opacity(Float(FX.gridAlpha)))
+                for x in [frame.x + 2, frame.maxX - 8] {
+                    out.effect(state.effect(.shimmer, period: Motion.shimmer, pitch: Float(FX.shimmerLength)),
+                               in: Rect2D(x: x, y: frame.y, width: 6, height: frame.height),
+                               color: Ink.cyan.rgba.opacity(Float(FX.shimmerAlpha)))
+                }
+            }
+        }
+    }
+
+    private var header: some SwiftalView {
+        let hardware = state.data.screen.hardware
+        let model = hardware.modelName.uppercased()
+        let chip = hardware.chipName.replacingOccurrences(of: "Apple ", with: "").uppercased()
+        let badge = chip.isEmpty ? model : model + " · " + chip
+        let title = L10n.text("section.system")
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let health = state.data.screen.sample == nil ? L10n.text("metric.loading") : state.data.strain.tier.label
+        let status = health + " · ↻ \(Int(AppModel.refreshInterval))s" + (version.map { " · v" + $0 } ?? "")
+        let elapsed = bootTime?.value ?? Motion.decode
+        let wordmark = String("AISTATS".enumerated().map { MotionMath.decode($0.element, letter: $0.offset + 1, elapsed: elapsed) })
+        return Canvas { frame, out in
+            let x = frame.x, y = frame.y, w = frame.width
+            out.chamferRect(Rect2D(x: x, y: y, width: w, height: 42), cut: 12, fill: Ink.yellow.rgba)
+            out.text(wordmark, frame: Rect2D(x: x + 12, y: y + 8, width: 128, height: 28),
+                     font: FontSpec(family: "Orbitron-Black", size: 21, tracking: 1), color: Ink.ground.rgba)
+            let box = Rect2D(x: x + 144, y: y + 9, width: w - 156, height: 24)
+            out.chamferRect(box, cut: 4, fill: Ink.ground.rgba)
+            let font = FontSpec(size: 10, weight: .medium, monospaced: true)
+            let fits = CoreTextMeasurer.shared.measure(badge, font: font).width <= box.width - 8
+            out.emit(TextRun(text: fits ? badge : model, frame: box, font: font, color: Ink.yellow.rgba,
+                             alignment: .center, lineLimit: 1, truncationMode: .middle))
+            out.text("// SYSTEM  " + title, frame: Rect2D(x: x, y: y + 47, width: 140, height: 18),
+                     font: FontSpec(size: 12, weight: .bold), color: Ink.cyan.rgba)
+            out.fitted(status, Rect2D(x: x + 140, y: y + 47, width: w - 140, height: 18),
+                     .caption, Ink.text.rgba, alignment: .trailing)
+        }
+        .frame(width: state.contentWidth, height: 66)
+        .accessibility(identifier: "panel.header", label: "AISTATS, \(badge), \(title), \(status)", role: .header)
+    }
+
+    private var warnings: some SwiftalView {
+        let messages = state.data.warnings.map(\.text)
+        let contrast = state.theme.options.increaseContrast
+        return ChamferCard(cut: 12, fill: Ink.surface.rgba, border: Ink.amber.rgba,
+                           borderWidth: Float(state.theme.boundary), glow: contrast ? 0 : 3) {
+            VStack(alignment: .leading, spacing: Float(S.rowGap)) {
+                Canvas { frame, out in
+                    out.effect(state.effect(.stripes, period: Motion.hazard, pitch: 16, stroke: 8),
+                               in: frame, color: Ink.amber.rgba.opacity(contrast ? 1 : 0.7))
+                }.frame(width: state.contentWidth - 24, height: Float(S.hazardHeight))
+                for message in messages {
+                    HStack(alignment: .top, spacing: 6) {
+                        Text("⚠").foregroundColor(Ink.amber.rgba)
+                        Text(message).font(FontSpec(size: 12)).foregroundColor(Ink.text.rgba)
+                            .frame(width: state.contentWidth - 50, alignment: .leading)
+                    }
+                }
+            }.padding(Float(S.cardInset))
+        }
+        .accessibility(identifier: "panel.warnings", label: ([L10n.text("fault.warning")] + messages).joined(separator: ", "),
+                       role: .group)
+    }
+
+    private var footer: some SwiftalView {
+        let login = state.data.screen.launchAtLogin
+        return HStack(spacing: 8) {
+            control("settings.menu", "menuBarToggle", state.showMenuBarOptions ? "▴ " : "▾ ", actions.onToggleMenuBarOptions)
+            control("settings.login", "login", login.isEnabled ? "☑ " : "☐ ", {
+                actions.onSetLaunchAtLogin(!login.isEnabled)
+            }, enabled: !login.busy, checked: login.isEnabled)
+            Spacer()
+            control("action.quit", "quit", "", actions.onQuit)
+        }.frame(width: state.contentWidth, height: Float(S.buttonHeight))
+    }
+
+    private func control(_ key: String, _ id: String, _ prefix: String, _ action: @escaping @Sendable () -> Void,
+                         enabled: Bool = true, checked: Bool? = nil) -> some SwiftalView {
+        let title = L10n.text(key)
+        let ink: Ink = id == "quit" ? .danger : .cyan
+        return Text(prefix + title, lineLimit: 1).font(FontSpec(size: 11, weight: .semibold))
+            .foregroundColor(ink.rgba).padding(horizontal: 6, vertical: 6)
+            .background(Ink.surface.rgba).chamfer(5, border: state.focusedID == id ? Ink.focus.rgba : ink.rgba,
+                                                   borderWidth: state.focusedID == id ? 2 : 1)
+            .focusable(id: id, action: action).cursor(.pointingHand)
+            .accessibility(identifier: id, label: title, role: checked == nil ? .button : .checkBox,
+                           isSelected: checked ?? false, isEnabled: enabled)
+    }
+}

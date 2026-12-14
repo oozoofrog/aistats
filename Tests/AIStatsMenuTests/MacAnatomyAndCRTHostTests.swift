@@ -1,5 +1,4 @@
-import class Swiftal.SwiftalHostView
-import struct Swiftal.Point2D
+import Swiftal
 import AppKit
 import StatsCore
 import SwiftUI
@@ -376,5 +375,227 @@ extension MacAnatomyAndCRTHostTests {
         try await Task.sleep(for: .milliseconds(160))
         let second = try snapshot()
         #expect(first != second, "CRT-composited main panel fan blades must advance across frames")
+    }
+}
+
+extension MacAnatomyAndCRTHostTests {
+    @Test func swiftalPanelSnapshotMatrix() throws {
+        for locale in ["ko", "en"] {
+            try L10n.withLocale(locale) {
+                for factor in MacFormFactor.allCases {
+                    let normal = try PanelFixtures.screen(formFactor: factor)
+                    // Keep all three warnings without the critical pressure of the overdrive fixture.
+                    var warning = try PanelFixtures.screen(warning: true)
+                    warning.sample?.memory.pressure = "warning"
+                    warning.sample?.disk?.availableBytes = 8 * 1024 * 1024 * 1024
+                    #expect(PanelData(warning).strain.tier == .elevated)
+                    for var screen in [normal, warning, try PanelFixtures.cyberpsychosisScreen()] {
+                        screen.hardware = normal.hardware
+                        if factor == .macBookAir { screen.sample?.sensors?.fans = [] }
+                        let data = PanelData(screen)
+                        for width: CGFloat in [320, 380] {
+                            let state = SwiftalPanelState(data: data, size: CGSize(width: width, height: 760), pinnedPhase: 0.37)
+                            let root = SwiftalMainPanelView(state: state, streams: .init(screen))
+                            let viewport = Size2D(width: Float(width), height: 760)
+                            try autoreleasepool {
+                                let flat = try SwiftalSnapshot.render(root: root, viewport: viewport, scale: 1)
+                                let crt = try SwiftalSnapshot.render(root: root, viewport: viewport, scale: 1,
+                                                                    screenEffect: .cyberpunkCRT(highContrast: false))
+                                #expect(flat.metrics.glyphCount > 0)
+                                #expect(flat.image.dataProvider?.data as Data? != crt.image.dataProvider?.data as Data?)
+                                let scene = flat.scene
+                                let nodes = scene.accessibilityNodes
+                                #expect(nodes.filter { $0.focusID?.hasPrefix("metric.") == true }.count == 6)
+                                #expect(nodes.contains { $0.label == data.strain.accessibilityLabel })
+                                #expect(nodes.contains { $0.identifier == "panel.warnings" } == !data.warnings.isEmpty)
+                                #expect(nodes.contains { $0.identifier == "chart.cpu" && $0.frame.maxY <= scene.scrollViewport.maxY })
+                                #expect(nodes.allSatisfy { $0.frame.x >= 0 && $0.frame.maxX <= viewport.width })
+                                #expect(!scene.primitives.contains { $0.motion.isAnimated || ($0.effect?.speed ?? 0) != 0 })
+                                let labels = scene.textRuns.map(\.text)
+                                #expect(labels.contains("// SYSTEM  " + L10n.text("section.system")))
+                                #expect(labels.contains(data.hardwareContext(.cpu)))
+                                #expect(data.inspectorLines(.cpu).allSatisfy(labels.contains))
+                                #expect(data.warnings.allSatisfy { labels.contains($0.text) })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor @Test func swiftalPanelPackageSlotKeyboardAndAXActions() async throws {
+        let context = try SwiftalMetalContext.shared()
+        for factor in MacFormFactor.allCases {
+            for width: CGFloat in [320, 380] {
+                let screen = try PanelFixtures.screen(formFactor: factor)
+                let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 600))
+                let selected = Signal<[MetricID]>([])
+                let quits = Signal(0)
+                let actions = SwiftalPanelActions(onSelectMetric: { id in selected.update { $0.append(id) } },
+                                                  onQuit: { quits.value += 1 })
+                let root = SwiftalMainPanelView(state: state, actions: actions, streams: .init(screen))
+                let host = try SwiftalHostView(root: root, context: context)
+                host.frame.size = state.size
+                host.allowsKeyboardFocus = true
+                await host.engine.waitUntilIdle()
+                let scene = try #require(host.engine.latestScene)
+                let tap = try #require(host.metalView.onPointerTap)
+                let children = try #require(host.metalView.accessibilityChildren() as? [NSAccessibilityElement])
+                let layout = MacAnatomyLayout(factor)
+                let columns = MacAnatomyLayout.columns(for: CGFloat(state.contentWidth))
+                let left = S.panelInset + columns.gauge + MacAnatomyLayout.gaugeGap + columns.column
+                let size = CGSize(width: width - S.panelInset - columns.column - left, height: MacAnatomyLayout.stageHeight)
+                let top = CGFloat(scene.scrollViewport.y) + S.xs
+                #expect(!tap(Point2D(x: Float(left + 1), y: Float(top + 1))))
+                for id in MetricID.left + MetricID.right {
+                    let key = "metric." + id.rawValue
+                    let node = try #require(scene.accessibilityNodes.first { $0.identifier == key })
+                    let child = try #require(children.first { $0.accessibilityIdentifier() == key })
+                    #expect(child.accessibilityRole() == .button)
+                    #expect(child.accessibilityLabel() == node.label)
+                    #expect(node.label?.contains(state.data.label(id).name) == true)
+                    #expect(node.isSelected == (id == .cpu))
+                    #expect(host.engine.moveFocus())
+                    #expect(host.focusedID == key)
+                    #expect(host.engine.activateFocus())
+                    #expect(child.accessibilityPerformPress())
+                    #expect(tap(Point2D(x: node.frame.midX, y: node.frame.midY)))
+                    #expect(selected.value == [id, id, id])
+                    selected.value = []
+                    for unit in try #require(layout.components[id]) {
+                        let box = unit.applying(layout.transform(in: size))
+                        #expect(tap(Point2D(x: Float(left + box.midX), y: Float(top + box.midY))))
+                        #expect(selected.value == [id])
+                        selected.value = []
+                    }
+                }
+                let quit = try #require(children.first { $0.accessibilityIdentifier() == "quit" })
+                #expect(quit.accessibilityPerformPress())
+                #expect(quits.value == 1)
+            }
+        }
+    }
+
+    @MainActor @Test func swiftalPanelGPUAnimationScrollAndHistoryDoNotRelayout() async throws {
+        let context = try SwiftalMetalContext.shared()
+        for metric in [MetricID.cpu, .gpu] {
+            var screen = try PanelFixtures.cyberpsychosisScreen()
+            let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: 730), selectedMetric: metric)
+            let streams = SwiftalPanelChartStreams(screen)
+            let selected = Signal<MetricID?>(nil)
+            let root = SwiftalMainPanelView(state: state, actions: .init(onSelectMetric: { selected.value = $0 }),
+                                            streams: streams) {
+                Swiftal.Text("PR 5").frame(width: state.contentWidth, height: 420)
+            }
+            let host = try SwiftalHostView(root: root, context: context)
+            host.frame.size = state.size
+            await host.engine.waitUntilIdle()
+            let passes = host.engine.layoutPassCount
+            let renderer = host.metalView.renderer
+            let scene = try #require(host.engine.latestScene)
+            #expect(renderer.context === context)
+            #expect(host.subviews.count == 1 && host.subviews.first === host.metalView)
+            #expect(scene.primitives.contains { $0.motion.isAnimated && $0.motion.pivot.x > 100 && $0.motion.pivot.y > 180 })
+            let effects = Set(scene.primitives.compactMap { $0.effect?.kind })
+            #expect(effects.isSuperset(of: [.grid, .shimmer, .stripes, .sparks, .scanline]))
+            let slot = try #require(scene.primitives.first { $0.kind == .sparklineSlot })
+            #expect(slot.streamID == (metric == .cpu ? streams.cpu.id : streams.gpu.id))
+            #expect(slot.frame.maxY <= scene.scrollViewport.maxY)
+            func pixels(_ time: Double, _ transition: CRTTransition? = nil, offset: Float = 0,
+                        scroll: ScrollTransition? = nil) throws -> Data {
+                let image = try renderer.renderOffscreen(scene: scene, transition: transition,
+                                                         scrollTransition: scroll, scrollOffsetY: offset, animationClock: time)
+                return try #require(image.dataProvider?.data) as Data
+            }
+            let initial = try pixels(0)
+            #expect(try pixels(0.2) != initial)
+            if metric == .cpu { screen.cpuHistory = screen.gpuHistory } else { screen.gpuHistory = screen.cpuHistory }
+            streams.update(screen)
+            let updated = try pixels(0)
+            #expect(updated != initial)
+            #expect(try pixels(0) == updated)
+            for kind in [CRTTransitionKind.powerOn, .glitch, .powerOff] {
+                let transition = CRTMath.transition(kind)
+                host.playCRTTransition(transition)
+                let mid = transition.timeline.startTime + Double(transition.timeline.duration) / 2
+                #expect(try pixels(mid, transition) != pixels(mid))
+                _ = try renderer.measureSubmittedFrame()
+            }
+            host.stopCRTTransition()
+            let fixed = scene.accessibilityNodes.filter { $0.identifier == "panel.header" || $0.identifier == "quit" }
+            #expect(fixed.count == 2 && fixed.allSatisfy { $0.scrollGroup == 0 })
+            #expect(scene.textRuns.contains { $0.text == "PR 5" && $0.scrollGroup == 1 })
+            #expect(host.scrollOverflow > 240)
+            let scroll = ScrollTransition(from: 0, to: 140, timeline: GPUTimeline(startTime: 0, duration: 1))
+            host.playScrollTransition(scroll)
+            #expect(try pixels(0.5, scroll: scroll) == pixels(0.5, offset: 70))
+            host.setScrollOffsetY(0)
+            host.scrollBy(deltaY: 70)
+            #expect(host.scrollOffsetY == 70)
+            #expect(try pixels(0, offset: 70) != updated)
+            let cpu = try #require(scene.accessibilityNodes.first { $0.identifier == "metric.cpu" })
+            #expect(host.engine.handleTap(at: Point2D(x: cpu.frame.midX, y: cpu.frame.midY - 70)))
+            #expect(selected.value == .cpu)
+            host.setScrollOffsetY(10000)
+            #expect(host.scrollOffsetY == host.scrollOverflow)
+            #expect(!host.engine.handleTap(at: Point2D(x: cpu.frame.midX, y: cpu.frame.midY)))
+            await host.engine.waitUntilIdle()
+            #expect(host.engine.layoutPassCount == passes)
+        }
+    }
+}
+
+extension MacAnatomyAndCRTHostTests {
+    @Test func swiftalHistoryReplacementPreservesCapacityAndHandlesMissingSamples() throws {
+        var screen = try PanelFixtures.screen()
+        let streams = SwiftalPanelChartStreams(screen)
+        let capacity = AppModel.sparklineLength
+        screen.cpuHistory = (0...capacity).map { CPUPoint(id: UInt64($0), value: Double($0)) }
+        screen.gpuHistory = [CPUPoint(id: 0, value: .nan), CPUPoint(id: 1, value: 125)]
+        streams.update(screen)
+        let values = streams.cpu.snapshotNormalized().values
+        #expect(values.count == capacity)
+        #expect(values.first == 0.01)
+        #expect(streams.gpu.snapshotNormalized().values == [0, 1])
+        screen.cpuHistory = []
+        streams.update(screen)
+        #expect(streams.cpu.snapshotNormalized().values.isEmpty)
+    }
+
+    @Test func swiftalInspectorsFollowSelectionAndUnavailableTelemetry() throws {
+        var screen = try PanelFixtures.screen(formFactor: .macStudio)
+        screen.sample?.unavailable = ["gpu", "disk"]
+        let data = PanelData(screen)
+        let streams = SwiftalPanelChartStreams(screen)
+        var state = SwiftalPanelState(data: data, size: CGSize(width: 320, height: 700))
+        func scene() -> RenderScene {
+            let root = SwiftalMainPanelView(state: state, streams: streams)
+            return SwiftalEngine(root: root, viewport: Size2D(width: 320, height: 700)).buildSceneSync()
+        }
+        for id in MetricID.allCases {
+            state.selectedMetric = id
+            let current = scene()
+            let inspector = try #require(current.accessibilityNodes.first { $0.identifier == "metric.inspector" })
+            let label = try #require(inspector.label)
+            let metric = try #require(data.display(id))
+            #expect(label.contains(metric.reading))
+            #expect(current.textRuns.allSatisfy { $0.frame.x >= 0 && $0.frame.maxX <= 320 })
+            #expect(data.inspectorLines(id).allSatisfy { label.contains($0) })
+            let context = data.hardwareContext(id)
+            if !context.isEmpty { #expect(label.contains(context)) }
+            let selected = try #require(current.accessibilityNodes.first { $0.isSelected && $0.role == .button })
+            #expect(selected.identifier == "metric." + id.rawValue)
+            #expect(selected.label?.contains(L10n.text("metric.selected")) == true)
+            if !metric.available {
+                #expect(selected.label?.contains(L10n.text("metric.unavailable")) == true)
+            }
+            #expect(current.primitives.contains { $0.kind == .sparklineSlot } == (id == .cpu || id == .gpu))
+        }
+        screen.sample = nil
+        state.data = PanelData(screen)
+        let loading = scene()
+        #expect(loading.textRuns.contains { $0.text == L10n.text("metric.loading") })
+        #expect(!loading.accessibilityNodes.contains { $0.identifier?.hasPrefix("metric.") == true })
     }
 }

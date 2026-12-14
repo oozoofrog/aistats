@@ -1,3 +1,6 @@
+import class Swiftal.SwiftalEngine
+import struct Swiftal.Size2D
+import struct Swiftal.GPURotor
 import AppKit
 import StatsCore
 import SwiftUI
@@ -395,5 +398,60 @@ struct CyberStrainTests {
         #expect(still.differences(from: again, in: CGRect(x: 0, y: 0, width: 348, height: 196)) == 0)
         #expect(still.differences(from: calm, in: center) > 300)
         #expect(still.count(in: CGRect(x: 0, y: 0, width: columns.gauge, height: 196), where: Self.isDanger) > 150)
+    }
+}
+
+extension CyberStrainTests {
+    @Test func swiftalGaugeTracksOverdriveThresholdAndAccessibleCauses() throws {
+        let scores = [0, 1, 16, 17, 64, 65, 79, 80, 89, 90, 100]
+        #expect(scores.map(SwiftalMacAnatomySection.litSegments) == [0, 1, 1, 2, 4, 5, 5, 6, 6, 7, 7])
+        for locale in ["ko", "en"] {
+            let state = try L10n.withLocale(locale) {
+                SwiftalPanelState(data: PanelData(try PanelFixtures.cyberpsychosisScreen()),
+                                  size: CGSize(width: 320, height: 760))
+            }
+            let strain = state.data.strain
+            let root = SwiftalMainPanelView(state: state, streams: .init(state.data.screen))
+            let scene = SwiftalEngine(root: root, viewport: Size2D(width: 320, height: 760)).buildSceneSync()
+            let gauge = try #require(scene.accessibilityNodes.first { $0.identifier == "strain.gauge" })
+            #expect(gauge.label == L10n.withLocale(locale) { strain.accessibilityLabel })
+            #expect(gauge.help == L10n.withLocale(locale) { strain.helpText })
+            #expect(gauge.role == .staticText && gauge.scrollGroup == 1)
+            #expect(scene.textRuns.contains { $0.text == "OVR" })
+            #expect(scene.primitives.contains { $0.effect?.kind == .sparks && $0.frame.midX == gauge.frame.midX })
+            let memory = try #require(scene.accessibilityNodes.first { $0.identifier == "metric.memory" })
+            #expect(strain.causes(for: .memory).allSatisfy { memory.label?.contains($0.text) == true })
+        }
+    }
+
+    @Test func swiftalPanelSeparatesFanRPMFromHeatAndRespectsDisplayOptions() throws {
+        let sample = try PanelFixtures.cyberpsychosisScreen()
+        let viewport = Size2D(width: 380, height: 760)
+        let streams = SwiftalPanelChartStreams(sample)
+        func panel(_ rpm: Double, _ temp: Double, options: DisplayOptions = .init()) -> SwiftalEngine {
+            var screen = sample
+            screen.sample?.sensors?.fans[0].rpm = rpm
+            screen.sample?.sensors?.cpuTempCelsius = temp
+            screen.sample?.sensors?.gpuTempCelsius = temp
+            screen.sample?.thermalState = "nominal"
+            let state = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: options),
+                                          size: CGSize(width: 380, height: 760), fanRotors: [GPURotor(rate: 1)])
+            return SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: streams), viewport: viewport)
+        }
+        let cool = panel(0, 40).buildSceneSync()
+        let hot = panel(0, 96).buildSceneSync()
+        #expect(!hot.primitives.contains { $0.motion.isAnimated })
+        #expect(hot.primitives.map(\.glowRadius).max()! > cool.primitives.map(\.glowRadius).max()!)
+        let spinning = panel(2400, 40).buildSceneSync()
+        let warmer = panel(2400, 80).buildSceneSync()
+        let rates = spinning.primitives.filter { $0.motion.isAnimated }.map(\.motion.rate)
+        #expect(rates.count == 38)
+        #expect(rates == warmer.primitives.filter { $0.motion.isAnimated }.map(\.motion.rate))
+        let reduced = panel(2400, 96, options: .init(reduceMotion: true)).buildSceneSync()
+        #expect(!reduced.primitives.contains { $0.motion.isAnimated || ($0.effect?.speed ?? 0) != 0 })
+        #expect(reduced.primitives.contains { $0.effect?.kind == .stripes })
+        let contrast = panel(2400, 96, options: .init(increaseContrast: true)).buildSceneSync()
+        #expect(!contrast.primitives.contains { $0.effect?.kind == .grid || $0.effect?.kind == .shimmer })
+        #expect(contrast.primitives.contains { $0.kind == .sparklineSlot && $0.borderWidth == 2 })
     }
 }
