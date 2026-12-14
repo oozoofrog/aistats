@@ -2,7 +2,31 @@ import Foundation
 import StatsCore
 import Swiftal
 
-struct SwiftalProcessPanelState: Equatable, Sendable {}
+struct SwiftalProcessPanelState: Equatable, Sendable {
+    var tab = ProcessTab.scan
+    var metric = OriginMetric.cpu
+    var alerts = false
+    var thresholds: [OriginMetric: Double] = [:]
+    var closedPanel = false
+    var filter = "all"
+    var expanded: Set<String> = ["agents", "unknown"]
+    var selected: String?
+    var requesting = false
+    var alertMessage: String?
+    var offerSettings = false
+
+    var threshold: Double { ThresholdStepper.clamp(thresholds[metric] ?? metric.defaultThreshold, metric) }
+
+    mutating func reveal(_ pid: Int32, token: String?, in tree: ProcessTree?) {
+        tab = .trace
+        selected = nil
+        guard let tree, let token, token == tree.nodes[pid]?.startToken,
+              let path = ProcessTreeRows.reveal(pid, in: tree, metric: metric) else { return }
+        filter = "all"
+        expanded.formUnion(path.expand)
+        selected = path.select
+    }
+}
 
 struct SwiftalPanelState: Equatable, Sendable {
     var data: PanelData
@@ -34,6 +58,10 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
             && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
             && a.screen.launchAtLogin == b.screen.launchAtLogin && a.warnings == b.warnings
+            && a.screen.topProcesses == b.screen.topProcesses && a.screen.terminations == b.screen.terminations
+            && a.screen.tree?.observedAt == b.screen.tree?.observedAt
+            && a.screen.orphans?.observedAt == b.screen.orphans?.observedAt
+            && a.screen.orphans?.processes == b.screen.orphans?.processes
             && a.strain == b.strain && lhs.readings == rhs.readings
             && a.hardwareContext(lhs.selectedMetric) == b.hardwareContext(rhs.selectedMetric)
             && a.inspectorLines(lhs.selectedMetric) == b.inspectorLines(rhs.selectedMetric)
@@ -49,6 +77,7 @@ struct SwiftalPanelActions: Sendable {
     var onSelectMetric: @Sendable (MetricID) -> Void = { _ in }
     var onQuit: @Sendable () -> Void = {}
     var onProcessChange: @Sendable (SwiftalProcessPanelState) -> Void = { _ in }
+    var onTerminateOrphan: @Sendable (OrphanReport.Row) -> Void = { _ in }
     var onToggleMenuBarOptions: @Sendable () -> Void = {}
     var onSetLaunchAtLogin: @Sendable (Bool) -> Void = { _ in }
 }
@@ -76,13 +105,16 @@ struct SwiftalMainPanelView: SwiftalView {
     let state: SwiftalPanelState
     let actions: SwiftalPanelActions
     let streams: SwiftalPanelChartStreams
+    let processes: SwiftalProcessController
     private let extraBody: AnySwiftalView
     private let bootTime: Signal<Double>?
 
     init(state: SwiftalPanelState, actions: SwiftalPanelActions = .init(), streams: SwiftalPanelChartStreams,
+         processes: SwiftalProcessController? = nil,
          @Swiftal.ViewBuilder extraBody: () -> some SwiftalView = { EmptyView() }) {
         self.state = state
         self.actions = actions
+        self.processes = processes ?? SwiftalProcessController(state.processState, changed: actions.onProcessChange)
         self.streams = streams
         self.extraBody = AnySwiftalView(extraBody())
         // Only the finite glyph substitutions change text. No recurring animation timer.
@@ -100,6 +132,13 @@ struct SwiftalMainPanelView: SwiftalView {
         }
     }
 
+    @MainActor func makeHost(context: SwiftalMetalContext) throws -> SwiftalHostView {
+        let host = try SwiftalHostView(root: self, context: context)
+        host.frame.size = state.size
+        processes.attach(to: host) { state.data.screen.tree }
+        return host
+    }
+
     var body: some SwiftalView {
         L10n.withLocale(state.language.rawValue) { panel }
     }
@@ -114,6 +153,9 @@ struct SwiftalMainPanelView: SwiftalView {
                         SwiftalMacAnatomySection(state: state, actions: actions, streams: streams)
                     } else {
                         Text(L10n.text("metric.loading")).foregroundColor(Ink.text.rgba)
+                    }
+                    if ProcessModule.isShown(state.data.screen) {
+                        SwiftalProcessModuleView(panel: state, controller: processes, terminate: actions.onTerminateOrphan)
                     }
                     extraBody
                 }

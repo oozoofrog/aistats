@@ -477,7 +477,7 @@ struct HeatBar: View, Equatable {
     }
 
     /// 0...1 fill of one slot. A measured nonzero fraction always lights part of the first slot.
-    static func fill(_ fraction: Double, slot: Int, of slots: Int) -> Double {
+    nonisolated static func fill(_ fraction: Double, slot: Int, of slots: Int) -> Double {
         guard slots > 0, fraction.isFinite else { return 0 }
         let lit = min(1, max(0, fraction)) * Double(slots)
         let value = min(1, max(0, lit - Double(slot)))

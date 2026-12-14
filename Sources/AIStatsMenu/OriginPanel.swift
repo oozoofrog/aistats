@@ -50,6 +50,19 @@ struct OriginAlertRule: Equatable {
         Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
 
+    @MainActor static func requestPermission() async throws -> Bool {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized:
+            return true
+        case .notDetermined, .provisional:
+            return try await center.requestAuthorization(options: [.alert])
+        default:
+            return false
+        }
+    }
+
     static func current(_ defaults: UserDefaults = .standard) -> Self? {
         guard defaults.bool(forKey: "originAlerts"),
               let metric = OriginMetric(rawValue: defaults.string(forKey: "originMetric") ?? "cpu") else { return nil }
@@ -154,7 +167,7 @@ struct OriginPanel: View {
 
     @ViewBuilder private var threshold: some View {
         if enabled {
-            ThresholdStepper(metric: metric).id(metric)
+            ThresholdControl(metric: metric).id(metric)
         } else {
             Text(L10n.text("alerts.off", metric.label)).font(Theme.TypeRole.data.font).foregroundStyle(theme.detail)
         }
@@ -173,16 +186,7 @@ struct OriginPanel: View {
         Task { @MainActor in
             defer { requesting = false }
             do {
-                let center = UNUserNotificationCenter.current()
-                let settings = await center.notificationSettings()
-                switch settings.authorizationStatus {
-                case .authorized:
-                    enabled = true
-                case .notDetermined, .provisional:
-                    enabled = try await center.requestAuthorization(options: [.alert])
-                default:
-                    enabled = false
-                }
+                enabled = try await OriginAlertRule.requestPermission()
                 if !enabled { message = L10n.text("alerts.allow"); offerSettings = true }
             } catch {
                 let error = error as NSError
@@ -321,19 +325,7 @@ struct KeyToggle: View {
     }
 }
 
-/// Keyboard-first alert threshold: `ALERT [◂] 85 % [▸]`. Left and Right step it, Shift steps ten times.
-/// The value is clamped to a positive range per metric, so `OriginAlertRule.current` never turns off silently.
-struct ThresholdStepper: View {
-    let metric: OriginMetric
-    @AppStorage private var threshold: Double
-    @FocusState private var focused: Bool
-    @Environment(\.panelTheme) private var theme
-
-    init(metric: OriginMetric) {
-        self.metric = metric
-        _threshold = AppStorage(wrappedValue: metric.defaultThreshold, Self.key(metric))
-    }
-
+enum ThresholdStepper {
     static func key(_ metric: OriginMetric) -> String { "originThreshold." + metric.rawValue }
 
     /// One step, in the metric's threshold unit (% · MiB · MiB/s).
@@ -366,17 +358,31 @@ struct ThresholdStepper: View {
 
     static func readout(_ value: Double) -> String { String(format: "%.0f", value) }
 
-    private var spokenUnit: String {
+    static func spokenUnit(_ metric: OriginMetric) -> String {
         switch metric { case .cpu: return L10n.text("unit.percent"); case .memory: return L10n.text("unit.mib"); case .disk: return L10n.text("unit.rate") }
+    }
+}
+
+/// Keyboard-first alert threshold: `ALERT [◂] 85 % [▸]`. Left and Right step it, Shift steps ten times.
+/// The value is clamped to a positive range per metric, so `OriginAlertRule.current` never turns off silently.
+struct ThresholdControl: View {
+    let metric: OriginMetric
+    @AppStorage private var threshold: Double
+    @FocusState private var focused: Bool
+    @Environment(\.panelTheme) private var theme
+
+    init(metric: OriginMetric) {
+        self.metric = metric
+        _threshold = AppStorage(wrappedValue: metric.defaultThreshold, ThresholdStepper.key(metric))
     }
 
     var body: some View {
-        let value = Self.clamp(threshold, metric)
+        let value = ThresholdStepper.clamp(threshold, metric)
         HStack(spacing: S.xs) {
             Text(verbatim: "ALERT").font(.system(size: 10, weight: .heavy, design: .monospaced)).foregroundStyle(theme.detail)
-            arrow("◂", by: -1, enabled: value > Self.range(metric).lowerBound)
+            arrow("◂", by: -1, enabled: value > ThresholdStepper.range(metric).lowerBound)
             HStack(alignment: .firstTextBaseline, spacing: S.xxs) {
-                Text(verbatim: Self.readout(value)).font(Theme.TypeRole.reading.font).monospacedDigit()
+                Text(verbatim: ThresholdStepper.readout(value)).font(Theme.TypeRole.reading.font).monospacedDigit()
                 Text(verbatim: metric.thresholdUnit).font(Theme.TypeRole.data.font).foregroundStyle(theme.detail)
             }
             .foregroundStyle(Ink.amber.color)
@@ -385,7 +391,7 @@ struct ThresholdStepper: View {
                 Chamfer(cut: S.xs).fill(Ink.ground.color)
                     .overlay { Chamfer(cut: S.xs).strokeBorder(theme.options.increaseContrast ? Ink.focus.color : Ink.amber.color, lineWidth: S.baseStroke) }
             }
-            arrow("▸", by: 1, enabled: value < Self.range(metric).upperBound)
+            arrow("▸", by: 1, enabled: value < ThresholdStepper.range(metric).upperBound)
         }
         .padding(S.xxs)
         .focusable().focusEffectDisabled().focused($focused)
@@ -397,18 +403,18 @@ struct ThresholdStepper: View {
         }
         .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
             let steps = (press.key == .leftArrow ? -1 : 1) * (press.modifiers.contains(.shift) ? 10 : 1)
-            threshold = Self.stepped(threshold, metric, by: steps)
+            threshold = ThresholdStepper.stepped(threshold, metric, by: steps)
             return .handled
         }
-        .onAppear { Self.normalize(metric) }
-        .help(L10n.text("alerts.step", Self.readout(Self.step(metric)), metric.thresholdUnit))
+        .onAppear { ThresholdStepper.normalize(metric) }
+        .help(L10n.text("alerts.step", ThresholdStepper.readout(ThresholdStepper.step(metric)), metric.thresholdUnit))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L10n.text("alerts.threshold", metric.label))
-        .accessibilityValue("\(Self.readout(value)) \(spokenUnit)")
+        .accessibilityValue("\(ThresholdStepper.readout(value)) \(ThresholdStepper.spokenUnit(metric))")
         .accessibilityAdjustableAction { direction in
             switch direction {
-            case .increment: threshold = Self.stepped(threshold, metric, by: 1)
-            case .decrement: threshold = Self.stepped(threshold, metric, by: -1)
+            case .increment: threshold = ThresholdStepper.stepped(threshold, metric, by: 1)
+            case .decrement: threshold = ThresholdStepper.stepped(threshold, metric, by: -1)
             @unknown default: break
             }
         }
@@ -424,7 +430,7 @@ struct ThresholdStepper: View {
             .onTapGesture {
                 guard enabled else { return }
                 focused = true
-                threshold = Self.stepped(threshold, metric, by: steps)
+                threshold = ThresholdStepper.stepped(threshold, metric, by: steps)
             }
             .accessibilityHidden(true)
     }

@@ -1,3 +1,4 @@
+import Swiftal
 import Foundation
 import SwiftUI
 @_spi(Fixtures) @testable import StatsCore
@@ -158,5 +159,200 @@ struct ProcessModuleTests {
         #expect(try #require(ProcessTreeView.reveal(700, in: tree, metric: .cpu)).expand == ["unknown", "other"])
         #expect(ProcessTreeView.reveal(88, in: tree, metric: .cpu) == nil, "WindowServer is not in the user's tree")
         #expect(originReasonText("walk_limit") == "상위 프로세스 추적 한도 도달" && originReasonText(nil) == "상위 프로세스를 확인할 수 없음")
+    }
+}
+
+@MainActor
+struct ProcessHarness {
+    let host: SwiftalHostView
+    let controller: SwiftalProcessController
+
+    init(_ screen: ScreenSnapshot, width: CGFloat = 320, process: SwiftalProcessPanelState = .init(),
+         actions: SwiftalPanelActions = .init(), defaults: UserDefaults? = nil) async throws {
+        let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 600),
+                                      processState: process, pinnedPhase: 0)
+        controller = SwiftalProcessController(process, defaults: defaults, changed: actions.onProcessChange)
+        let root = SwiftalMainPanelView(state: state, actions: actions, streams: .init(screen), processes: controller)
+        host = try root.makeHost(context: SwiftalMetalContext.shared())
+        await host.engine.waitUntilIdle()
+    }
+
+    var value: SwiftalProcessPanelState { controller.state.peek() }
+
+    func child(_ id: String) throws -> NSAccessibilityElement {
+        let children = try #require(host.metalView.accessibilityChildren() as? [NSAccessibilityElement])
+        return try #require(children.first { $0.accessibilityIdentifier() == id }, "missing \(id)")
+    }
+
+    func press(_ id: String) async throws {
+        let element = try child(id)
+        try #require(element.accessibilityPerformPress())
+        await host.engine.waitUntilIdle()
+    }
+
+    func tap(_ id: String) async throws {
+        let scene = try #require(host.engine.latestScene)
+        let frame = try #require(scene.accessibilityNodes.first { $0.identifier == id }).frame
+        host.setScrollOffsetY(frame.midY - scene.scrollViewport.midY)
+        let tap = try #require(host.metalView.onPointerTap)
+        try #require(tap(Point2D(x: frame.midX, y: frame.midY - host.scrollOffsetY)))
+        await host.engine.waitUntilIdle()
+    }
+
+    func key(_ code: UInt16) async throws {
+        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                                isARepeat: false, keyCode: code))
+        host.metalView.keyDown(with: event)
+        await host.engine.waitUntilIdle()
+    }
+}
+
+extension ProcessModuleTests {
+    @MainActor @Test(KoreanUI()) func swiftalScanTraceKeyboardMouseAndAX() async throws {
+        var screen = try PanelFixtures.processScreen()
+        let tree = try #require(screen.tree)
+        let node = try #require(tree.nodes[5102])
+        // The fixture's hand-written SCAN tokens and tree start dates use different epochs.
+        screen.topProcesses[1].startToken = node.startToken
+        let changes = Signal(SwiftalProcessPanelState())
+        let harness = try await ProcessHarness(screen, actions: .init(onProcessChange: { changes.value = $0 }))
+        let host = harness.host
+        let sort = try harness.child("process.sort.cpu")
+        #expect(sort.accessibilityRole() == .radioButton && sort.isAccessibilitySelected())
+        host.setFocus(id: "process.sort.cpu")
+        try await harness.key(48)
+        #expect(host.focusedID == "process.sort.memory")
+        try await harness.key(49)
+        #expect(changes.value.metric == .memory)
+        try await harness.press("process.sort.disk")
+        #expect(harness.value.metric == .disk)
+        try await harness.tap("process.sort.cpu")
+        #expect(harness.value.metric == .cpu)
+        #expect(try harness.child("process.tab.scan").isAccessibilitySelected())
+        #expect(try harness.child("process.tab.orphan").accessibilityLabel()?.contains("2") == true)
+        let id = "process.5102." + (node.startToken ?? "")
+        let scan = try harness.child(id)
+        #expect(scan.accessibilityRole() == .button)
+        #expect(scan.accessibilityLabel() == PanelData(screen).processRows[1].accessibilityLabel)
+        #expect(scan.accessibilityHelp() == L10n.text("scan.hint"))
+        host.setFocus(id: id)
+        try await harness.key(36)
+        #expect(harness.value.tab == .trace && harness.value.selected == node.identity)
+        let rowID = "process.tree." + node.identity
+        let row = try harness.child(rowID)
+        #expect(row.isAccessibilitySelected() && row.accessibilityRole() == .button)
+        #expect(row.accessibilityLabel()?.contains("swift-frontend") == true)
+        #expect(try harness.child("process.inspector").accessibilityLabel()?.contains("PID 5102") == true)
+        await Task.yield()
+        #expect(host.focusedID == rowID)
+        try await harness.key(123)
+        let group = try #require(tree.nodes[5100]).identity + "/group/swift-frontend"
+        #expect(harness.value.selected == group)
+        host.setFocus(id: "process.tree." + group)
+        try await harness.key(123)
+        #expect(!harness.value.expanded.contains(group))
+        try await harness.key(124)
+        #expect(harness.value.expanded.contains(group))
+        try await harness.press(rowID)
+        #expect(harness.value.selected == node.identity)
+        host.setFocus(id: "process.tree." + group)
+        try await harness.key(125)
+        #expect(harness.value.selected == node.identity)
+        host.setFocus(id: rowID)
+        try await harness.key(126)
+        #expect(harness.value.selected == group)
+        let session = "session/" + (try #require(tree.nodes[401])).identity
+        try await harness.press("process.filter." + session)
+        #expect(harness.value.filter == session && harness.value.selected == nil)
+        #expect(try harness.child("process.filter." + session).isAccessibilitySelected())
+        try await harness.press("process.tab.scan")
+        try await harness.tap(id)
+        #expect(harness.value.selected == node.identity && changes.value.tab == .trace)
+        try await harness.press("process.tab.scan")
+        try await harness.press("process.4821.649996400")
+        #expect(harness.value.selected == nil, "stale token must not select a reused PID")
+    }
+
+    @MainActor @Test func swiftalAlertControlsAndPersistedThreshold() async throws {
+        let suite = "aistats.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("trace", forKey: "processTab")
+        defaults.set(true, forKey: "originAlerts")
+        defaults.set(-10, forKey: ThresholdStepper.key(.memory))
+        let screen = try PanelFixtures.processScreen()
+        let harness = try await ProcessHarness(screen, defaults: defaults)
+        let host = harness.host
+        #expect(defaults.double(forKey: ThresholdStepper.key(.memory)) == 256)
+        let slider = try harness.child("process.threshold")
+        #expect(slider.accessibilityRole() == .slider)
+        #expect(slider.accessibilityLabel() == L10n.text("alerts.threshold", "CPU"))
+        #expect(slider.accessibilityValue() as? String == "85 " + L10n.text("unit.percent"))
+        host.setFocus(id: "process.threshold")
+        for (code, expected) in [(124, 90), (126, 95), (123, 90), (125, 85)] {
+            try await harness.key(UInt16(code))
+            #expect(harness.value.threshold == Double(expected))
+        }
+        #expect(slider.accessibilityPerformIncrement())
+        #expect(harness.value.threshold == 90)
+        #expect(slider.accessibilityPerformDecrement())
+        #expect(harness.value.threshold == 85)
+        await host.engine.waitUntilIdle()
+        try await harness.tap("process.increase")
+        #expect(OriginAlertRule.current(defaults)?.threshold == 90)
+        try await harness.press("process.sort.memory")
+        #expect(harness.value.threshold == 256)
+        let memorySlider = try harness.child("process.threshold")
+        #expect(memorySlider.accessibilityPerformIncrement())
+        #expect(harness.value.threshold == 512)
+        #expect(defaults.double(forKey: ThresholdStepper.key(.memory)) == 512)
+        let updatedRule = try #require(OriginAlertRule.current(defaults))
+        #expect(updatedRule.metric == .memory)
+        #expect(updatedRule.threshold == 512 * 1_048_576)
+        let toggle = try harness.child("process.alerts")
+        #expect(toggle.accessibilityRole() == .checkBox && toggle.isAccessibilitySelected())
+        host.setFocus(id: "process.alerts")
+        try await harness.key(49)
+        #expect(!harness.value.alerts && OriginAlertRule.current(defaults) == nil)
+        let pinned = try await ProcessHarness(screen, process: .init(tab: .trace))
+        try await pinned.tap("process.alerts")
+        #expect(pinned.value.alerts)
+    }
+
+    @MainActor @Test func swiftalTreeExpansionAndGPUScroll() async throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let processes = (1...32).map { index in
+            ProcessTree.FixtureProcess(pid: Int32(100 + index), ppid: 1, name: "node-very-long-name-\(index)",
+                                       started: now - 60, cpuPercent: Double(33 - index))
+        }
+        var screen = try PanelFixtures.processScreen()
+        screen.tree = ProcessTree(fixture: processes, sessions: [], at: now)
+        for width: CGFloat in [320, 380] {
+            let harness = try await ProcessHarness(screen, width: width, process: .init(tab: .trace, expanded: []))
+            let host = harness.host
+            let collapsed = host.scrollContentHeight
+            let button = try harness.child("process.disclose.unknown")
+            #expect(button.accessibilityRole() == .button)
+            #expect(button.accessibilityLabel()?.contains(L10n.text("tree.expand")) == true)
+            try await harness.press("process.disclose.unknown")
+            #expect(host.scrollContentHeight > collapsed + 240)
+            let scene = try #require(host.engine.latestScene)
+            let rows = scene.accessibilityNodes.filter { $0.identifier?.hasPrefix("process.tree.1") == true }
+            try #require(rows.count == 32)
+            #expect(rows.allSatisfy { $0.frame.x >= 28 && $0.frame.maxX <= Float(width) - 28 && $0.frame.height >= 20 })
+            #expect(scene.textRuns.filter { $0.text.contains("node-very-long-name") && $0.truncationMode == .middle }.count == 32)
+            let passes = host.engine.layoutPassCount
+            for row in rows {
+                host.setScrollOffsetY(row.frame.midY - scene.scrollViewport.midY)
+                #expect(row.visibleFrame(scrollOffsetY: host.scrollOffsetY).height > 0)
+            }
+            host.scrollBy(deltaY: host.scrollOverflow)
+            #expect(host.scrollOffsetY == host.scrollOverflow)
+            await host.engine.waitUntilIdle()
+            #expect(host.engine.layoutPassCount == passes)
+            try await harness.tap("process.disclose.unknown")
+            #expect(host.scrollContentHeight == collapsed)
+        }
     }
 }

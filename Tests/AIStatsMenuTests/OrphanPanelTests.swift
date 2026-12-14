@@ -1,3 +1,4 @@
+import Swiftal
 import Foundation
 import os
 @testable import StatsCore
@@ -200,4 +201,68 @@ private func row(endedAt: Date?, endedAfter: Date?) -> OrphanReport.Row {
     let result = try #require(model.screen.terminations.first)
     #expect(result.pid == 4321 && result.isError && result.message == "SIGTERM을 보냈지만 2초 뒤에도 실행 중입니다", "ORP-035")
     #expect(signals.withLock { $0 } == [SIGTERM], "ORP-036")
+}
+
+struct OrphanPanelTests {
+    @MainActor @Test(KoreanUI()) func swiftalDangerCardAndCapturedConsentSurviveTabChanges() async throws {
+        let screen = try PanelFixtures.processScreen()
+        let candidate = try #require(screen.orphans?.processes.first)
+        let id = "orphan.\(candidate.pid).\(candidate.startToken)"
+        let captured = Signal<[OrphanReport.Row]>([])
+        let harness = try await ProcessHarness(screen, actions: .init(onTerminateOrphan: { row in
+            captured.update { $0.append(row) }
+        }))
+        for tab in ProcessTab.allCases {
+            if tab != .scan { try await harness.press("process.tab." + tab.rawValue) }
+            #expect(harness.value.tab == tab)
+            #expect(try harness.child("orphan.card").accessibilityLabel() == L10n.text("orphan.count", 2))
+            let button = try harness.child(id)
+            #expect(button.accessibilityRole() == .button)
+            #expect(button.accessibilityLabel() == L10n.text("termination.label", candidate.name, candidate.pid))
+            let details = try #require(try harness.child(id + ".details").accessibilityLabel())
+            #expect(details.contains(Format.bytes(candidate.memoryBytes)) && details.contains(elapsedText(240)))
+            switch tab {
+            case .scan: try await harness.tap(id)
+            case .trace:
+                harness.host.setFocus(id: id)
+                try await harness.key(49)
+            case .orphan: try await harness.press(id)
+            }
+        }
+        #expect(captured.value == [candidate, candidate, candidate])
+        let consent = TerminationConsent(row: try #require(captured.value.first))
+        #expect(PanelFocus.restored(consent.focus, in: screen) == .orphan(candidate.pid, candidate.startToken))
+        harness.host.setFocus(id: nil)
+        var reused = screen
+        reused.orphans?.processes[0].startToken = "replacement"
+        harness.controller.restoreFocus(after: consent, in: reused)
+        #expect(harness.host.focusedID == nil)
+        harness.controller.restoreFocus(after: consent, in: screen)
+        #expect(harness.host.focusedID == id)
+        let record = try harness.child("orphan.record")
+        #expect(record.accessibilityRole() == .checkBox && !record.isAccessibilitySelected())
+        #expect(record.accessibilityLabel() == L10n.text("orphan.record"))
+        try await harness.press("orphan.record")
+        #expect(harness.value.closedPanel)
+        harness.host.setFocus(id: "orphan.record")
+        try await harness.key(49)
+        #expect(!harness.value.closedPanel)
+    }
+
+    @MainActor @Test func swiftalResultsRemainAfterExitAndDisappearWhenCleared() async throws {
+        var screen = try PanelFixtures.processScreen()
+        let now = Date()
+        screen.orphans = OrphanReport(observedAt: now, coverageSince: now)
+        screen.terminations = (1...4).map {
+            .init(pid: Int32($0), name: "node", message: "exit \($0)", isError: false)
+        }
+        let harness = try await ProcessHarness(screen)
+        let nodes = try #require(harness.host.engine.latestScene).accessibilityNodes
+        #expect(nodes.contains { $0.identifier == "orphan.card" && $0.label == L10n.text("termination.result") })
+        #expect(nodes.compactMap(\.identifier).filter { $0.hasPrefix("orphan.result.") } ==
+                ["orphan.result.1/node", "orphan.result.2/node", "orphan.result.3/node"])
+        screen.terminations = []
+        let cleared = try await ProcessHarness(screen)
+        #expect(cleared.host.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "orphan.card" } == false)
+    }
 }

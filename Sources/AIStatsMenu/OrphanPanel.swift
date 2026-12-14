@@ -222,6 +222,17 @@ enum OrphanCoverage {
     }
 }
 
+extension OrphanReport.Row {
+    var terminationFocusID: String { "orphan.\(pid).\(startToken)" }
+
+    func summary(at observedAt: Date) -> String {
+        let age = endedAt.map { L10n.text("orphan.ended", elapsedText(observedAt.timeIntervalSince($0))) }
+            ?? L10n.text("orphan.unknown")
+        let cpu = cpuSeconds < 60 ? String(format: L10n.text("orphan.cpu"), cpuSeconds) : "CPU " + elapsedText(cpuSeconds)
+        return "\(session) · \(age) · \(Format.bytes(memoryBytes)) · \(cpu)"
+    }
+}
+
 /// The danger card under the process module. It never hides behind a tab: it shows whenever an orphan is
 /// matched, and also, without the danger chrome, while a termination result is still on screen.
 struct OrphanDangerCard: View {
@@ -292,15 +303,6 @@ struct OrphanDangerCard: View {
         .accessibilityLabel(danger ? L10n.text("orphan.count", report.matched) : L10n.text("termination.result"))
     }
 
-    private func ended(_ row: OrphanReport.Row) -> String {
-        if let at = row.endedAt { return L10n.text("orphan.ended", elapsedText(report.observedAt.timeIntervalSince(at))) }
-        return L10n.text("orphan.unknown")
-    }
-
-    private func cpu(_ seconds: Double) -> String {
-        seconds < 60 ? String(format: L10n.text("orphan.cpu"), seconds) : "CPU " + elapsedText(seconds)
-    }
-
     private func rowView(_ row: OrphanReport.Row, result: AppModel.TerminationResult?) -> some View {
         let id = PanelFocus.orphan(row.pid, row.startToken)
         let shape = Chamfer(cut: S.smallChamfer)
@@ -314,7 +316,7 @@ struct OrphanDangerCard: View {
                         Text(verbatim: "PID \(row.pid)").font(Theme.TypeRole.data.font).monospacedDigit()
                             .foregroundStyle(theme.detail).fixedSize()
                     }
-                    Text("\(row.session) · \(ended(row)) · \(Format.bytes(row.memoryBytes)) · \(cpu(row.cpuSeconds))")
+                    Text(row.summary(at: report.observedAt))
                         .font(Theme.TypeRole.data.font).monospacedDigit()
                         .foregroundStyle(theme.detail)
                         .fixedSize(horizontal: false, vertical: true)

@@ -1,7 +1,7 @@
 import StatsCore
 import SwiftUI
 
-private struct TreeItem: Identifiable {
+struct TreeItem: Identifiable, Sendable {
     var id: String
     var title: String
     var pids: [Int32]
@@ -12,29 +12,14 @@ private struct TreeItem: Identifiable {
     var link = false
 }
 
-/// The origin tree of the TRACE tab. One vertical scroll axis: names truncate in the middle and the
-/// trailing reading columns keep fixed widths, so nothing scrolls sideways at 380 or 320 pt.
-struct ProcessTreeView: View {
+/// Shared visible hierarchy and spoken descriptions for both renderers.
+struct ProcessTreeRows: Sendable {
     let tree: ProcessTree
     let metric: OriginMetric
-    var scale = ProcessScale()
-    var request: TraceRequest?
-    /// Below 300 pt of content width the `own` column hides; the inspector still shows it.
-    var narrow = false
-    @State private var filter = "all"
-    @State private var expanded: Set<String> = ["agents", "unknown"]
-    @State private var selected: String?
-    @FocusState private var focused: Bool
-    @AccessibilityFocusState private var accessibleRow: String?
-    @Environment(\.panelTheme) private var theme
-    @Environment(\.panelCRTActive) private var panelCRTActive
-    @Environment(\.fixtureRender) private var fixtureRender
+    let scale: ProcessScale
+    let filter: String
+    let expanded: Set<String>
 
-    static let ownWidth: CGFloat = 52
-    static let totalWidth: CGFloat = 52
-    private var barWidth: CGFloat { narrow ? 28 : 40 }
-    /// Tree rows run one point under `.data`, so a deep branch keeps room for its name at 320 pt.
-    private static let rowFont = Font(Theme.TypeRole.data.nsFont.withSize(11))
     static let devRoots = ["xcode", "sourcekit", "swbbuild", "launchd_sim", "python", "node"]
 
     static func isDevRoot(_ name: String) -> Bool {
@@ -45,7 +30,7 @@ struct ProcessTreeView: View {
     private func id(_ pid: Int32) -> String { tree.nodes[pid]?.identity ?? String(pid) }
     private func sessionID(_ s: ProcessTree.Session) -> String { "session/" + id(s.serverPid) }
 
-    private var items: [TreeItem] {
+    var items: [TreeItem] {
         var result: [TreeItem] = []
         let agents = tree.agents
         func branch(_ pids: [Int32], parent: String, prefix: String, depth: Int, grouped: Bool, isRoot: Bool = false) {
@@ -132,8 +117,76 @@ struct ProcessTreeView: View {
                           cpuRank: leaders.cpu == node.pid ? 0 : nil, memoryRank: leaders.memory == node.pid ? 0 : nil)
     }
 
+    var filters: [(value: String, title: String)] {
+        var seen: [String: Int] = [:]
+        let sessions = tree.sessions.map { s -> (value: String, title: String) in
+            let n = (seen[s.name] ?? 0) + 1
+            seen[s.name] = n
+            return (sessionID(s), "◆ " + s.name + (n > 1 ? " \(n)" : ""))
+        }
+        return [("all", L10n.text("tree.all"))] + sessions + [("unknown", L10n.text("tree.unassigned", tree.unattributedCount))]
+    }
+
+    func help(_ key: String) -> String {
+        guard let s = tree.sessions.first(where: { sessionID($0) == key }) else { return "" }
+        return L10n.text("tree.session", s.name, s.serverPid, s.agentPid)
+    }
+
+    func accessibilityLabel(_ item: TreeItem, leaders: (cpu: Int32?, memory: Int32?)) -> String {
+        guard !item.section else { return item.title + (expanded.contains(item.id) ? L10n.text("control.expanded") : L10n.text("control.collapsed")) }
+        let node = item.pids.first.flatMap { tree.nodes[$0] }
+        var parts = [item.title]
+        if item.link { parts.append(L10n.text("tree.jump")) }
+        if let node {
+            if tree.agents.contains(node.pid) { parts.append(L10n.text("agent.name")) }
+            else if tree.sessions.contains(where: { $0.serverPid == node.pid }) { parts.append(L10n.text("tree.server")) }
+            if !item.link {
+                if item.pids.count == 1 {
+                    let fault = ProcessTreeRows.fault(node, leaders: leaders, strain: scale.strain)
+                    if fault != .none { parts.append(fault == .critical ? L10n.text("tree.culprit") : fault.label) }
+                    parts.append(L10n.text("tree.selfValue", metric.label, node.own.display(metric)))
+                }
+                parts.append(L10n.text("tree.totalValue", tree.total(item.pids).display(metric, total: true)))
+            }
+        }
+        if item.expandable && !item.link { parts.append(expanded.contains(item.id) ? L10n.text("tree.expanded") : L10n.text("tree.collapsed")) }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// The origin tree of the TRACE tab. One vertical scroll axis: names truncate in the middle and the
+/// trailing reading columns keep fixed widths, so nothing scrolls sideways at 380 or 320 pt.
+struct ProcessTreeView: View {
+    let tree: ProcessTree
+    let metric: OriginMetric
+    var scale = ProcessScale()
+    var request: TraceRequest?
+    /// Below 300 pt of content width the `own` column hides; the inspector still shows it.
+    var narrow = false
+    @State private var filter = "all"
+    @State private var expanded: Set<String> = ["agents", "unknown"]
+    @State private var selected: String?
+    @FocusState private var focused: Bool
+    @AccessibilityFocusState private var accessibleRow: String?
+    @Environment(\.panelTheme) private var theme
+    @Environment(\.panelCRTActive) private var panelCRTActive
+    @Environment(\.fixtureRender) private var fixtureRender
+
+    static let ownWidth: CGFloat = 52
+    static let totalWidth: CGFloat = 52
+    private var barWidth: CGFloat { narrow ? 28 : 40 }
+    /// Tree rows run one point under `.data`, so a deep branch keeps room for its name at 320 pt.
+    private static let rowFont = Font(Theme.TypeRole.data.nsFont.withSize(11))
+    static func reveal(_ pid: Int32, in tree: ProcessTree, metric: OriginMetric) -> (expand: [String], select: String)? {
+        ProcessTreeRows.reveal(pid, in: tree, metric: metric)
+    }
+    static let leaders = ProcessTreeRows.leaders
+    private var projection: ProcessTreeRows {
+        ProcessTreeRows(tree: tree, metric: metric, scale: scale, filter: filter, expanded: expanded)
+    }
+
     var body: some View {
-        let rows = items
+        let rows = projection.items
         let selectedItem = rows.first { $0.id == selected }
         let relative = rows.compactMap { $0.pids.isEmpty ? nil : tree.total($0.pids).value(metric) }.max() ?? 1
         let leaders = Self.leaders(tree)
@@ -142,10 +195,10 @@ struct ProcessTreeView: View {
                 Text(verbatim: "FILTER").font(.system(size: 10, weight: .heavy, design: .monospaced))
                     .foregroundStyle(theme.detail)
                     .padding(.top, S.xs)
-                KeyChoice(label: L10n.text("tree.filter"), options: filters, selection: Binding(get: { filter }, set: { key in
+                KeyChoice(label: L10n.text("tree.filter"), options: projection.filters, selection: Binding(get: { filter }, set: { key in
                     guard key != filter else { return }
                     filter = key; selected = nil; expanded.formUnion(["agents", "unknown"])
-                }), arrangement: .wrap, help: help)
+                }), arrangement: .wrap, help: projection.help)
                 .font(Theme.TypeRole.data.font)
             }
             columnHeader
@@ -185,7 +238,7 @@ struct ProcessTreeView: View {
                     .onChange(of: request, initial: true) { _, request in reveal(request, reader: reader) }
             }
             if let item = selectedItem, item.pids.count == 1, let pid = item.pids.first, let node = tree.nodes[pid] {
-                NodeInspector(tree: tree, node: node, fault: Self.fault(node, leaders: leaders, strain: scale.strain), scale: scale)
+                NodeInspector(tree: tree, node: node, fault: ProcessTreeRows.fault(node, leaders: leaders, strain: scale.strain), scale: scale)
             }
         }
     }
@@ -224,21 +277,6 @@ struct ProcessTreeView: View {
         .accessibilityHidden(true)
     }
 
-    private var filters: [(value: String, title: String)] {
-        var seen: [String: Int] = [:]
-        let sessions = tree.sessions.map { s -> (value: String, title: String) in
-            let n = (seen[s.name] ?? 0) + 1
-            seen[s.name] = n
-            return (sessionID(s), "◆ " + s.name + (n > 1 ? " \(n)" : ""))
-        }
-        return [("all", L10n.text("tree.all"))] + sessions + [("unknown", L10n.text("tree.unassigned", tree.unattributedCount))]
-    }
-
-    private func help(_ key: String) -> String {
-        guard let s = tree.sessions.first(where: { sessionID($0) == key }) else { return "" }
-        return L10n.text("tree.session", s.name, s.serverPid, s.agentPid)
-    }
-
     private func reveal(_ request: TraceRequest?, reader: ScrollViewProxy) {
         guard let request, let path = Self.reveal(request.pid, in: tree, metric: metric) else { return }
         if let token = request.startToken, let nodeToken = tree.nodes[request.pid]?.startToken, token != nodeToken { return }
@@ -253,7 +291,7 @@ struct ProcessTreeView: View {
         if item.link, let pid = item.pids.first {
             filter = "all"
             expanded.insert(tree.agents.contains(pid) ? "agents" : "hosts")
-            selected = id(pid)
+            selected = tree.nodes[pid]?.identity
         } else { selected = item.id }
     }
 
@@ -295,7 +333,7 @@ struct ProcessTreeView: View {
             .contentShape(Rectangle())
             .onTapGesture { activate(item) }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(accessibilityLabel(item, leaders: leaders))
+            .accessibilityLabel(projection.accessibilityLabel(item, leaders: leaders))
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { activate(item) }
             .accessibilityActions {
@@ -321,7 +359,7 @@ struct ProcessTreeView: View {
         let sum = tree.total(item.pids)
         let agent = node.map { tree.agents.contains($0.pid) } ?? false
         let server = tree.sessions.contains { $0.serverPid == node?.pid }
-        let fault = item.link || item.pids.count != 1 ? .none : node.map { Self.fault($0, leaders: leaders, strain: scale.strain) } ?? .none
+        let fault = item.link || item.pids.count != 1 ? .none : node.map { ProcessTreeRows.fault($0, leaders: leaders, strain: scale.strain) } ?? .none
         let color: Color = agent ? Ink.green.color : server ? theme.detail : fault == .none ? Ink.text.color : ProcessHeat.ink(fault).color
         return HStack(spacing: S.xxs + 1) {
             Text(item.prefix).foregroundStyle(theme.detail).fixedSize()
@@ -360,26 +398,29 @@ struct ProcessTreeView: View {
             Text(verbatim: "▣").foregroundStyle(theme.detail)
         }
     }
+}
 
-    private func accessibilityLabel(_ item: TreeItem, leaders: (cpu: Int32?, memory: Int32?)) -> String {
-        guard !item.section else { return item.title + (expanded.contains(item.id) ? L10n.text("control.expanded") : L10n.text("control.collapsed")) }
-        let node = item.pids.first.flatMap { tree.nodes[$0] }
-        var parts = [item.title]
-        if item.link { parts.append(L10n.text("tree.jump")) }
-        if let node {
-            if tree.agents.contains(node.pid) { parts.append(L10n.text("agent.name")) }
-            else if tree.sessions.contains(where: { $0.serverPid == node.pid }) { parts.append(L10n.text("tree.server")) }
-            if !item.link {
-                if item.pids.count == 1 {
-                    let fault = Self.fault(node, leaders: leaders, strain: scale.strain)
-                    if fault != .none { parts.append(fault == .critical ? L10n.text("tree.culprit") : fault.label) }
-                    parts.append(L10n.text("tree.selfValue", metric.label, node.own.display(metric)))
-                }
-                parts.append(L10n.text("tree.totalValue", tree.total(item.pids).display(metric, total: true)))
-            }
+struct ProcessOrigin {
+    let tree: ProcessTree
+    let node: ProcessTree.Node
+
+    private static let since: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    var origin: String {
+        if let owner = node.owner {
+            if owner == node.pid { return L10n.text("tree.agentSelf") }
+            let name = tree.sessions.first { $0.agentPid == owner }?.name ?? tree.nodes[owner]?.name ?? L10n.text("agent.name")
+            return "\(name) (PID \(owner))"
         }
-        if item.expandable && !item.link { parts.append(expanded.contains(item.id) ? L10n.text("tree.expanded") : L10n.text("tree.collapsed")) }
-        return parts.joined(separator: ", ")
+        return originReasonText(node.reason)
+    }
+
+    var uptime: String {
+        L10n.text("tree.started", elapsedText(tree.observedAt.timeIntervalSince(node.started)), Self.since.string(from: node.started))
     }
 }
 
@@ -391,22 +432,7 @@ private struct NodeInspector: View {
     let scale: ProcessScale
     @Environment(\.panelTheme) private var theme
 
-    private static let since: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f
-    }()
-
     private static let diskScale = 100.0 * 1_048_576
-
-    private var origin: String {
-        if let owner = node.owner {
-            if owner == node.pid { return L10n.text("tree.agentSelf") }
-            let name = tree.sessions.first { $0.agentPid == owner }?.name ?? tree.nodes[owner]?.name ?? L10n.text("agent.name")
-            return "\(name) (PID \(owner))"
-        }
-        return originReasonText(node.reason)
-    }
 
     var body: some View {
         let route = tree.breadcrumb(node.pid).replacingOccurrences(of: " › ", with: " ▸ ")
@@ -426,10 +452,10 @@ private struct NodeInspector: View {
                     .help(route)
             }
             field("UP") {
-                Text(L10n.text("tree.started", elapsedText(tree.observedAt.timeIntervalSince(node.started)), Self.since.string(from: node.started)))
+                Text(ProcessOrigin(tree: tree, node: node).uptime)
                     .monospacedDigit().lineLimit(1)
             }
-            field("ORIGIN") { Text(origin).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
+            field("ORIGIN") { Text(ProcessOrigin(tree: tree, node: node).origin).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
             ForEach(OriginMetric.allCases, id: \.self) { metric(row: $0) }
         }
         .font(Theme.TypeRole.data.font)
