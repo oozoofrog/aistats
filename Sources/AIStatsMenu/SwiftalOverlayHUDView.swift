@@ -17,6 +17,8 @@ struct SwiftalOverlayState: Sendable {
     let presentation: OverlayPresentation
     let theme: Theme
     let unlocked: Bool
+    var fanAngle: Double? = nil
+    var sparkPhaseOverride: Double? = nil
 
     var viewport: Size2D {
         let size = presentation.estimatedSize(unlocked: unlocked)
@@ -58,7 +60,9 @@ struct SwiftalOverlayHUDView: SwiftalView {
                 backdrop(&out)
                 if xray {
                     SwiftalMacSchematic(layout: MacAnatomyLayout(p.formFactor), readings: p.cutaway,
-                                        selection: nil, options: options, phase: p.sparkPhase)
+                                        selection: nil, options: options,
+                                        phase: state.sparkPhaseOverride ?? p.sparkPhase,
+                                        fanAngle: state.fanAngle)
                         .draw(&out, size: CGSize(width: 172, height: 156), miniature: true)
                 }
                 metrics(&out)
@@ -91,7 +95,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
                 out.trace([CGPoint(x: x + dx * 5, y: y), CGPoint(x: x, y: y), CGPoint(x: x, y: y + dy * 5)], rim, 1)
             }
         }
-        if (!xray || p.strain.faults.isEmpty), let phase = p.sparkPhase {
+        if (!xray || p.strain.faults.isEmpty), let phase = state.sparkPhaseOverride ?? p.sparkPhase {
             SwiftalMacSchematic.sparks(&out, CGRect(x: 0, y: 0, width: 52, height: 3), max(.warning, p.worstFault), phase, 7,
                    CGAffineTransform(translationX: width / 2 - 26, y: 2).scaledBy(x: 1, y: 0.45), options: options)
         }

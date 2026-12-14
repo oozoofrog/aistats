@@ -45,6 +45,7 @@ struct ScreenSnapshot {
 @MainActor
 final class AppModel {
     nonisolated static let refreshInterval: TimeInterval = 2
+    nonisolated static let overlayRefreshInterval: TimeInterval = 1
     nonisolated static let slowMetricsInterval: TimeInterval = 30
     nonisolated static let agentRecheckInterval: TimeInterval = 30
     nonisolated static let sparklineLength = 60
@@ -228,6 +229,7 @@ final class AppModel {
     /// Called when the presence poll sees a change in the live Sessions.
     var sessionsChanged: (() -> Void)?
     private var timer: Timer?
+    private var overlayVisible = false
     private var pointID: UInt64 = 0
     private lazy var registration = RegistrationOperations(AgentRegistrar(binaryPath: cliPath))
     private var checking: Set<AgentTarget> = []
@@ -270,6 +272,23 @@ final class AppModel {
         if processGate.ticket() != nil { screenUpdates.send(screen) }
     }
 
+    func setOverlayVisible(_ visible: Bool) {
+        guard overlayVisible != visible else { return }
+        overlayVisible = visible
+        scheduleTimer()
+    }
+
+    private func scheduleTimer() {
+        timer?.invalidate()
+        let interval = overlayVisible ? Self.overlayRefreshInterval : Self.refreshInterval
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        timer.tolerance = overlayVisible ? 0.05 : 0.5
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
     init(directory: URL = AIStatsPaths.home, registration: RegistrationOperations? = nil,
          processGate: ProcessGeneration = ProcessGeneration(), termination: OrphanTermination.System? = nil,
          launchAtLogin: LaunchAtLoginOperations = .live, defaults: UserDefaults = .standard,
@@ -307,12 +326,7 @@ final class AppModel {
             }
         }
         refresh()
-        let timer = Timer(timeInterval: Self.refreshInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }
-        timer.tolerance = 0.5
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        scheduleTimer()
     }
 
     deinit {
@@ -341,7 +355,7 @@ final class AppModel {
         }
         fastInFlight = true
         // An exposed Host is the user waiting on the panel: don't let a background compile starve its updates.
-        let qos: DispatchQoS = processGate.ticket() != nil ? .userInitiated : .utility
+        let qos: DispatchQoS = (processGate.ticket() != nil || overlayVisible) ? .userInitiated : .utility
         samplerQueue.async(qos: qos, flags: .enforceQoS) { [weak self, lanes] in
             let snapshot = lanes.fast()
             DispatchQueue.main.async {

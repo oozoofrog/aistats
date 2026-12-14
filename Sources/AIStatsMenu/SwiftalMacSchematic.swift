@@ -38,6 +38,7 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     let selection: MetricID?
     let options: DisplayOptions
     let phase: Double?
+    var fanAngle: Double? = nil
 
     var body: some SwiftalView {
         Canvas { frame, out in
@@ -275,8 +276,9 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         out.circle(ring(1), fill: color, ringWidth: (1 + Float(speed) * 1.5) * scale)
         out.circle(ring(0.82), fill: color.opacity(0.6), ringWidth: scale)
         out.circle(ring(0.22), fill: .cyan, ringWidth: scale)
+        let spin = fanAngle.map { CGFloat($0) } ?? CGFloat(readings.bladeStep) * .pi / 60
         for i in 0..<19 {
-            let angle = CGFloat(i) * 2 * .pi / 19 + CGFloat(readings.bladeStep) * .pi / 60
+            let angle = CGFloat(i) * 2 * .pi / 19 + spin
             func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
                 CGPoint(x: box.midX + r * (x * cos(angle) - y * sin(angle)),
                         y: box.midY + r * (x * sin(angle) + y * cos(angle)))

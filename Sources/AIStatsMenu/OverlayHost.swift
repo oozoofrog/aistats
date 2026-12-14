@@ -45,8 +45,14 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     private var positioning = false
     private var positionedFrame: CGRect?
     private var dragSettleTimer: Timer?
+    private var motionTimer: Timer?
+    private var lastMotionTick: Double = 0
+    private var fanAngle: Double = 0
 
-    deinit { dragSettleTimer?.invalidate() }
+    deinit {
+        dragSettleTimer?.invalidate()
+        motionTimer?.invalidate()
+    }
 
     init(model: AppModel, theme: Theme) {
         self.model = model
@@ -127,6 +133,8 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         if !enabled || asleep || inactive || !panel.occlusionState.contains(.visible) {
             pendingLaunch = false
             screenDriver.stop()
+            stopMotion()
+            model.setOverlayVisible(false)
         }
         guard enabled else {
             if toggled {
@@ -175,16 +183,71 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     }
 
     private func updateEffect(_ next: OverlayPresentation) {
-        guard panel.isVisible, panel.occlusionState.contains(.visible) else { return }
+        let visible = panel.isVisible && panel.occlusionState.contains(.visible) && enabled && !asleep && !inactive
+        model.setOverlayVisible(visible)
+        guard visible else {
+            stopMotion()
+            return
+        }
         screenDriver.configure(enabled: model.crtEffectEnabled, options: theme.options,
                                overdrive: next.strain.tier == .cyberpsychosis, launch: pendingLaunch)
         pendingLaunch = false
+        reconcileMotion(next)
+    }
+
+    private func reconcileMotion(_ next: OverlayPresentation) {
+        let spins = next.style == .xray && (next.fanRPM ?? 0) > 0
+        let sparks = next.sparkPhase != nil
+        guard !theme.options.reduceMotion && (spins || sparks) else {
+            stopMotion()
+            return
+        }
+        guard motionTimer == nil else { return }
+        lastMotionTick = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 1 / Motion.loopFPS, repeats: true) { [weak self] fired in
+            MainActor.assumeIsolated {
+                guard let self, self.motionTimer === fired else { return }
+                self.tickMotion()
+            }
+        }
+        timer.tolerance = 0.002
+        RunLoop.main.add(timer, forMode: .common)
+        motionTimer = timer
+    }
+
+    private func stopMotion() {
+        motionTimer?.invalidate()
+        motionTimer = nil
+    }
+
+    private func tickMotion() {
+        guard enabled, !asleep, !inactive, panel.isVisible, panel.occlusionState.contains(.visible),
+              !theme.options.reduceMotion, let presentation, let signal else {
+            stopMotion()
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = min(0.1, max(0, now - lastMotionTick))
+        lastMotionTick = now
+        if presentation.style == .xray, (presentation.fanRPM ?? 0) > 0 {
+            let speed = 0.45 + (presentation.fanFraction ?? 0.3) * 1.8
+            fanAngle = (fanAngle + dt * speed * 2 * .pi).truncatingRemainder(dividingBy: 2 * .pi)
+        }
+        let sparkPhase: Double? = presentation.sparkPhase == nil ? nil : (now / Motion.spark).truncatingRemainder(dividingBy: 1)
+        signal.value = SwiftalOverlayState(presentation: presentation, theme: theme, unlocked: unlocked,
+                                           fanAngle: theme.options.reduceMotion ? nil : fanAngle,
+                                           sparkPhaseOverride: sparkPhase)
+        screenDriver.spark()
     }
 
     private func install(_ next: OverlayPresentation) -> Bool {
         let opaque = !theme.options.gutterEffects
         let clear: ColorRGBA = opaque ? Ink.ground.rgba : .clear
-        let state = SwiftalOverlayState(presentation: next, theme: theme, unlocked: unlocked)
+        let sparkOverride: Double? = (!theme.options.reduceMotion && next.sparkPhase != nil)
+            ? (ProcessInfo.processInfo.systemUptime / Motion.spark).truncatingRemainder(dividingBy: 1) : nil
+        let state = SwiftalOverlayState(presentation: next, theme: theme, unlocked: unlocked,
+                                        fanAngle: theme.options.reduceMotion ? nil : fanAngle,
+                                        sparkPhaseOverride: sparkOverride)
         if let signal {
             signal.value = state
         } else {
