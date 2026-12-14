@@ -33,8 +33,8 @@ enum ProcessTab: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .scan: return "SCAN 상위"
-        case .trace: return "TRACE 출처"
+        case .scan: return L10n.text("process.scan")
+        case .trace: return L10n.text("process.trace")
         case .orphan: return "ORPHAN"
         }
     }
@@ -94,7 +94,7 @@ struct ProcessModule: View {
         VStack(alignment: .leading, spacing: S.rowGap) {
             header
             VStack(alignment: .leading, spacing: S.md) {
-                KeyChoice(label: "프로세스 보기", options: ProcessTab.allCases.map { ($0, $0.title) },
+                KeyChoice(label: L10n.text("process.view"), options: ProcessTab.allCases.map { ($0, narrow && $0 == .trace ? L10n.text("process.traceShort") : $0.title) },
                           selection: Binding(get: { tab }, set: select), activeInk: .yellow, arrangement: .stretch,
                           badge: { $0 == .orphan && (screen.orphans?.matched ?? 0) > 0 ? screen.orphans?.matched : nil })
                     .font(Theme.TypeRole.data.font.bold())
@@ -121,7 +121,7 @@ struct ProcessModule: View {
         let sort = HStack(spacing: S.xs) {
             Text(verbatim: "SORT").font(.system(size: 10, weight: .heavy, design: .monospaced))
                 .foregroundStyle(theme.detail)
-            KeyChoice(label: "정렬 기준", options: OriginMetric.allCases.map { ($0, $0.tag) },
+            KeyChoice(label: L10n.text("process.sort"), options: OriginMetric.allCases.map { ($0, $0.tag) },
                       selection: Binding(get: { metric }, set: { next in
                           if pinnedMetric != nil { pinnedMetric = next } else { storedMetric = next }
                       }))
@@ -130,12 +130,12 @@ struct ProcessModule: View {
         .fixedSize()
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .bottom, spacing: S.md) {
-                content.heading("// PROCESSES", "프로세스").layoutPriority(1)
+                content.heading("// PROCESSES", L10n.text("section.processes")).layoutPriority(1)
                 Spacer(minLength: 0)
                 sort
             }
             VStack(alignment: .leading, spacing: S.xs) {
-                content.heading("// PROCESSES", "프로세스")
+                content.heading("// PROCESSES", L10n.text("section.processes"))
                 sort
             }
         }
@@ -145,11 +145,11 @@ struct ProcessModule: View {
 
     @ViewBuilder private var scan: some View {
         if data.processRows.isEmpty {
-            Text("측정 중…").font(Theme.TypeRole.body.font).foregroundStyle(theme.detail)
+            Text(L10n.text("metric.loading")).font(Theme.TypeRole.body.font).foregroundStyle(theme.detail)
         } else {
             VStack(alignment: .leading, spacing: S.rowGap) {
                 let cores = data.processRows.first?.logicalCores ?? 0
-                Text(metric == .cpu ? "CPU순 · 막대는 전체 \(cores)코어 대비" : "SCAN은 CPU순 · \(metric.label) 정렬은 TRACE에 적용")
+                Text(metric == .cpu ? L10n.text("scan.scale", cores) : L10n.text("scan.order", metric.label))
                     .font(Theme.TypeRole.body.font)
                     .foregroundStyle(theme.detail)
                     .fixedSize(horizontal: false, vertical: true)
@@ -220,10 +220,10 @@ private struct ScanRow: View {
         .buttonStyle(.plain)
         .focusable().focusEffectDisabled().focused($focus, equals: id)
         .onKeyPress(keys: [.space, .return]) { _ in open(); return .handled }
-        .help("선택하면 TRACE에서 출처를 봅니다")
+        .help(L10n.text("scan.help"))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.accessibilityLabel)
-        .accessibilityHint("선택하면 출처 보기")
+        .accessibilityHint(L10n.text("scan.hint"))
         .accessibilityAddTraits(.isButton)
     }
 }

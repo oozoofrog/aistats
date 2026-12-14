@@ -527,13 +527,15 @@ final class AppModel {
 
     /// Runs the confirmed termination off the main thread and shows its result (ORP-035).
     func terminate(_ row: OrphanReport.Row) {
-        showTermination(.init(pid: row.pid, name: row.name, message: "SIGTERM을 보내는 중…", isError: false))
+        showTermination(.init(pid: row.pid, name: row.name, message: L10n.text("termination.sending"), isError: false))
+        let language = L10n.language
         registrationQueue.async { [weak self, termination] in
             let outcome = OrphanTermination.run(pid: row.pid, startToken: row.startToken, agent: row.agent, system: termination)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.orphanPoll.reset()
-                self.showTermination(.init(pid: row.pid, name: row.name, message: outcome.message, isError: outcome.isError))
+                let message = L10n.withLocale(language.rawValue) { outcome.message }
+                self.showTermination(.init(pid: row.pid, name: row.name, message: message, isError: outcome.isError))
             }
         }
     }
@@ -574,8 +576,12 @@ final class AppModel {
 
     func refreshLaunchAtLogin() {
         guard !screen.launchAtLogin.busy else { return }
+        let language = L10n.language
         loginItemQueue.async { [weak self, launchAtLogin] in
-            let next = LaunchAtLoginState.refreshed(from: launchAtLogin.status())
+            let status = launchAtLogin.status()
+            let next = L10n.withLocale(language.rawValue) {
+                LaunchAtLoginState.refreshed(from: status)
+            }
             DispatchQueue.main.async {
                 guard let self, !self.screen.launchAtLogin.busy, self.screen.launchAtLogin != next else { return }
                 self.screen.launchAtLogin = next
@@ -586,6 +592,7 @@ final class AppModel {
 
     func setLaunchAtLogin(_ enabled: Bool) {
         guard !screen.launchAtLogin.busy else { return }
+        let language = L10n.language
         screen.launchAtLogin.busy = true
         screen.launchAtLogin.message = nil
         screen.launchAtLogin.messageIsError = false
@@ -594,7 +601,9 @@ final class AppModel {
         loginItemQueue.async { [weak self, launchAtLogin] in
             let next: LaunchAtLoginState
             if launchAtLogin.status() == .unsupported {
-                next = .applied(requested: enabled, after: .unsupported, error: nil)
+                next = L10n.withLocale(language.rawValue) {
+                    .applied(requested: enabled, after: .unsupported, error: nil)
+                }
             } else {
                 var failure: Error?
                 do {
@@ -603,7 +612,10 @@ final class AppModel {
                     failure = error
                     LaunchAtLoginOperations.logFailure(error, enabled: enabled)
                 }
-                next = .applied(requested: enabled, after: launchAtLogin.status(), error: failure)
+                let finalStatus = launchAtLogin.status()
+                next = L10n.withLocale(language.rawValue) {
+                    .applied(requested: enabled, after: finalStatus, error: failure)
+                }
             }
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -624,7 +636,7 @@ final class AppModel {
         for t in targets {
             var row = screen.registrations[t] ?? AgentRow()
             if row.state != nil { row.busyGeneration += 1 }
-            row.operation = "확인 중…"
+            row.operation = L10n.text("agent.checking")
             screen.registrations[t] = row
             checking.insert(t)
             registrationQueue.async { [weak self, registration] in
@@ -685,16 +697,18 @@ final class AppModel {
         var row = screen.registrations[target] ?? AgentRow()
         if row.state != nil { row.busyGeneration += 1 }
         switch action {
-        case .connect: row.operation = "연결하는 중…"
-        case .disconnect: row.operation = "연결 해제 중…"
-        case .replace: row.operation = "덮어쓰는 중…"
+        case .connect: row.operation = L10n.text("agent.connecting")
+        case .disconnect: row.operation = L10n.text("agent.disconnecting")
+        case .replace: row.operation = L10n.text("agent.replacing")
         }
         row.message = nil
         row.messageDetail = nil
         screen.registrations[target] = row
         publishScreen()
+        let language = L10n.language
         registrationQueue.async { [weak self, registration] in
             let outcome = registration.perform(action, target)
+            let message = L10n.withLocale(language.rawValue) { Self.message(for: outcome) }
             DispatchQueue.main.async {
                 guard let self else { return }
                 var row = self.screen.registrations[target] ?? AgentRow()
@@ -704,7 +718,7 @@ final class AppModel {
                 row.cliPath = outcome.status.cliPath
                 row.fingerprint = outcome.status.entryFingerprint
                 row.messageIsError = !outcome.ok
-                row.message = Self.message(for: outcome)
+                row.message = message
                 row.messageDetail = outcome.ok ? nil : outcome.message
                 self.screen.registrations[target] = row
                 CyberSoundPlayer.shared.play(outcome.ok ? .success : .warning)
@@ -715,41 +729,41 @@ final class AppModel {
 
     nonisolated static func message(for o: RegistrationOutcome) -> String {
         guard o.ok else {
-            let backup = o.backup.map { " · 백업: \(($0 as NSString).abbreviatingWithTildeInPath)" } ?? ""
+            let backup = o.backup.map { L10n.text("agent.backup", ($0 as NSString).abbreviatingWithTildeInPath) } ?? ""
             // A change was attempted (a backup exists) or may have been: report the state read back afterwards,
             // not a guess like "left unchanged". The registrar's exact words are in the row's tooltip.
             if o.backup == nil {
                 switch o.status.state {
-                case .agentNotFound: return "\(o.target.displayName)을(를) 찾지 못했습니다"
-                case .nameConflict: return "다른 aistats 항목이 있어 바꾸지 않았습니다"
-                case .checkFailed: return "설정을 읽지 못해 바꾸지 않았습니다"
+                case .agentNotFound: return L10n.text("agent.missing", o.target.displayName)
+                case .nameConflict: return L10n.text("agent.conflict")
+                case .checkFailed: return L10n.text("agent.unreadable")
                 default: break
                 }
             }
-            return "실패 · 지금 상태: \(stateLabel(o.status.state))\(backup)"
+            return L10n.text("agent.failure", stateLabel(o.status.state), backup)
         }
-        let backup = o.backup.map { " · 백업: \(($0 as NSString).abbreviatingWithTildeInPath)" } ?? ""
+        let backup = o.backup.map { L10n.text("agent.backup", ($0 as NSString).abbreviatingWithTildeInPath) } ?? ""
         switch o.action {
         case "replaced":
-            return "덮어씀\(backup) · " + (o.target == .claudeDesktop ? "Claude Desktop을 다시 시작하세요" : "에이전트에서 새 세션을 시작하세요")
+            return L10n.text("agent.replaced", backup) + (o.target == .claudeDesktop ? L10n.text("agent.restart") : L10n.text("agent.newSession"))
         case "registered", "updated", "already_registered":
-            return o.target == .claudeDesktop ? "등록됨 · Claude Desktop을 다시 시작하세요" : "등록됨 · 에이전트에서 새 세션을 시작하세요"
+            return o.target == .claudeDesktop ? L10n.text("agent.registeredRestart") : L10n.text("agent.registeredSession")
         case "removed", "not_registered":
-            return o.target == .claudeDesktop ? "연결 해제됨 · Claude Desktop을 다시 시작하세요" : "연결 해제됨"
+            return o.target == .claudeDesktop ? L10n.text("agent.disconnectedRestart") : L10n.text("agent.disconnected")
         default:
             return o.message
         }
     }
 
-    /// Korean label for a registration state (the row's status text and failure summaries).
+    /// Localized label for a registration state (the row's status text and failure summaries).
     nonisolated static func stateLabel(_ state: RegistrationState) -> String {
         switch state {
-        case .notInstalled: return "연결 안 됨"
-        case .installed: return "등록됨"
-        case .pathUpdateNeeded: return "경로 바뀜"
-        case .nameConflict: return "다른 aistats 항목 있음"
-        case .checkFailed: return "확인 실패"
-        case .agentNotFound: return "설치 안 됨"
+        case .notInstalled: return L10n.text("agent.offline")
+        case .installed: return L10n.text("agent.registered")
+        case .pathUpdateNeeded: return L10n.text("agent.pathChanged")
+        case .nameConflict: return L10n.text("agent.otherEntry")
+        case .checkFailed: return L10n.text("agent.checkFailed")
+        case .agentNotFound: return L10n.text("agent.notInstalled")
         }
     }
 

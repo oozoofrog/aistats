@@ -54,6 +54,8 @@ struct CutawayReadings: Equatable {
 }
 
 struct OverlayPresentation: Equatable {
+    // Swiftal builds its scene on a separate queue, outside the caller's task-local scope.
+    let lockTitle = L10n.text("hud.lock")
     let style: OverlayStyle
     let formFactor: MacFormFactor
     let cutaway: CutawayReadings

@@ -35,10 +35,10 @@ struct ReplacementConsent: Consent {
     }
 
     var dialog: DialogContent {
-        DialogContent(title: "\(target.displayName)의 aistats 항목을 바꿀까요?", message: "이미 등록된 명령을 이 앱의 aistats로 덮어씁니다.",
-                      details: [.init(label: "현재 항목: ", value: summary), .init(label: "항목 지문: ", value: fingerprint)],
-                      note: "최종 확인에서 항목이 바뀐 것으로 확인되면 덮어쓰지 않습니다. 바꾸기 전 설정 파일은 AIStats 데이터 폴더(backups)에 백업합니다.",
-                      destructiveLabel: "덮어쓰기")
+        DialogContent(title: L10n.text("replace.title", target.displayName), message: L10n.text("replace.message"),
+                      details: [.init(label: L10n.text("replace.current"), value: summary), .init(label: L10n.text("replace.fingerprint"), value: fingerprint)],
+                      note: L10n.text("replace.note"),
+                      destructiveLabel: L10n.text("replace.confirm"))
     }
 
     var focus: FocusTarget { .agent(target) }
@@ -155,7 +155,7 @@ final class ConfirmationDialog: NSObject, NSWindowDelegate {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: S.xxs) {
                     Spacer()
-                    Button("취소", action: cancel)
+                    Button(L10n.text("action.cancel"), action: cancel)
                         .buttonStyle(PanelButtonStyle(focused: focus == .cancel))
                         .focusEffectDisabled()
                         .focused($focus, equals: .cancel)

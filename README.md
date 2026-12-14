@@ -4,7 +4,7 @@
 
 Free · MIT License · **100% local** (zero network calls, zero telemetry, zero cloud accounts) · Apple Silicon & Intel Universal (`macOS 14+`)
 
-> **Language note:** The CLI and MCP server (`aistats`) are 100% English. The menu bar app UI is currently Korean in `v0.7.0`; English and multilingual UI support is planned for an upcoming release.
+> **Languages (`v0.9.0`):** Full **English** and **Korean** app UI selected automatically from macOS system language settings (281 localized keys across SwiftUI, Metal HUD, and AppKit menus). The CLI and MCP server (`aistats`) are 100% English.
 
 <p align="center">
   <img src="docs/assets/aistats-demo.gif" alt="AIStats CRT power on/off, Mac internal hardware anatomy, and sequential CPU, GPU, MEM, DISK, and NET spark cascade" width="380">
@@ -21,22 +21,27 @@ aistats install claude-code   # or codex, antigravity, claude-desktop, cursor, a
 ```
 
 Or download the Apple-notarized Universal DMG directly:
-- **[Download AIStats-0.7.0-universal.dmg](https://github.com/oozoofrog/aistats/releases/download/v0.7.0/AIStats-0.7.0-universal.dmg)** (Developer ID signed + notarized + stapled)
+- **[Download AIStats-0.9.0-universal.dmg](https://github.com/oozoofrog/aistats/releases/download/v0.9.0/AIStats-0.9.0-universal.dmg)** (Developer ID signed + double-notarized + stapled)
 - **[Landing Page](https://oozoofrog.dev/aistats/)**
+- **[Swiftal Metal UI Engine](https://github.com/oozoofrog/Swiftal)** — open-source background-layout Metal UI DSL powering the HUD & charts
 - **[Glama MCP Directory](https://glama.ai/mcp/servers/oozoofrog/aistats)** — browse tools and quality score
 
 ## What makes AIStats different
 
 - **Real Mac internal hardware cutaway + deep non-root Apple Silicon sensors (`AIStatsMenu`):** Detects your Mac form factor (`Mac mini`, `Mac Studio`, `MacBook Pro`, `MacBook Air`, `iMac`, `Mac Pro`), visualizes **P-Core / E-Core CPU split**, **GPU + ANE (Neural Engine)**, **Unified Memory + MEM↔SSD Swap bus trace**, **NVMe SSD read/write MB/s**, **live AppleSMC Fan RPM, CPU/GPU/SSD temperatures (°C), System Power (W)**, and **active I/O port LEDs** alongside a 20-segment vertical Cyberpsychosis gauge with electric overload sparks.
-- **Liquid Glass X-Ray Overlay HUD (Kiroshi Corner Optic):** Floating always-on-top miniature transparent cutaway of your actual Mac powered by macOS 26+ native `NSGlassEffectView` (switchable between **X-Ray Card** and **Compact Strip**, with `NSVisualEffectView` fallback on macOS 14–15 and opaque high-contrast mode). Click-through by default with zero TCC permissions, 4-corner presets + unlocked drag-to-snap move mode, and pure fast-lane updates (0 fps at rest, zero process-table overhead).
+- **60Hz Liquid Glass X-Ray Overlay HUD (`Swiftal` Metal):** Floating always-on-top miniature transparent cutaway of your actual Mac powered by [Swiftal](https://github.com/oozoofrog/Swiftal) (background-layout Metal UI engine) and macOS 26+ native `NSGlassEffectView` (`NSVisualEffectView` fallback on macOS 14–15, plus opaque high-contrast mode). Visibility-gated 60Hz Metal animation (RPM-proportional fan blades, overheat sparks, CRT overdrive) and 1s fast-lane telemetry while visible, dropping to 0% CPU when hidden, occluded, or under Reduce Motion—with zero process-table overhead or TCC permissions.
 - **1px pixel-art Cyberpunk menu bar HUD:** Integer-grid bitmap glyphs, mini vertical strain gauge, and 5 toggleable metrics (`CPU`, `GPU`, `MEM`, `DISK`, `NET`; turning all 5 off switches to a live 16×16 Cyberdeck chip icon). Monochrome template in normal states; selective color break (cyan agent pulse, amber/crimson inverted alert badges with pixel sparks) on pressure or overload.
-- **Unified Kiroshi 3-tab Process module (`SCAN` / `TRACE` / `ORPHAN`):** Links `#1` CPU/MEM culprit processes directly to hardware overload badges (`⚡원인`), traces per-agent process trees in a single-axis vertical view with a Kiroshi node inspector and clamped `ThresholdStepper` alerts, and keeps orphaned background processes always visible in a dedicated danger card with safe SIGTERM confirmation.
-- **CRT power on/off & Lo-Fi Analog Synth × Cyberpunk SFX:** Interruptible CRT beam ignition/collapse transition (bypassed under macOS Reduce Motion) paired with zero-idle-CPU stereo procedural audio (4-pole ladder filter, detuned analog saw/sub, tape saturation, dark dub chamber; toggleable on/off).
+- **Unified Kiroshi 3-tab Process module (`SCAN` / `TRACE` / `ORPHAN`):** Links `#1` CPU/MEM culprit processes directly to hardware overload badges (`⚡ Culprit` / `⚡원인`), traces per-agent process trees in a single-axis vertical view with a Kiroshi node inspector and clamped `ThresholdStepper` alerts, and keeps orphaned background processes always visible in a dedicated danger card with safe SIGTERM confirmation.
+- **Full-panel GPU CRT shader, launch glitch & Lo-Fi Synth SFX:** Optional Sony PVM-style staggered RGB phosphor slot-mask CRT shader with interruptible beam ignition/collapse and launch tearing burst (bypassed under Reduce Motion), paired with zero-idle-CPU stereo procedural audio (4-pole ladder filter, detuned analog saw/sub, tape saturation, dark dub chamber; toggleable on/off).
 - **Smooth even at 100% CPU saturation:** Exposed panels hold a latency-critical activity lease, decouple fast `CPU/GPU/MEM/DISK/NET` telemetry (`.userInitiated`) from heavy process-table scans (`HighLoadPolicy` adaptive 2s/4s/6s backoff with single-flight coalescing), and automatically shed non-essential ambient loops (`grid`, `shimmer`, `chartScan`) at `>= 95%` CPU (with `88%` exit hysteresis) while keeping CRT transitions, overload sparks, and interactive controls responsive.
 - **MCP server built for agent token budgets (`aistats`):** Every MCP response stays under **4 KiB**, supports `since` delta cursors to avoid repeated payloads, tracks per-agent process trees and orphaned background processes, and replaces shell `sleep` loops with `wait_for`.
 
 <p align="center">
-  <img src="docs/assets/aistats-overlay.png" alt="AIStats Minimal Liquid Glass Overlay HUD states: Calm, Agent Active, Warning, Overdrive, Move Mode, and High Contrast" width="760">
+  <img src="docs/assets/aistats-panel-en.png" alt="AIStats English main panel with Mac mini M4 Pro hardware cutaway, live P/E-core telemetry, and Kiroshi process scanner" width="380">
+</p>
+
+<p align="center">
+  <img src="docs/assets/aistats-overlay-en.png" alt="AIStats Minimal Liquid Glass Overlay HUD states in English: X-Ray Card variants, Overdrive, Move Mode, High Contrast, and Compact Strip" width="760">
 </p>
 
 <p align="center">
@@ -69,7 +74,7 @@ Requires macOS 14 or later. Only the current user's processes are readable (othe
 
 ## Register with an agent
 
-From the menu bar panel, press **연결** (connect) next to the agent. Or from a terminal:
+From the menu bar panel, press **Connect** (**연결**) next to the agent. Or from a terminal:
 
 ```sh
 aistats status                    # registration state for every agent

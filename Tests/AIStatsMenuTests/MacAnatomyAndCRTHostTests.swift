@@ -45,7 +45,7 @@ struct MacAnatomyAndCRTHostTests {
         }
     }
 
-    @Test func inspectorIncludesOnlyMeasuredHardware() throws {
+    @Test(KoreanUI()) func inspectorIncludesOnlyMeasuredHardware() throws {
         var screen = try PanelFixtures.screen()
         screen.sample?.battery = nil
         let data = PanelData(screen)
@@ -70,7 +70,7 @@ struct MacAnatomyAndCRTHostTests {
         #expect(partial.inspectorLines(.gpu).isEmpty)
     }
 
-    @Test func telemetryAndStatusTitle() throws {
+    @Test(KoreanUI()) func telemetryAndStatusTitle() throws {
         var screen = try PanelFixtures.screen(warning: true, formFactor: .macStudio)
         let data = PanelData(screen)
         let gpu = try #require(data.metrics[.gpu])

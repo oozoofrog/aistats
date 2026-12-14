@@ -6,7 +6,7 @@ import StatsCore
 enum PanelFocus: Hashable {
     case row(AgentTarget)
     case action(AgentTarget, String)
-    /// The `종료…` action of one orphan row, by pid and Start Token.
+    /// The terminate action of one orphan row, by pid and Start Token.
     case orphan(Int32, String)
     /// One SCAN row of the process module, by pid and Start Token ("" when the sampler had none).
     case process(Int32, String)
@@ -19,7 +19,7 @@ enum PanelFocus: Hashable {
         switch target {
         case .agent(let agent):
             let row = screen.registrations[agent]
-            if case .nameConflict? = row?.state, row?.busy == false { return .action(agent, "덮어쓰기…") }
+            if case .nameConflict? = row?.state, row?.busy == false { return .action(agent, L10n.text("agent.replace")) }
             return .row(agent)
         case .orphan(let pid, let token):
             return screen.orphans?.processes.contains { $0.pid == pid && $0.startToken == token } == true ? .orphan(pid, token) : nil
@@ -109,11 +109,11 @@ final class PanelContent: ObservableObject {
                         boot: cells[.boot]!, decoration: decoration).equatable()
     }
 
-    /// A section heading: magenta latin instrument tag over the Korean title.
-    func heading(_ latin: String, _ korean: String) -> some View {
+    /// A section heading: magenta latin instrument tag over the localized title.
+    func heading(_ latin: String, _ title: String) -> some View {
         VStack(alignment: .leading, spacing: S.xxs) {
             instrument(latin, color: .magenta)
-            Text(korean).font(Theme.TypeRole.heading.font)
+            Text(title).font(Theme.TypeRole.heading.font)
                 .accessibilityAddTraits(.isHeader)
         }
     }
@@ -209,7 +209,7 @@ struct PanelView: View {
                 MacAnatomyView(data: data, selection: $selection.metric, focus: $focus, sparkCell: content.cells[.spark])
                 inspector(metric)
             } else {
-                Label("측정 중…", systemImage: "waveform.path")
+                Label(L10n.text("metric.loading"), systemImage: "waveform.path")
                     .font(Theme.TypeRole.body.font)
                     .foregroundStyle(content.theme.detail)
             }
@@ -238,7 +238,7 @@ struct PanelView: View {
                 .padding(.vertical, S.sm)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background { Chamfer(cut: S.cardChamfer).fill(Ink.yellow.color) }
-            heading("// SYSTEM", "시스템")
+            heading("// SYSTEM", L10n.text("section.system"))
         }
         .padding(.horizontal, S.panelInset)
     }
@@ -318,7 +318,7 @@ struct PanelView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if login.offerSettings {
-                    KeyButton(title: "로그인 항목 설정 열기", action: content.openLoginItemsSettings)
+                    KeyButton(title: L10n.text("login.settings"), action: content.openLoginItemsSettings)
                 }
             }
         }
@@ -332,7 +332,7 @@ struct PanelView: View {
             HStack(spacing: S.xs) {
                 Image(systemName: selection.showMenuBarOptions ? "chevron.down" : "chevron.right")
                     .accessibilityHidden(true)
-                Text("메뉴 막대").fixedSize()
+                Text(L10n.text("settings.menu")).fixedSize()
                 Spacer(minLength: S.xs)
                 detail(options.summaryText).multilineTextAlignment(.trailing)
                 Image(systemName: screen.soundEnabled ? "speaker.wave.2" : "speaker.slash")
@@ -343,8 +343,8 @@ struct PanelView: View {
         }
         .buttonStyle(PanelButtonStyle(focused: focus == .menuBarToggle))
         .focusable().focusEffectDisabled().focused($focus, equals: .menuBarToggle)
-        .accessibilityLabel("메뉴 막대")
-        .accessibilityValue(options.summaryText + (screen.soundEnabled ? ", 사운드 켜짐" : ", 사운드 꺼짐") + (selection.showMenuBarOptions ? ", 펼쳐짐" : ", 접힘"))
+        .accessibilityLabel(L10n.text("settings.menu"))
+        .accessibilityValue(options.summaryText + (screen.soundEnabled ? L10n.text("settings.soundOn") : L10n.text("settings.soundOff")) + (selection.showMenuBarOptions ? L10n.text("control.expanded") : L10n.text("control.collapsed")))
         .accessibilityIdentifier("aistats.menuBarToggle")
 
         if selection.showMenuBarOptions {
@@ -359,33 +359,33 @@ struct PanelView: View {
             }
             let overlay = screen.overlayOptions
             HStack {
-                KeyToggle(title: "오버레이 HUD", isOn: Binding(get: { overlay.isEnabled }, set: { enabled in
+                KeyToggle(title: L10n.text("settings.hud"), isOn: Binding(get: { overlay.isEnabled }, set: { enabled in
                     var next = overlay
                     next.isEnabled = enabled
                     content.setOverlayOptions(next)
                 }))
                 if overlay.isEnabled {
-                    KeyToggle(title: "위치 이동", isOn: Binding(
+                    KeyToggle(title: L10n.text("settings.move"), isOn: Binding(
                         get: { screen.overlayUnlocked }, set: { _ in content.toggleOverlayMoveMode() }
                     ))
                 }
             }
             if overlay.isEnabled {
-                KeyChoice(label: "오버레이 형태", options: OverlayStyle.allCases.map { ($0, $0.label) },
+                KeyChoice(label: L10n.text("settings.style"), options: OverlayStyle.allCases.map { ($0, $0.label) },
                           selection: Binding(get: { overlay.style }, set: { style in
                               var next = overlay
                               next.style = style
                               content.setOverlayOptions(next)
                           }), arrangement: .stretch)
-                KeyChoice(label: "오버레이 위치", options: OverlayCorner.allCases.map { (Optional($0), $0.label) },
+                KeyChoice(label: L10n.text("settings.corner"), options: OverlayCorner.allCases.map { (Optional($0), $0.label) },
                           selection: Binding(get: { overlay.preset }, set: { corner in
                               if let corner { content.setOverlayOptions(overlay.pinned(to: corner)) }
-                          }), arrangement: .stretch, help: { $0?.fullLabel ?? "" })
+                          }), arrangement: L10n.language == .en ? .wrap : .stretch, help: { $0?.fullLabel ?? "" })
             }
             HStack {
-                KeyToggle(title: "사운드 효과", isOn: Binding(get: { screen.soundEnabled }, set: content.setSoundEnabled))
+                KeyToggle(title: L10n.text("settings.sound"), isOn: Binding(get: { screen.soundEnabled }, set: content.setSoundEnabled))
                     .accessibilityIdentifier("aistats.soundEffects")
-                KeyToggle(title: "브라운관 효과", isOn: Binding(get: { screen.crtEffectEnabled }, set: content.setCRTEffectEnabled))
+                KeyToggle(title: L10n.text("settings.crt"), isOn: Binding(get: { screen.crtEffectEnabled }, set: content.setCRTEffectEnabled))
                     .accessibilityIdentifier("aistats.crtEffect")
             }
         }
@@ -393,18 +393,18 @@ struct PanelView: View {
 
     private func launchAtLoginToggle(_ login: LaunchAtLoginState) -> some View {
         KeyToggle(
-            title: "로그인 시 자동 실행",
+            title: L10n.text("settings.login"),
             isOn: Binding(get: { login.isEnabled }, set: content.setLaunchAtLogin),
             disabled: login.busy
         )
         .accessibilityIdentifier("aistats.launchAtLogin")
-        .help("Mac에 로그인할 때 AIStats를 자동으로 실행합니다.")
+        .help(L10n.text("login.help"))
     }
 
     private var quitButton: some View {
         Button { NSApp.terminate(nil) } label: {
             HStack(spacing: S.iconGap) {
-                Text("종료")
+                Text(L10n.text("action.quit"))
                 Text("⌘Q").font(Theme.TypeRole.data.font).accessibilityHidden(true)
             }
         }
@@ -414,7 +414,7 @@ struct PanelView: View {
         .keyboardShortcut("q")
     }
 
-    private func heading(_ latin: String, _ korean: String) -> some View { content.heading(latin, korean) }
+    private func heading(_ latin: String, _ title: String) -> some View { content.heading(latin, title) }
 
     private func instrument(_ title: String, role: Theme.TypeRole = .instrument, color: Ink = .muted) -> some View {
         content.instrument(title, role: role, color: color)
@@ -441,7 +441,7 @@ struct PanelView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("경고")
+        .accessibilityLabel(L10n.text("fault.warning"))
     }
 
     private func inspector(_ metric: MetricDisplay) -> some View {
@@ -455,7 +455,7 @@ struct PanelView: View {
                 Spacer(minLength: 0)
                 Text(verbatim: context).font(Theme.TypeRole.data.font)
                     .foregroundStyle(content.theme.detail)
-                    .lineLimit(1).truncationMode(.middle)
+                    .lineLimit(1).minimumScaleFactor(L10n.language == .en ? 0.8 : 1).truncationMode(.middle)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: S.md) {
@@ -502,13 +502,13 @@ struct PanelView: View {
             }
             .frame(height: S.plotHeight)
             HStack {
-                detail("이전")
+                detail(L10n.text("chart.start"))
                 Spacer()
-                detail("최신")
+                detail(L10n.text("chart.now"))
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(gpu ? "최근 2분 GPU 사용률" : "최근 2분 CPU 사용률")
+        .accessibilityLabel(gpu ? L10n.text("chart.gpu") : L10n.text("chart.cpu"))
     }
 
     private func detail(_ value: String) -> some View {
@@ -526,9 +526,9 @@ struct PanelView: View {
     private var agents: some View {
         VStack(alignment: .leading, spacing: S.rowGap) {
             HStack(alignment: .bottom, spacing: S.md) {
-                heading("// AGENTS", "에이전트").layoutPriority(1)
+                heading("// AGENTS", L10n.text("section.agents")).layoutPriority(1)
                 Spacer(minLength: 0)
-                detail(screen.agents.isEmpty ? "실행 중인 세션 없음" : "세션 \(screen.agents.count)개 사용 중")
+                detail(screen.agents.isEmpty ? L10n.text("agent.idle") : L10n.text("agent.active", screen.agents.count))
             }
             VStack(alignment: .leading, spacing: S.rowGap) {
                 ForEach(AgentTarget.allCases, id: \.self) { target in
@@ -546,34 +546,28 @@ struct PanelView: View {
     private var clients: some View {
         let others = screen.otherClients
         return VStack(alignment: .leading, spacing: S.rowGap) {
-            heading("// CLIENTS", "다른 클라이언트")
+            heading("// CLIENTS", L10n.text("section.clients"))
             ForEach(others.prefix(4), id: \.name) { client in
                 HStack(spacing: S.iconGap) {
                     Glyph(symbol: "diamond.fill", color: .green)
                     Text(client.name).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    detail("세션 \(client.count)개")
+                    detail(L10n.text("client.sessions", client.count))
                 }
                 .accessibilityElement(children: .combine)
             }
-            if others.count > 4 { detail("외 \(others.count - 4)개 클라이언트") }
+            if others.count > 4 { detail(L10n.text("client.more", others.count - 4)) }
         }
         .font(Theme.TypeRole.body.font)
     }
 
-    private static let callTime: DateFormatter = {
-        let format = DateFormatter()
-        format.dateStyle = .none
-        format.timeStyle = .medium
-        return format
-    }()
-
     private var calls: some View {
         VStack(alignment: .leading, spacing: S.rowGap) {
-            heading("// CALLS", "최근 호출")
+            heading("// CALLS", L10n.text("section.calls"))
             ForEach(screen.recentCalls) { call in
                 HStack(alignment: .firstTextBaseline, spacing: S.iconGap) {
-                    Text(Self.callTime.string(from: call.date)).font(Theme.TypeRole.data.font)
+                    Text(call.date.formatted(Date.FormatStyle(date: .omitted, time: .standard, locale: L10n.locale)))
+                        .font(Theme.TypeRole.data.font)
                         .foregroundStyle(content.theme.detail)
                     Text(call.agent).foregroundStyle(Ink.magenta.color)
                         .fixedSize(horizontal: false, vertical: true)
@@ -589,7 +583,7 @@ struct PanelView: View {
     private func recording(_ error: String) -> some View {
         HStack(alignment: .top, spacing: S.iconGap) {
             Glyph(symbol: "exclamationmark.triangle", color: .amber, size: S.warningGlyph)
-            Text("기록을 저장하지 못해 에이전트가 최근 추이를 볼 수 없습니다: \(error)")
+            Text(L10n.text("calls.error", error))
                 .font(Theme.TypeRole.body.font)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -599,30 +593,33 @@ struct PanelView: View {
     static func toolLabel(_ call: ActivityStore.Call) -> String {
         let detail = call.detail ?? ""
         switch call.tool {
-        case "get_system_stats": return "현재 상태"
+        case "get_system_stats": return L10n.text("calls.stats")
         case "get_top_processes":
             let parts = detail.split(separator: " ")
-            let by = parts.first == "memory" ? "메모리" : "CPU"
-            return "프로세스 \(parts.count > 1 ? parts[1] : "")개 · \(by)순"
-        case "get_stats_history": return "추이 \(detail.replacingOccurrences(of: "m", with: "분"))"
-        case "diagnose_system": return detail == "heavy_work" ? "작업 전 점검" : "느려짐 진단"
-        case "find_processes": return "프로세스 찾기"
+            let by = parts.first == "memory" ? L10n.text("metric.memory") : "CPU"
+            guard parts.count > 1 else { return L10n.text("calls.topDefault", by) }
+            return L10n.text("calls.top", parts[1], by)
+        case "get_stats_history":
+            let range = detail.replacingOccurrences(of: "m", with: L10n.text("time.minuteUnit"))
+            return L10n.text("calls.history", range)
+        case "diagnose_system": return detail == "heavy_work" ? L10n.text("calls.preflight") : L10n.text("calls.diagnose")
+        case "find_processes": return L10n.text("calls.find")
         case "track_processes":
-            if detail.hasPrefix("start") { return "프로세스 추적 시작" }
+            if detail.hasPrefix("start") { return L10n.text("calls.start") }
             switch detail {
-            case "status": return "추적 결과 조회"
-            case "stop": return "추적 중지"
-            case "list": return "추적 목록"
-            default: return "프로세스 추적"
+            case "status": return L10n.text("calls.status")
+            case "stop": return L10n.text("calls.stop")
+            case "list": return L10n.text("calls.list")
+            default: return L10n.text("calls.track")
             }
         case "wait_for":
             switch detail {
-            case "cpu_idle": return "조용해질 때까지 대기"
-            case "process_exit": return "프로세스 종료 대기"
-            case "memory_pressure_normal": return "메모리 압박 해소 대기"
-            default: return "대기"
+            case "cpu_idle": return L10n.text("calls.idle")
+            case "process_exit": return L10n.text("calls.exit")
+            case "memory_pressure_normal": return L10n.text("calls.memory")
+            default: return L10n.text("calls.wait")
             }
-        case "get_environment": return "환경 정보"
+        case "get_environment": return L10n.text("calls.environment")
         default: return call.tool
         }
     }
@@ -805,12 +802,12 @@ private struct AgentRowView: View {
     @Environment(\.panelTheme) private var theme
 
     private var stateHelp: String {
-        [row.state?.detail, row.cliPath.map { "확인에 쓴 명령: \($0)" }].compactMap { $0 }.joined(separator: "\n")
+        [row.state?.detail, row.cliPath.map { L10n.text("agent.command", $0) }].compactMap { $0 }.joined(separator: "\n")
     }
 
     private var state: String {
-        guard let state = row.state else { return "확인 중…" }
-        return AppModel.stateLabel(state) + (sessions > 0 ? " · 세션 \(sessions)개" : "")
+        guard let state = row.state else { return L10n.text("agent.checking") }
+        return AppModel.stateLabel(state) + (sessions > 0 ? L10n.text("agent.sessions", sessions) : "")
     }
 
     var body: some View {
@@ -896,20 +893,20 @@ private struct AgentRowView: View {
         if !row.busy {
             switch row.state {
             case .notInstalled?:
-                button("연결", kind: .primary) { content.perform(.connect, target) }
+                button(L10n.text("agent.connect"), kind: .primary) { content.perform(.connect, target) }
             case .installed?:
-                button("연결 해제", kind: .destructive) { content.perform(.disconnect, target) }
+                button(L10n.text("agent.disconnect"), kind: .destructive) { content.perform(.disconnect, target) }
             case .pathUpdateNeeded?:
                 HStack(spacing: S.xxs) {
-                    button("다시 연결", kind: .primary, help: "등록된 경로가 이 앱의 aistats와 다릅니다") {
+                    button(L10n.text("agent.reconnect"), kind: .primary, help: L10n.text("agent.pathHelp")) {
                         content.perform(.connect, target)
                     }
-                    button("연결 해제", kind: .destructive) { content.perform(.disconnect, target) }
+                    button(L10n.text("agent.disconnect"), kind: .destructive) { content.perform(.disconnect, target) }
                 }
             case .checkFailed?:
-                button("다시 확인", action: content.refreshRegistrations)
+                button(L10n.text("agent.retry"), action: content.refreshRegistrations)
             case .nameConflict?:
-                button("덮어쓰기…", help: "이미 등록된 다른 aistats 명령을 이 앱의 것으로 바꿉니다(백업을 남김)") {
+                button(L10n.text("agent.replace"), help: L10n.text("agent.replaceHelp")) {
                     content.confirm(target)
                 }
             default: EmptyView()

@@ -5,7 +5,7 @@ import Testing
 @testable import AIStatsMenu
 
 struct MenuBarPresentationTests {
-    @Test func preferencesRoundTripAndLegacyDecoding() throws {
+    @Test(KoreanUI()) func preferencesRoundTripAndLegacyDecoding() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -123,7 +123,7 @@ struct MenuBarPresentationTests {
         }
     }
 
-    @Test func semanticReadingsAndHiddenAlertSurfacing() throws {
+    @Test(KoreanUI()) func semanticReadingsAndHiddenAlertSurfacing() throws {
         var sample = try #require(PanelFixtures.screen().sample)
         let status = StatusPresentation(
             sample: sample,

@@ -38,7 +38,7 @@ func verifyPanelFonts() -> Int32 {
         print("\(face.rawValue): \(fonts.urls[face]?.path ?? "missing"), runs \(actual.names)")
         passed = passed && fonts.names[face] == face.rawValue && actual.names == [face.rawValue] && !actual.glyphs.contains(0)
     }
-    let mixture = runs("메모리 10% / 88% · 배터리 09%", font: Theme.TypeRole.data.nsFont)
+    let mixture = runs(L10n.withLocale("ko") { L10n.text("fixture.fonts") }, font: Theme.TypeRole.data.nsFont)
     let advances = Set(mixture.digits)
     let readable = !mixture.glyphs.isEmpty && !mixture.glyphs.contains(0) && mixture.digits.count == 6 && advances.count == 1
     print("Mixed fixture: \(mixture.names), missing glyphs \(mixture.glyphs.filter { $0 == 0 }.count), digit advances \(advances.sorted())")

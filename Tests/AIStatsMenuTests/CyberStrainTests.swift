@@ -9,7 +9,7 @@ struct CyberStrainTests {
 
     // MARK: Strain model
 
-    @Test func normalTelemetryHasNoFaultsAndAMeasuredScore() throws {
+    @Test(KoreanUI()) func normalTelemetryHasNoFaultsAndAMeasuredScore() throws {
         let screen = try PanelFixtures.screen()
         let sample = try #require(screen.sample)
         let strain = SystemStrain(sample)
@@ -46,7 +46,7 @@ struct CyberStrainTests {
         #expect(ProcessHeat.fault(cpuPercent: nil, memoryBytes: nil, strain: calm, rank: 0) == .none)
     }
 
-    @Test func onlyTheTopRowOfACriticalSlotIsTheCulprit() throws {
+    @Test(KoreanUI()) func onlyTheTopRowOfACriticalSlotIsTheCulprit() throws {
         let strain = PanelData(try PanelFixtures.cyberpsychosisScreen()).strain
         #expect(strain.fault(.cpu) == .critical && strain.fault(.memory) == .critical)
         #expect(ProcessHeat.fault(cpuPercent: 3, memoryBytes: 0, strain: strain, rank: 0) == .critical)
@@ -69,7 +69,7 @@ struct CyberStrainTests {
         #expect(HeatBar.fill(.nan, slot: 0, of: 8) == 0)
     }
 
-    @Test func cyberpsychosisFixtureFaultsEveryStressedComponent() throws {
+    @Test(KoreanUI()) func cyberpsychosisFixtureFaultsEveryStressedComponent() throws {
         let data = PanelData(try PanelFixtures.cyberpsychosisScreen())
         let strain = data.strain
         #expect(!strain.faults.isEmpty)

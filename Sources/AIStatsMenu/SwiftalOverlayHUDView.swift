@@ -17,12 +17,13 @@ struct SwiftalOverlayState: Sendable {
     let presentation: OverlayPresentation
     let theme: Theme
     let unlocked: Bool
+    var availableWidth: CGFloat?
     var fanAngle: Double? = nil
     var sparkPhaseOverride: Double? = nil
 
     var viewport: Size2D {
         let size = presentation.estimatedSize(unlocked: unlocked)
-        return Size2D(width: Float(size.width), height: Float(size.height))
+        return Size2D(width: Float(availableWidth ?? size.width), height: Float(size.height))
     }
 }
 
@@ -70,7 +71,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
             }
             if state.unlocked {
                 Button(action: onLock) {
-                    Text("고정").font(FontSpec(size: 11, weight: .bold))
+                    Text(p.lockTitle).font(FontSpec(size: 11, weight: .bold))
                         .foregroundColor(Ink.yellow.rgba)
                         .frame(width: 40, height: 26)
                         .background(Ink.yellow.rgba.opacity(0.12), cornerRadius: 13)
@@ -119,7 +120,8 @@ struct SwiftalOverlayHUDView: SwiftalView {
                       FontSpec(family: "Orbitron-Bold", size: 11), Ink.cyan.rgba)
             return
         }
-        let w = xray ? (right - start) / CGFloat(p.cells.count) : p.cellWidth
+        let reserved = xray ? 0 : controls + badgeWidth
+        let w = (right - reserved - start) / CGFloat(p.cells.count)
         for (index, cell) in p.cells.enumerated() {
             let left = start + CGFloat(index) * w
             let ink: Ink = cell.fault == .critical ? .danger : cell.fault == .warning ? .amber : .cyan
@@ -134,7 +136,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
             let fit = Float(w - 2) / (0.6 * Float(max(1, value.count)))
             out.label(value, Rect2D(left, y - 6, w, 19), FontSpec(family: "JetBrainsMono-Bold", size: min(size, fit)),
                       cell.fault == .none ? Ink.text.rgba : ink.rgba)
-            let bar: CGFloat = xray ? 34 : 40
+            let bar = min(xray ? 34 : 40, w - 2)
             let pitch = (bar + 2) / 5
             for i in 0..<5 {
                 let slot = Rect2D(left + (w - bar) / 2 + CGFloat(i) * pitch, y + 14, pitch - 2, 3)

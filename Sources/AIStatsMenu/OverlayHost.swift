@@ -114,7 +114,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         panel.isMovableByWindowBackground = interactive
         panel.setAccessibilityElement(interactive)
         panel.setAccessibilityIdentifier(interactive ? "aistats.overlay" : nil)
-        panel.setAccessibilityLabel(interactive ? "AIStats 오버레이 HUD" : nil)
+        panel.setAccessibilityLabel(interactive ? L10n.text("hud.label") : nil)
         hostingView?.setAccessibilityElement(interactive)
     }
 
@@ -235,6 +235,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         }
         let sparkPhase: Double? = presentation.sparkPhase == nil ? nil : (now / Motion.spark).truncatingRemainder(dividingBy: 1)
         signal.value = SwiftalOverlayState(presentation: presentation, theme: theme, unlocked: unlocked,
+                                           availableWidth: panel.frame.width,
                                            fanAngle: theme.options.reduceMotion ? nil : fanAngle,
                                            sparkPhaseOverride: sparkPhase)
         screenDriver.spark()
@@ -246,6 +247,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         let sparkOverride: Double? = (!theme.options.reduceMotion && next.sparkPhase != nil)
             ? (ProcessInfo.processInfo.systemUptime / Motion.spark).truncatingRemainder(dividingBy: 1) : nil
         let state = SwiftalOverlayState(presentation: next, theme: theme, unlocked: unlocked,
+                                        availableWidth: panel.frame.width,
                                         fanAngle: theme.options.reduceMotion ? nil : fanAngle,
                                         sparkPhaseOverride: sparkOverride)
         if let signal {

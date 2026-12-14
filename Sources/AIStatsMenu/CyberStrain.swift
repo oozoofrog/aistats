@@ -10,9 +10,9 @@ enum ComponentFault: Int, Comparable, CaseIterable {
 
     var label: String {
         switch self {
-        case .none: return "정상"
-        case .warning: return "경고"
-        case .critical: return "심각"
+        case .none: return L10n.text("fault.normal")
+        case .warning: return L10n.text("fault.warning")
+        case .critical: return L10n.text("fault.critical")
         }
     }
 
@@ -40,9 +40,9 @@ enum StrainTier: Int, Comparable {
 
     var label: String {
         switch self {
-        case .nominal: return "정상"
-        case .elevated: return "주의"
-        case .cyberpsychosis: return "과부하 구역"
+        case .nominal: return L10n.text("fault.normal")
+        case .elevated: return L10n.text("fault.warn")
+        case .cyberpsychosis: return L10n.text("strain.overload")
         }
     }
 
@@ -107,35 +107,35 @@ struct SystemStrain: Equatable {
         if s.isAvailable("cpu") {
             loads.append(s.cpu.usagePercent)
             let fault = usage(s.cpu.usagePercent)
-            if fault != .none { causes.append(Cause(metric: .cpu, fault: fault, text: "CPU 사용률 \(Format.percent(s.cpu.usagePercent))")) }
+            if fault != .none { causes.append(Cause(metric: .cpu, fault: fault, text: L10n.text("strain.cpu", Format.percent(s.cpu.usagePercent)))) }
         }
         switch s.thermalState {
-        case "critical": causes.append(Cause(metric: .cpu, fault: .critical, text: "발열 위험 · 성능 제한"))
-        case "serious": causes.append(Cause(metric: .cpu, fault: .warning, text: "발열 높음 · 성능 제한"))
+        case "critical": causes.append(Cause(metric: .cpu, fault: .critical, text: L10n.text("strain.criticalHeat")))
+        case "serious": causes.append(Cause(metric: .cpu, fault: .warning, text: L10n.text("strain.highHeat")))
         default: break
         }
         if let gpu = s.gpu, s.isAvailable("gpu") {
             loads.append(gpu.usagePercent)
             let fault = usage(gpu.usagePercent)
-            if fault != .none { causes.append(Cause(metric: .gpu, fault: fault, text: "GPU 사용률 \(Format.percent(gpu.usagePercent))")) }
+            if fault != .none { causes.append(Cause(metric: .gpu, fault: fault, text: L10n.text("strain.gpu", Format.percent(gpu.usagePercent)))) }
         }
         if s.isAvailable("memory"), s.memory.totalBytes > 0 { loads.append(s.memory.usedPercent) }
         if s.isAvailable("memoryPressure") {
             switch s.memory.pressure {
-            case "critical": causes.append(Cause(metric: .memory, fault: .critical, text: "메모리 압박 심각"))
-            case "warning": causes.append(Cause(metric: .memory, fault: .warning, text: "메모리 압박 경고"))
+            case "critical": causes.append(Cause(metric: .memory, fault: .critical, text: L10n.text("strain.criticalMemory")))
+            case "warning": causes.append(Cause(metric: .memory, fault: .warning, text: L10n.text("strain.memoryWarning")))
             default: break
             }
         }
         if let disk = s.disk, s.isAvailable("disk"), disk.totalBytes > 0, disk.availableBytes < Self.lowDiskBytes {
             let fault: ComponentFault = disk.availableBytes < Self.criticalDiskBytes ? .critical : .warning
-            causes.append(Cause(metric: .disk, fault: fault, text: "디스크 여유 \(Format.bytes(disk.availableBytes))"))
+            causes.append(Cause(metric: .disk, fault: fault, text: L10n.text("strain.disk", Format.bytes(disk.availableBytes))))
         }
         if s.isAvailable("network") {
             let totalRate = max(0, s.network.receivedBytesPerSecond) + max(0, s.network.sentBytesPerSecond)
             if totalRate >= Self.busyNetworkBytesPerSecond {
                 let fault: ComponentFault = totalRate >= Self.saturatedNetworkBytesPerSecond ? .critical : .warning
-                causes.append(Cause(metric: .network, fault: fault, text: "네트워크 대역폭 \(Format.rate(totalRate))"))
+                causes.append(Cause(metric: .network, fault: fault, text: L10n.text("strain.network", Format.rate(totalRate))))
             }
         }
 
@@ -156,22 +156,22 @@ struct SystemStrain: Equatable {
 
     /// Tooltip text. Every line is a measured reading.
     var helpText: String {
-        var lines = ["시스템 부하 \(score) · \(tier.label)"]
-        if let load { lines.append("CPU·GPU·메모리 평균 사용률 \(load)%") }
+        var lines = [L10n.text("strain.score", score, tier.label)]
+        if let load { lines.append(L10n.text("strain.average", load)) }
         if causes.isEmpty {
-            lines.append("이상 부품 없음")
+            lines.append(L10n.text("strain.healthy"))
         } else {
-            lines.append("과부하 원인:")
+            lines.append(L10n.text("strain.causes"))
             lines += causes.map { "· \($0.text) (\($0.fault.label))" }
         }
-        lines.append("80 이상은 과부하 구역입니다.")
+        lines.append(L10n.text("strain.threshold"))
         return lines.joined(separator: "\n")
     }
 
     var accessibilityLabel: String {
-        var parts = ["시스템 부하 게이지", "\(score)", tier.label]
-        if let load { parts.append("평균 사용률 \(load)퍼센트") }
-        parts.append(causes.isEmpty ? "이상 부품 없음" : "원인: " + causes.map(\.text).joined(separator: ", "))
+        var parts = [L10n.text("strain.gauge"), "\(score)", tier.label]
+        if let load { parts.append(L10n.text("strain.averageSpoken", load)) }
+        parts.append(causes.isEmpty ? L10n.text("strain.healthy") : L10n.text("strain.cause") + causes.map(\.text).joined(separator: ", "))
         return parts.joined(separator: ", ")
     }
 }
@@ -227,8 +227,8 @@ enum ProcessHeat {
     static func tagText(_ fault: ComponentFault) -> String? {
         switch fault {
         case .none: return nil
-        case .warning: return "주의"
-        case .critical: return "원인"
+        case .warning: return L10n.text("fault.warn")
+        case .critical: return L10n.text("fault.culprit")
         }
     }
 }

@@ -296,11 +296,25 @@ struct PanelFonts {
         self.names = names
     }
 
+    private final class BundleAnchor {}
+
     static func resourceBundle() -> Bundle? {
-        let locations = [Bundle.main.resourceURL, Bundle.main.executableURL?.deletingLastPathComponent()]
+        #if SWIFT_PACKAGE
+        // SwiftPM resolves both the CLI and Contents/Resources in a packaged app.
+        // Older test runners put the bundle beside the xctest instead.
+        let host = Bundle(for: BundleAnchor.self).bundleURL
+        if host.pathExtension == "xctest",
+           let sibling = Bundle(url: host.deletingLastPathComponent().appendingPathComponent(bundleName)) {
+            return sibling
+        }
+        return Bundle.module
+        #else
+        let locations = [Bundle.main.resourceURL, Bundle.main.executableURL?.deletingLastPathComponent(),
+                         Bundle(for: BundleAnchor.self).bundleURL.deletingLastPathComponent()]
         for directory in locations.compactMap({ $0 }) {
             if let bundle = Bundle(url: directory.appendingPathComponent(bundleName)) { return bundle }
         }
         return nil
+        #endif
     }
 }

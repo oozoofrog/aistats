@@ -146,7 +146,7 @@ import Testing
     second.pause(closing: true)
 }
 
-@Test func warningAndUnavailableFixturesPreserveTextAndOrder() throws {
+@Test(KoreanUI()) func warningAndUnavailableFixturesPreserveTextAndOrder() throws {
     var fixture = try PanelFixtures.screen(warning: true)
     fixture.sample?.unavailable = ["cpu", "memory", "network"]
     let data = PanelData(fixture)
@@ -175,7 +175,7 @@ import Testing
     #expect(PanelData(fixture).warnings.isEmpty)
 }
 
-@Test func menuGlyphDescriptionsUseTheSpecifiedOrder() {
+@Test(KoreanUI()) func menuGlyphDescriptionsUseTheSpecifiedOrder() {
     #expect(StatusGlyphs(activity: false, warning: false).descriptions.isEmpty)
     #expect(StatusGlyphs(activity: true, warning: false).descriptions == ["에이전트가 조회 중"])
     #expect(StatusGlyphs(activity: false, warning: true).descriptions == ["시스템 경고"])
@@ -227,12 +227,12 @@ import Testing
     #expect(ratio(.muted, .surface) >= 3)
 }
 
-@Test(arguments: [
+@Test(KoreanUI(), arguments: [
     ("get_system_stats", nil, "현재 상태"),
     ("get_top_processes", "memory 5", "프로세스 5개 · 메모리순"),
-    ("get_top_processes", "memory", "프로세스 개 · 메모리순"),
+    ("get_top_processes", "memory", "상위 프로세스 · 메모리순"),
     ("get_top_processes", "cpu 3", "프로세스 3개 · CPU순"),
-    ("get_top_processes", nil, "프로세스 개 · CPU순"),
+    ("get_top_processes", nil, "상위 프로세스 · CPU순"),
     ("get_stats_history", "5m", "추이 5분"),
     ("get_stats_history", "1m 2m M", "추이 1분 2분 M"),
     ("get_stats_history", nil, "추이 "),
@@ -244,7 +244,7 @@ import Testing
     ("track_processes", "stop", "추적 중지"),
     ("track_processes", "list", "추적 목록"),
     ("track_processes", nil, "프로세스 추적"),
-    ("wait_for", "cpu_idle", "조용해질 때까지 대기"),
+    ("wait_for", "cpu_idle", "CPU 유휴 상태 대기"),
     ("wait_for", "process_exit", "프로세스 종료 대기"),
     ("wait_for", "memory_pressure_normal", "메모리 압박 해소 대기"),
     ("wait_for", nil, "대기"),

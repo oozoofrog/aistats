@@ -19,7 +19,7 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     try #require(condition())
 }
 
-@Test func launchAtLoginStateRefreshMapsAllStatuses() {
+@Test(KoreanUI()) func launchAtLoginStateRefreshMapsAllStatuses() {
     let enabled = LaunchAtLoginState.refreshed(from: .enabled)
     #expect(enabled.isEnabled)
     #expect(enabled.message == nil && !enabled.offerSettings && !enabled.messageIsError)
@@ -39,7 +39,7 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     #expect(!unsupported.isEnabled && unsupported.message == nil && !unsupported.offerSettings)
 }
 
-@Test func launchAtLoginStateAppliedHandlesSuccessApprovalAndErrors() {
+@Test(KoreanUI()) func launchAtLoginStateAppliedHandlesSuccessApprovalAndErrors() {
     struct FakeError: Error {}
 
     let turnedOn = LaunchAtLoginState.applied(requested: true, after: .enabled, error: nil)
@@ -130,7 +130,7 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     #expect(host.appliedData?.screen.launchAtLogin.offerSettings == false)
 }
 
-@Test @MainActor func unsupportedEnvironmentSkipsServiceMutation() async throws {
+@Test(KoreanUI()) @MainActor func unsupportedEnvironmentSkipsServiceMutation() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let calls = OSAllocatedUnfairLock(initialState: 0)

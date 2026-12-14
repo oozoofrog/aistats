@@ -49,7 +49,7 @@ enum PanelFixtures {
           "battery": {"percent": 82,"isCharging": false,"powerSource": "Battery Power"},
           "uptimeSeconds": 5000,"thermalState": "\(warning ? "serious" : "nominal")",
           "topProcesses": [
-            {"pid": 1, "name": "프로세스 이름이 긴 Fixture", "cpuPercent": 132.5, "memoryBytes": 976000000},
+            {"pid": 1, "name": "\(L10n.text("fixture.process"))", "cpuPercent": 132.5, "memoryBytes": 976000000},
             {"pid": 2, "name": "WindowServer", "cpuPercent": 12.3, "memoryBytes": 561000000},
             {"pid": 3, "name": "AIStatsMenu", "cpuPercent": 5.0, "memoryBytes": 120000000}
           ]
@@ -79,7 +79,7 @@ enum PanelFixtures {
             agents: [
                 .init(name: "Claude Code", pid: 1, client: "claude-code", connectedAt: now, lastSeen: now),
                 .init(name: "Codex", pid: 2, client: "codex", connectedAt: now, lastSeen: now),
-                .init(name: "테스트 클라이언트", pid: 3, client: nil, connectedAt: now, lastSeen: now),
+                .init(name: L10n.text("fixture.client"), pid: 3, client: nil, connectedAt: now, lastSeen: now),
             ],
             recentCalls: [
                 .init(date: now, agent: "claude-code", tool: "diagnose_system"),
@@ -91,7 +91,7 @@ enum PanelFixtures {
                 .antigravity: .init(state: .notInstalled),
                 .claudeDesktop: .init(state: .nameConflict(registered: "command=/fixtures/foreign args=[] env={TOKEN: …}"),
                                       fingerprint: "0123456789ab"),
-                .cursor: .init(state: .checkFailed("fixture diagnostic"), message: "설정을 읽지 못해 바꾸지 않았습니다",
+                .cursor: .init(state: .checkFailed("fixture diagnostic"), message: L10n.text("agent.unreadable"),
                                messageIsError: true, messageDetail: "fixture diagnostic"),
             ],
             crtEffectEnabled: false
@@ -173,7 +173,7 @@ enum PanelFixtures {
                   session: "codex-12bc", endedAt: nil, endedAfter: at(1800), agent: ended),
         ])
         snapshot.terminations = [
-            .init(pid: 7311, name: "node", message: "SIGTERM을 보내는 중…", isError: false),
+            .init(pid: 7311, name: "node", message: L10n.text("termination.sending"), isError: false),
             .init(pid: 7002, name: "python3", message: OrphanTermination.Outcome.stillRunning.message, isError: true),
         ]
         return snapshot
@@ -187,13 +187,26 @@ enum PanelFixtures {
     private static let glitchProgress = 1.0 / 3
 
     @MainActor
-    static func render(to directory: URL) throws {
+    static func render(to directory: URL, language: L10n.Language? = nil) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try renderMenuBar(to: directory)
-        try renderOverlay(to: directory)
-        try renderOverlay(to: directory, swiftal: true)
-        try renderOverlay(to: directory, swiftal: true, glitch: true)
-        let fixtures: [(name: String, warning: Bool, width: CGFloat, frame: Double?, options: DisplayOptions)] = [
+        try L10n.withLocale(language?.rawValue ?? "ko") {
+            try renderMenuBar(to: directory)
+            try renderOverlay(to: directory)
+            try renderOverlay(to: directory, swiftal: true)
+            try renderOverlay(to: directory, swiftal: true, glitch: true)
+            try renderPanels(to: directory)
+        }
+        guard language == nil else { return }
+        try L10n.withLocale("en") {
+            try renderOverlay(to: directory, swiftal: true, filename: "swiftal-overlay-en.png")
+            try renderPanels(to: directory, englishPreview: true)
+        }
+    }
+
+    @MainActor
+    private static func renderPanels(to directory: URL, englishPreview: Bool = false) throws {
+        typealias Fixture = (name: String, warning: Bool, width: CGFloat, frame: Double?, options: DisplayOptions)
+        let fixtures: [Fixture] = [
             ("normal", false, S.panelWidth, nil, .init()),
             ("menubar-expanded", false, S.panelWidth, nil, .init()),
             ("menubar-expanded-narrow", false, 320, nil, .init(increaseContrast: true)),
@@ -235,7 +248,20 @@ enum PanelFixtures {
             "processes-orphans": processOffset, "processes-narrow-accessible": processOffset,
             "processes-narrow-orphans": processOffset,
         ]
-        for fixture in fixtures {
+        let english = L10n.language == .en
+        let panels = englishPreview ? fixtures.filter {
+            ["normal", "cyberpsychosis", "processes-scan", "menubar-expanded-narrow",
+             "processes-narrow-accessible", "processes-narrow-orphans", "narrow-actions"].contains($0.name)
+        } : fixtures
+        for fixture in panels {
+            let widths: [CGFloat] = english && ["normal", "warning", "cyberpsychosis", "processes-scan"].contains(fixture.name) ? [fixture.width, 320] : [fixture.width]
+            for width in widths {
+                let suffix = (width == fixture.width ? "" : "-narrow") + (englishPreview ? "-en" : "")
+                try draw(fixture, width: width, suffix: suffix)
+            }
+        }
+
+        func draw(_ fixture: Fixture, width: CGFloat, suffix: String) throws {
             var snapshot: ScreenSnapshot
             switch fixture.name {
             case "macbook-pro", "battery-selected":
@@ -276,7 +302,7 @@ enum PanelFixtures {
             }
             let spy = RegistrationSpy()
             let content = PanelContent(data: data, theme: Theme(options: fixture.options),
-                                       size: CGSize(width: fixture.width, height: S.panelHeight),
+                                       size: CGSize(width: width, height: S.panelHeight),
                                        decoration: DecorationContext(host: "fixture", exposure: exposure, usesCanvas: true), cells: host.cells,
                                        perform: spy.perform, refreshRegistrations: spy.refresh, confirm: spy.confirm)
             let offset = offsets[fixture.name] ?? 0
@@ -304,13 +330,13 @@ enum PanelFixtures {
                           initialSelectedMetric: selected,
                           showMenuBarOptions: expanded, processPin: pins[fixture.name] ?? .init(tab: .scan))
             }
-                .environment(\.locale, Locale(identifier: "ko_KR")))
+                .environment(\.locale, L10n.locale))
             renderer.scale = 2
             guard let image = renderer.cgImage,
                   let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
                 throw CocoaError(.fileWriteUnknown)
             }
-            let file = directory.appendingPathComponent(fixture.name + ".png")
+            let file = directory.appendingPathComponent(fixture.name + suffix + ".png")
             try png.write(to: file, options: .atomic)
             print(file.path)
             precondition(spy.calls == 0)
@@ -320,7 +346,7 @@ enum PanelFixtures {
     }
 
     @MainActor
-    static func renderOverlay(to directory: URL, swiftal: Bool = false, glitch: Bool = false) throws {
+    static func renderOverlay(to directory: URL, swiftal: Bool = false, glitch: Bool = false, filename: String? = nil) throws {
         _ = PanelFonts.shared
         var agents = try screen()
         agents.crtEffectEnabled = glitch
@@ -348,11 +374,11 @@ enum PanelFixtures {
         let dark = Ink.ground.color
 
         func row(_ title: String, _ screen: ScreenSnapshot, background: Color = Ink.surface.color,
-                 active: Bool = false, unlocked: Bool = false, options: DisplayOptions = .init()) throws -> AnyView {
+                 active: Bool = false, unlocked: Bool = false, width: CGFloat? = nil, options: DisplayOptions = .init()) throws -> AnyView {
             let presentation = OverlayPresentation(screen: screen, agentActiveRecently: active, options: options)
             let image: CGImage?
             if swiftal {
-                let state = SwiftalOverlayState(presentation: presentation, theme: Theme(options: options), unlocked: unlocked)
+                let state = SwiftalOverlayState(presentation: presentation, theme: Theme(options: options), unlocked: unlocked, availableWidth: width)
                 image = try SwiftalSnapshot.render(root: SwiftalOverlayHUDView(state: state),
                                                    viewport: state.viewport, clearColor: .clear,
                                                    screenEffect: screen.crtEffectEnabled ? .screen(
@@ -394,7 +420,8 @@ enum PanelFixtures {
             row("X-RAY / HIGH CONTRAST", accessible, background: light,
                 options: .init(reduceMotion: true, increaseContrast: true, reduceTransparency: true)),
             row("STRIP / COMPACT", strip, background: dark),
-            row("STRIP / MOVE", hotStrip, unlocked: true)
+            row("STRIP / MOVE", hotStrip, unlocked: true),
+            row("STRIP / 320 PT", hotStrip, unlocked: true, width: 320)
         ]
         let sheet = VStack(spacing: 0) {
             ForEach(rows.indices, id: \.self) { rows[$0] }
@@ -406,7 +433,7 @@ enum PanelFixtures {
             throw CocoaError(.fileWriteUnknown)
         }
         let name = swiftal ? "swiftal-overlay-modes.png" : "overlay-modes.png"
-        let file = directory.appendingPathComponent(glitch ? "swiftal-overlay-crt-glitch.png" : name)
+        let file = directory.appendingPathComponent(filename ?? (glitch ? "swiftal-overlay-crt-glitch.png" : name))
         try png.write(to: file, options: .atomic)
         print(file.path)
     }
@@ -492,6 +519,11 @@ enum PanelFixtures {
 
     @MainActor
     static func renderDemoFrames(to directory: URL) throws {
+        try L10n.withLocale("ko") { try renderKoreanDemo(to: directory) }
+    }
+
+    @MainActor
+    private static func renderKoreanDemo(to directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for cue in [CyberSoundCue.crtOn, .select, .toggle, .warning, .crtOff] {
             try CyberSynth.wavData(for: cue).write(to: directory.appendingPathComponent("\(cue.rawValue).wav"), options: .atomic)
@@ -518,7 +550,7 @@ enum PanelFixtures {
                                        cells: host.cells, perform: { _, _ in }, refreshRegistrations: {}, confirm: { _ in })
             let view = AnyView(PanelView(content: content, fixtureScrollOffset: 0, initialSelectedMetric: metric,
                                          processPin: .init(tab: .scan))
-                .environment(\.locale, Locale(identifier: "ko_KR")))
+                .environment(\.locale, L10n.locale))
             return DemoScene(host: host, view: view)
         }
 

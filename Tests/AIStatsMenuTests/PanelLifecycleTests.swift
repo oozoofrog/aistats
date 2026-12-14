@@ -20,7 +20,7 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     try #require(condition())
 }
 
-@Test @MainActor func firstExposureAppliesRegistrationResultsToHostRows() async throws {
+@Test(KoreanUI()) @MainActor func firstExposureAppliesRegistrationResultsToHostRows() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let environment = RegistrationEnvironment(home: directory, variables: [:], cliSearchPaths: [], appSearchPaths: [])

@@ -134,7 +134,7 @@ private func row(endedAt: Date?, endedAfter: Date?) -> OrphanReport.Row {
     controller.shutdown()
 }
 
-@Test @MainActor func confirmationDialogsRestoreFocusToTheInitiatingRow() throws {
+@Test(KoreanUI()) @MainActor func confirmationDialogsRestoreFocusToTheInitiatingRow() throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let candidate = row(endedAt: nil, endedAfter: Date())
@@ -161,7 +161,7 @@ private func row(endedAt: Date?, endedAfter: Date?) -> OrphanReport.Row {
     #expect(PanelFocus.restored(replace.focus, in: screen) == .action(.codex, "덮어쓰기…"))
 }
 
-@Test func terminationDialogShowsTheCapturedCandidateAndEndTime() {
+@Test(KoreanUI()) func terminationDialogShowsTheCapturedCandidateAndEndTime() {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let known = TerminationConsent(row: row(endedAt: now - 720, endedAfter: nil), now: now).dialog
     #expect(known.destructiveLabel == "프로세스 종료", "ORP-037")
@@ -175,7 +175,7 @@ private func row(endedAt: Date?, endedAfter: Date?) -> OrphanReport.Row {
     #expect(TerminationConsent.elapsed(59) == "59초" && TerminationConsent.elapsed(2 * 86400 + 3600) == "2일 1시간")
 }
 
-@Test func replacementDialogKeepsItsText() throws {
+@Test(KoreanUI()) func replacementDialogKeepsItsText() throws {
     let row = AppModel.AgentRow(state: .nameConflict(registered: "명령"), fingerprint: "0123456789ab")
     let dialog = try #require(ReplacementConsent(target: .codex, row: row)).dialog
     #expect(dialog.destructiveLabel == "덮어쓰기")
@@ -183,7 +183,7 @@ private func row(endedAt: Date?, endedAfter: Date?) -> OrphanReport.Row {
     #expect(dialog.message == "이미 등록된 명령을 이 앱의 aistats로 덮어씁니다.")
 }
 
-@Test @MainActor func confirmedTerminationSignalsOnceAndShowsTheResult() async throws {
+@Test(KoreanUI()) @MainActor func confirmedTerminationSignalsOnceAndShowsTheResult() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let signals = OSAllocatedUnfairLock(initialState: [Int32]())

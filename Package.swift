@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "AIStats",
+    defaultLocalization: "en",
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "aistats", targets: ["aistats"]),
@@ -17,7 +18,7 @@ let package = Package(
         .executableTarget(
             name: "AIStatsMenu",
             dependencies: ["StatsCore", .product(name: "Swiftal", package: "Swiftal")],
-            resources: [.copy("Fonts")]
+            resources: [.copy("Fonts"), .process("Resources")]
         ),
         .testTarget(name: "AIStatsMenuTests", dependencies: ["AIStatsMenu"]),
         .testTarget(name: "StatsCoreTests", dependencies: ["StatsCore"]),

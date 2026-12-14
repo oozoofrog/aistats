@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             .store(in: &observers)
         if let button = statusItem.button {
             button.setAccessibilityIdentifier("aistats.statusItem")
-            button.setAccessibilityHelp("AIStats 팝오버를 열거나 닫습니다.")
+            button.setAccessibilityHelp(L10n.text("menu.help"))
             button.target = self
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.action = #selector(handleStatusItemClick)
@@ -186,13 +186,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             item.state = selected ? .on : .off
             return item
         }
-        menu.addItem(withTitle: "표시 항목", action: nil, keyEquivalent: "").isEnabled = false
+        menu.addItem(withTitle: L10n.text("menu.items"), action: nil, keyEquivalent: "").isEnabled = false
         for metric in MenuBarMetric.allCases {
             _ = option(metric.tag, value: metric, selected: options.metrics.contains(metric))
         }
         menu.addItem(.separator())
         let overlay = model.overlayOptions
-        let hud = menu.addItem(withTitle: "오버레이 HUD", action: #selector(toggleOverlay), keyEquivalent: "")
+        let hud = menu.addItem(withTitle: L10n.text("settings.hud"), action: #selector(toggleOverlay), keyEquivalent: "")
         hud.target = self
         hud.state = overlay.isEnabled ? .on : .off
         if overlay.isEnabled {
@@ -203,8 +203,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 item.representedObject = style
                 item.state = overlay.style == style ? .on : .off
             }
-            menu.addItem(withTitle: "오버레이 형태", action: nil, keyEquivalent: "").submenu = styles
-            let move = menu.addItem(withTitle: "오버레이 위치 이동", action: #selector(toggleOverlayMoveMode), keyEquivalent: "")
+            menu.addItem(withTitle: L10n.text("settings.style"), action: nil, keyEquivalent: "").submenu = styles
+            let move = menu.addItem(withTitle: L10n.text("menu.move"), action: #selector(toggleOverlayMoveMode), keyEquivalent: "")
             move.target = self
             move.state = model.screen.overlayUnlocked ? .on : .off
             let positions = NSMenu()
@@ -214,18 +214,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 item.representedObject = corner
                 item.state = overlay.preset == corner ? .on : .off
             }
-            menu.addItem(withTitle: "오버레이 위치", action: nil, keyEquivalent: "").submenu = positions
+            menu.addItem(withTitle: L10n.text("settings.corner"), action: nil, keyEquivalent: "").submenu = positions
         }
         menu.addItem(.separator())
-        let soundItem = menu.addItem(withTitle: "사운드 효과", action: #selector(toggleSoundEffects), keyEquivalent: "")
+        let soundItem = menu.addItem(withTitle: L10n.text("settings.sound"), action: #selector(toggleSoundEffects), keyEquivalent: "")
         soundItem.target = self
         soundItem.state = model.soundEnabled ? .on : .off
-        let crtItem = menu.addItem(withTitle: "브라운관 효과", action: #selector(toggleCRTEffects), keyEquivalent: "")
+        let crtItem = menu.addItem(withTitle: L10n.text("settings.crt"), action: #selector(toggleCRTEffects), keyEquivalent: "")
         crtItem.target = self
         crtItem.state = model.crtEffectEnabled ? .on : .off
         menu.addItem(.separator())
-        menu.addItem(withTitle: "AIStats 열기", action: #selector(togglePopover), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
+        menu.addItem(withTitle: L10n.text("menu.open"), action: #selector(togglePopover), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L10n.text("action.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
     }
 
@@ -310,7 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private func attachPopoverWindow() {
         if let window = popupHost.controller.view.window {
             window.setAccessibilityIdentifier("aistats.popover")
-            window.setAccessibilityLabel("AIStats 팝오버")
+            window.setAccessibilityLabel(L10n.text("menu.popover"))
             popupHost.window = window
             popupHost.reconcile()
         }
@@ -388,9 +388,15 @@ MainActor.assumeIsolated {
         app.run()
         exit(1)
     }
-    if arguments.count == 3, arguments[1] == "--render-fixtures" {
+    if arguments.dropFirst().first == "--render-fixtures" {
+        let language = arguments.count == 5 && arguments[3] == "--locale"
+            ? L10n.Language(rawValue: arguments[4]) : nil
+        guard arguments.count == 3 || language != nil else {
+            FileHandle.standardError.write(Data("Usage: --render-fixtures DIRECTORY [--locale en|ko]\n".utf8))
+            exit(2)
+        }
         do {
-            try PanelFixtures.render(to: URL(fileURLWithPath: arguments[2], isDirectory: true))
+            try PanelFixtures.render(to: URL(fileURLWithPath: arguments[2], isDirectory: true), language: language)
             exit(0)
         } catch {
             FileHandle.standardError.write(Data("\(error)\n".utf8))

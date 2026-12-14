@@ -148,12 +148,12 @@ extension MetricID {
 extension PanelData {
     func label(_ id: MetricID) -> (tag: String, name: String) {
         switch id {
-        case .cpu: return ("CPU", "프로세서")
-        case .gpu: return ("GPU", "그래픽")
-        case .memory: return ("MEM", "메모리")
-        case .disk: return ("DISK", "디스크")
-        case .network: return ("NET", "네트워크")
-        case .battery: return metrics[id] == nil ? ("PWR", "전원") : ("BAT", "배터리")
+        case .cpu: return ("CPU", L10n.text("metric.processor"))
+        case .gpu: return ("GPU", L10n.text("metric.graphics"))
+        case .memory: return ("MEM", L10n.text("metric.memory"))
+        case .disk: return ("DISK", L10n.text("metric.disk"))
+        case .network: return ("NET", L10n.text("metric.network"))
+        case .battery: return metrics[id] == nil ? ("PWR", L10n.text("metric.power")) : ("BAT", L10n.text("metric.battery"))
         }
     }
 
@@ -194,7 +194,7 @@ struct MacAnatomyView: View {
                                     staticPhase: staticSparkPhase)
                     .frame(width: columns.gauge)
                     .padding(.trailing, MacAnatomyLayout.gaugeGap)
-                column(MetricID.left).frame(width: columns.column)
+                column(MetricID.left, width: columns.column).frame(width: columns.column)
                 let readings = CutawayReadings(data.screen, strain: data.strain, options: theme.options, metrics: data.metrics)
                 SparkPhaseReader(cell: staticSparkPhase == nil && !readings.faults.isEmpty ? sparkCell : nil) { phase in
                     SwiftalMacStageView(scene: SwiftalMacSchematic(
@@ -203,21 +203,21 @@ struct MacAnatomyView: View {
                     ), soundEnabled: data.screen.soundEnabled) { selection = $0 }
                 }
                 .accessibilityHidden(true)
-                column(MetricID.right).frame(width: columns.column)
+                column(MetricID.right, width: columns.column).frame(width: columns.column)
             }
         }
         .frame(height: MacAnatomyLayout.stageHeight)
     }
 
-    private func column(_ ids: [MetricID]) -> some View {
+    private func column(_ ids: [MetricID], width: CGFloat) -> some View {
         VStack(spacing: MacAnatomyLayout.gap) {
             ForEach(ids, id: \.self) { id in
-                if let metric = data.display(id) { slot(id, metric) }
+                if let metric = data.display(id) { slot(id, metric, compact: width < 90 && L10n.language == .en) }
             }
         }
     }
 
-    private func slot(_ id: MetricID, _ metric: MetricDisplay) -> some View {
+    private func slot(_ id: MetricID, _ metric: MetricDisplay, compact: Bool) -> some View {
         let label = data.label(id)
         let active = selection == id
         let fault = data.slotFault(id)
@@ -225,7 +225,7 @@ struct MacAnatomyView: View {
         let color = ink.color
         let shape = Chamfer(cut: S.smallChamfer)
         let causes = data.strain.causes(for: id).map(\.text)
-        let status = metric.available ? ([fault.label] + causes).joined(separator: ", ") : "사용 불가"
+        let status = metric.available ? ([fault.label] + causes).joined(separator: ", ") : L10n.text("metric.unavailable")
         return Button {
             if selection != id {
                 selection = id
@@ -233,11 +233,12 @@ struct MacAnatomyView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 2) {
+                HStack(spacing: compact ? 1 : 2) {
                     if active { Text("▸") }
-                    Text(verbatim: label.tag).font(Theme.TypeRole.data.font.bold())
+                    Text(verbatim: label.tag)
+                        .font(compact ? .system(size: 10, weight: .bold, design: .monospaced) : Theme.TypeRole.data.font.bold())
                     Spacer(minLength: 0)
-                    Text(verbatim: label.name).font(.system(size: 10, weight: .medium))
+                    Text(verbatim: label.name).font(.system(size: compact ? 9 : 10, weight: .medium))
                         .foregroundStyle(theme.detail)
                 }
                 HStack(spacing: 3) {
@@ -263,7 +264,7 @@ struct MacAnatomyView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.78)
             .foregroundStyle(color)
-            .padding(.horizontal, 7)
+            .padding(.horizontal, compact ? 4 : 7)
             .frame(maxWidth: .infinity)
             .frame(height: MacAnatomyLayout.slotHeight)
             .background { CardSurface(cut: S.smallChamfer, outline: ink, opacity: active || fault != .none ? 1 : 0.55) }
@@ -281,7 +282,7 @@ struct MacAnatomyView: View {
         .help(causes.joined(separator: "\n"))
         .focusEffectDisabled()
         .focused(focus, equals: .metric(id))
-        .accessibilityLabel([label.tag, label.name, metric.reading, status, active ? "선택됨" : ""]
+        .accessibilityLabel([label.tag, label.name, metric.reading, status, active ? L10n.text("metric.selected") : ""]
             .filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(active ? .isSelected : [])
     }

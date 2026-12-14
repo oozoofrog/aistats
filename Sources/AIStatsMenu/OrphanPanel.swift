@@ -133,18 +133,18 @@ struct TerminationConsent: Consent {
     }
 
     var ended: String {
-        if let at = row.endedAt { return "\(Self.elapsed(capturedAt.timeIntervalSince(at))) 전" }
+        if let at = row.endedAt { return L10n.text("time.ago", Self.elapsed(capturedAt.timeIntervalSince(at))) }
         let after = row.endedAfter.map { Self.elapsed(capturedAt.timeIntervalSince($0)) } ?? "?"
-        return "종료 시각을 알 수 없음 · 마지막 확인 후 \(after) 지남"
+        return L10n.text("orphan.lastSeen", after)
     }
 
     var dialog: DialogContent {
-        DialogContent(title: "\(row.name) 프로세스를 종료할까요?",
-                      message: "종료된 에이전트 세션이 남긴 프로세스입니다. 이 프로세스에만 SIGTERM을 한 번 보냅니다.",
-                      details: [.init(label: "프로세스: ", value: "\(row.name) (PID \(row.pid))"), .init(label: "세션: ", value: row.session),
-                                .init(label: "세션 종료: ", value: ended)],
-                      note: "보내기 직전에 PID와 시작 토큰, 에이전트 종료를 다시 확인합니다. 하위 프로세스와 프로세스 그룹에는 보내지 않고, 강제 종료(SIGKILL)는 하지 않습니다.",
-                      destructiveLabel: "프로세스 종료")
+        DialogContent(title: L10n.text("termination.title", row.name),
+                      message: L10n.text("termination.message"),
+                      details: [.init(label: L10n.text("termination.process"), value: "\(row.name) (PID \(row.pid))"), .init(label: L10n.text("termination.session"), value: row.session),
+                                .init(label: L10n.text("termination.ended"), value: ended)],
+                      note: L10n.text("termination.note"),
+                      destructiveLabel: L10n.text("termination.confirm"))
     }
 
     var focus: FocusTarget { .orphan(row.pid, row.startToken) }
@@ -154,27 +154,27 @@ struct TerminationConsent: Consent {
     static func elapsed(_ seconds: TimeInterval) -> String { elapsedText(seconds) }
 }
 
-/// A Korean elapsed time, coarse to fine: "59초", "12분", "3시간 5분", "2일 1시간".
+/// Elapsed time in the two largest units.
 /// Shared by the termination dialog, the orphan rows and the TRACE inspector.
 func elapsedText(_ seconds: TimeInterval) -> String {
     let s = seconds.isFinite ? max(0, Int(seconds)) : 0
-    if s < 60 { return "\(s)초" }
-    if s < 3600 { return "\(s / 60)분" }
-    if s < 86400 { return "\(s / 3600)시간 \(s % 3600 / 60)분" }
-    return "\(s / 86400)일 \(s % 86400 / 3600)시간"
+    if s < 60 { return L10n.text("time.seconds", s) }
+    if s < 3600 { return L10n.text("time.minutes", s / 60) }
+    if s < 86400 { return L10n.text("time.hours", s / 3600, s % 3600 / 60) }
+    return L10n.text("time.days", s / 86400, s % 86400 / 3600)
 }
 
 extension OrphanTermination.Outcome {
     var message: String {
         switch self {
-        case .exited: return "종료됨"
-        case .stillRunning: return "SIGTERM을 보냈지만 2초 뒤에도 실행 중입니다"
-        case .refused("process_replaced"): return "PID가 다른 프로세스로 바뀌어 보내지 않았습니다"
-        case .refused("agent_running"): return "에이전트가 실행 중이어서 보내지 않았습니다"
-        case .refused("agent_ancestor"): return "실행 중인 에이전트 아래에 있어 보내지 않았습니다"
-        case .refused("not_current_user"): return "현재 사용자의 프로세스가 아니어서 보내지 않았습니다"
-        case .refused: return "다시 확인하지 못해 보내지 않았습니다"
-        case .failed(let code): return "신호를 보내지 못했습니다: \(String(cString: strerror(code)))"
+        case .exited: return L10n.text("termination.exited")
+        case .stillRunning: return L10n.text("termination.running")
+        case .refused("process_replaced"): return L10n.text("termination.replaced")
+        case .refused("agent_running"): return L10n.text("termination.agent")
+        case .refused("agent_ancestor"): return L10n.text("termination.ancestor")
+        case .refused("not_current_user"): return L10n.text("termination.user")
+        case .refused: return L10n.text("termination.refused")
+        case .failed(let code): return L10n.text("termination.failed", String(cString: strerror(code)))
         }
     }
     var isError: Bool { self != .exited }
@@ -188,17 +188,18 @@ extension AppModel.TerminationResult {
 
 /// The coverage sentence and its tone. Healthy coverage is muted; gaps are amber; an unreadable store is magenta.
 enum OrphanCoverage {
-    private static let date: DateFormatter = {
+    private static var date: DateFormatter {
         let f = DateFormatter()
-        f.dateFormat = "M월 d일 HH:mm"
+        f.locale = L10n.locale
+        f.dateFormat = L10n.text("orphan.date")
         return f
-    }()
+    }
 
     static func text(_ r: OrphanReport) -> String {
-        guard r.reason == nil else { return "이 버전에서 읽을 수 없는 계보 기록 형식입니다." }
-        guard let since = r.coverageSince else { return "계보 기록이 아직 없습니다. 에이전트 세션이 연결된 동안 기록합니다." }
-        let head = r.matched == 0 ? "남은 프로세스 없음" : "남은 프로세스 \(r.matched)개"
-        return "\(head) · \(date.string(from: since)) 이후 기록 기준 · 기록 공백 \(r.coverageGaps)회"
+        guard r.reason == nil else { return L10n.text("orphan.unsupported") }
+        guard let since = r.coverageSince else { return L10n.text("orphan.empty") }
+        let head = r.matched == 0 ? L10n.text("orphan.none") : L10n.text("orphan.count", r.matched)
+        return L10n.text("orphan.coverage", head, date.string(from: since), r.coverageGaps)
     }
 
     /// Nil for healthy coverage.
@@ -268,18 +269,18 @@ struct OrphanDangerCard: View {
                         .foregroundStyle(Ink.ground.color)
                         .padding(.horizontal, S.xs)
                         .background(Chamfer(cut: S.xs).fill(Ink.danger.color))
-                        .accessibilityLabel("\(report.matched)개")
+                        .accessibilityLabel(L10n.text("orphan.badge", report.matched))
                 }
                 Spacer(minLength: 0)
             }
-            Text(danger ? "종료된 세션이 남긴 프로세스" : "남은 프로세스 없음")
+            Text(danger ? L10n.text("orphan.title") : L10n.text("orphan.none"))
                 .font(Theme.TypeRole.heading.font)
                 .accessibilityAddTraits(.isHeader)
             ForEach(report.processes, id: \.startToken) { row in
                 rowView(row, result: split.byRow["\(row.pid)/\(row.name)"])
             }
             if report.truncated {
-                Text("외 \(max(0, report.matched - report.processes.count))개").font(Theme.TypeRole.body.font).foregroundStyle(theme.detail)
+                Text(L10n.text("orphan.more", max(0, report.matched - report.processes.count))).font(Theme.TypeRole.body.font).foregroundStyle(theme.detail)
             }
             ForEach(split.unmatched, id: \.key) { outcome($0) }
             OrphanCoverage.line(report, theme: theme)
@@ -288,16 +289,16 @@ struct OrphanDangerCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background { CardSurface(outline: danger ? .danger : .muted, opacity: danger ? 1 : FX.neutralOutline) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(danger ? "남은 프로세스 \(report.matched)개" : "프로세스 종료 결과")
+        .accessibilityLabel(danger ? L10n.text("orphan.count", report.matched) : L10n.text("termination.result"))
     }
 
     private func ended(_ row: OrphanReport.Row) -> String {
-        if let at = row.endedAt { return "세션 종료 \(elapsedText(report.observedAt.timeIntervalSince(at))) 전" }
-        return "세션 종료 시각 불명"
+        if let at = row.endedAt { return L10n.text("orphan.ended", elapsedText(report.observedAt.timeIntervalSince(at))) }
+        return L10n.text("orphan.unknown")
     }
 
     private func cpu(_ seconds: Double) -> String {
-        seconds < 60 ? String(format: "CPU %.1f초", seconds) : "CPU " + elapsedText(seconds)
+        seconds < 60 ? String(format: L10n.text("orphan.cpu"), seconds) : "CPU " + elapsedText(seconds)
     }
 
     private func rowView(_ row: OrphanReport.Row, result: AppModel.TerminationResult?) -> some View {
@@ -317,20 +318,20 @@ struct OrphanDangerCard: View {
                         .font(Theme.TypeRole.data.font).monospacedDigit()
                         .foregroundStyle(theme.detail)
                         .fixedSize(horizontal: false, vertical: true)
-                        .help(row.endedAt == nil ? "종료 시각을 알 수 없음 · 마지막 확인 이후 계산" : "")
+                        .help(row.endedAt == nil ? L10n.text("orphan.estimate") : "")
                 }
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: S.xs)
                 Button { terminate(row) } label: {
                     HStack(spacing: S.xs) {
                         Image(systemName: "xmark.octagon").foregroundStyle(Ink.danger.color)
-                        Text("종료…")
+                        Text(L10n.text("termination.action"))
                     }
                 }
                 .buttonStyle(PanelButtonStyle(kind: .secondary, focused: focus == id, outline: .danger))
                 .focusable().focusEffectDisabled().focused($focus, equals: id)
                 .onKeyPress(keys: [.space, .return]) { _ in terminate(row); return .handled }
-                .accessibilityLabel("\(row.name) PID \(row.pid) 종료")
+                .accessibilityLabel(L10n.text("termination.label", row.name, row.pid))
                 .fixedSize()
             }
             if let result { outcome(result) }
@@ -373,16 +374,16 @@ struct OrphanConfigTab: View {
                 if report.matched > 0 {
                     HStack(spacing: S.iconGap) {
                         Glyph(symbol: "arrow.down", color: .danger)
-                        Text("종료할 수 있는 프로세스는 아래 위험 카드에 있습니다.")
+                        Text(L10n.text("orphan.hint"))
                             .foregroundStyle(theme.detail)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .font(Theme.TypeRole.body.font)
                 }
             } else {
-                Text("계보 기록을 확인하는 중…").font(Theme.TypeRole.body.font).foregroundStyle(theme.detail)
+                Text(L10n.text("orphan.loading")).font(Theme.TypeRole.body.font).foregroundStyle(theme.detail)
             }
-            KeyToggle(title: "패널을 닫아도 계보 기록", isOn: $closedPanel)
+            KeyToggle(title: L10n.text("orphan.record"), isOn: $closedPanel)
                 .font(Theme.TypeRole.body.font)
         }
     }

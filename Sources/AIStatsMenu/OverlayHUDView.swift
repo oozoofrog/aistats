@@ -114,7 +114,7 @@ struct OverlayHUDView: View {
         HStack(spacing: 5) {
             Text("⠿").font(.system(size: 15)).accessibilityHidden(true)
             Button(action: onLock) {
-                Text("고정")
+                Text(presentation.lockTitle)
                     .font(.system(size: 11, weight: .bold))
                     .frame(width: 40, height: 26)
                     .background(Ink.yellow.color.opacity(0.12), in: Capsule())
@@ -178,7 +178,7 @@ struct OverlayHUDView: View {
         .foregroundStyle(color)
         .frame(width: presentation.badgeWidth - (xray ? 10 : 0), alignment: .trailing)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("에이전트 \(presentation.agentCount)개" + (presentation.agentActive ? ", 활동 중" : ""))
+        .accessibilityLabel(L10n.text("hud.agents", presentation.agentCount) + (presentation.agentActive ? L10n.text("hud.active") : ""))
     }
 
     private var reticle: some View {

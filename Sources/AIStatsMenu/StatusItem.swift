@@ -98,10 +98,10 @@ struct StatusMetricCell: Equatable {
     }
 
     var spoken: String {
-        guard available else { return "\(metric.tag) 측정 불가" }
+        guard available else { return L10n.text("status.unavailable", metric.tag) }
         let faultNote = fault == .none ? "" : " (\(fault.label))"
-        if let secondaryText { return "NET 다운로드 \(valueText)/s 업로드 \(secondaryText)/s" }
-        if metric == .disk { return "DISK 여유 \(valueText)\(faultNote)" }
+        if let secondaryText { return L10n.text("status.network", valueText, secondaryText) }
+        if metric == .disk { return L10n.text("status.disk", valueText, faultNote) }
         return "\(metric.tag) \(valueText)\(faultNote)"
     }
 }
@@ -212,14 +212,14 @@ struct StatusPresentation: Equatable {
 
         var tooltipParts = [Self.placeholder]
         if let sample {
-            tooltipParts.append("부하 \(strain.score) (\(strain.tier.label))")
+            tooltipParts.append(L10n.text("status.load", strain.score, strain.tier.label))
             let spokenMetrics = items.isEmpty
                 ? [MenuBarMetric.cpu, .gpu, .memory].map { StatusMetricCell($0, sample: sample, strain: strain).spoken }
                 : items.map(\.spoken)
             tooltipParts += spokenMetrics
             tooltipParts += hiddenAlerts.map(\.spoken)
         }
-        if agentCount > 0 { tooltipParts.append("에이전트 \(agentCount)개 연결됨") }
+        if agentCount > 0 { tooltipParts.append(L10n.text("status.agents", agentCount)) }
         tooltip = tooltipParts.joined(separator: " · ")
     }
 
@@ -231,7 +231,7 @@ struct StatusPresentation: Equatable {
     var accessibilityLabel: String {
         var readings = renderSpec.items.map(\.spoken) + renderSpec.hiddenAlerts.map(\.spoken)
         if readings.isEmpty, !title.isEmpty, title != Self.placeholder { readings = [title] }
-        let strainText = renderSpec.isPlaceholder ? [] : ["시스템 부하 \(renderSpec.strainScore) \(renderSpec.strainTier.label)"]
+        let strainText = renderSpec.isPlaceholder ? [] : [L10n.text("status.strain", renderSpec.strainScore, renderSpec.strainTier.label)]
         return ([Self.placeholder] + strainText + readings + glyphs.descriptions).joined(separator: " · ")
     }
 
@@ -352,6 +352,6 @@ struct StatusGlyphs: Equatable {
     var warning: Bool
 
     var descriptions: [String] {
-        (activity ? ["에이전트가 조회 중"] : []) + (warning ? ["시스템 경고"] : [])
+        (activity ? [L10n.text("status.activity")] : []) + (warning ? [L10n.text("status.warning")] : [])
     }
 }

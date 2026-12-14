@@ -33,9 +33,9 @@ enum PanelWarning: Equatable {
 
     var text: String {
         switch self {
-        case .thermal: return "발열로 성능이 제한되고 있습니다"
-        case .memory(let pressure): return pressure == "critical" ? "메모리 압박 심각" : "메모리 압박 경고"
-        case .disk: return "디스크 여유 10 GiB 미만"
+        case .thermal: return L10n.text("warning.thermal")
+        case .memory(let pressure): return pressure == "critical" ? L10n.text("strain.criticalMemory") : L10n.text("strain.memoryWarning")
+        case .disk: return L10n.text("warning.disk")
         }
     }
 
@@ -86,8 +86,8 @@ struct PanelData {
             // Top Processes is ranked by CPU only, so only the CPU culprit can be named here.
             fault = ProcessHeat.fault(cpuPercent: process.cpuPercent, memoryBytes: process.memoryBytes, strain: strain, cpuRank: rank)
             isCulprit = ProcessHeat.isCulprit(fault)
-            let state = isCulprit ? "CPU 과부하 원인" : fault == .none ? nil : "\(fault.label)"
-            accessibilityLabel = [name, "PID \(pid)", "CPU \(cpu)", "메모리 \(memory)", state].compactMap { $0 }.joined(separator: ", ")
+            let state = isCulprit ? L10n.text("scan.culprit") : fault == .none ? nil : "\(fault.label)"
+            accessibilityLabel = [name, "PID \(pid)", "CPU \(cpu)", L10n.text("scan.memory", memory), state].compactMap { $0 }.joined(separator: ", ")
         }
 
         /// The CPU reading's tag, with the same words as `ProcessHeat.tagText`.
@@ -127,14 +127,14 @@ struct PanelData {
         let cpu = s.isAvailable("cpu")
         let memory = s.isAvailable("memory")
         let network = s.isAvailable("network")
-        let failed = "측정 실패"
+        let failed = L10n.text("metric.failed")
         metrics[.cpu] = MetricDisplay(reading: cpu ? Format.percent(s.cpu.usagePercent) : failed,
-                                      detail: String(format: "부하 %.2f", s.cpu.loadAverage1m),
+                                      detail: String(format: L10n.text("cpu.load"), s.cpu.loadAverage1m),
                                       fraction: cpu ? s.cpu.usagePercent / 100 : nil, available: cpu)
         if let gpu = s.gpu, s.isAvailable("gpu") {
             let stats = [
-                gpu.rendererPercent.map { "렌더 \(Format.percent($0))" },
-                gpu.tilerPercent.map { "타일러 \(Format.percent($0))" },
+                gpu.rendererPercent.map { L10n.text("gpu.render", Format.percent($0)) },
+                gpu.tilerPercent.map { L10n.text("gpu.tiler", Format.percent($0)) },
                 gpu.memoryInUseBytes.map(Format.bytes)
             ].compactMap { $0 }
             metrics[.gpu] = MetricDisplay(reading: Format.percent(gpu.usagePercent),
@@ -145,20 +145,20 @@ struct PanelData {
         }
         let pressureNote: String
         switch pressure {
-        case "warning": pressureNote = " · 압박 경고"
-        case "critical": pressureNote = " · 압박 심각"
-        case nil: pressureNote = " · 압박 측정 실패"
+        case "warning": pressureNote = L10n.text("memory.warning")
+        case "critical": pressureNote = L10n.text("memory.critical")
+        case nil: pressureNote = L10n.text("memory.unavailable")
         default: pressureNote = ""
         }
         let total = Format.bytes(s.memory.totalBytes)
         metrics[.memory] = MetricDisplay(reading: memory ? Format.percent(s.memory.usedPercent) : failed,
-                                         detail: (memory ? "\(Format.bytes(s.memory.usedBytes)) / \(total)" : "전체 \(total)") + pressureNote,
+                                         detail: (memory ? "\(Format.bytes(s.memory.usedBytes)) / \(total)" : L10n.text("metric.total", total)) + pressureNote,
                                          fraction: memory ? s.memory.usedPercent / 100 : nil,
                                          available: memory, warning: memory && memoryWarning)
         if let d = s.disk, d.totalBytes > 0, s.isAvailable("disk") {
             let lowSpace = d.availableBytes < PanelWarning.lowDiskFloor
-            metrics[.disk] = MetricDisplay(reading: "\(Format.bytes(d.availableBytes)) 남음",
-                                           detail: "전체 \(Format.bytes(d.totalBytes))",
+            metrics[.disk] = MetricDisplay(reading: L10n.text("disk.free", Format.bytes(d.availableBytes)),
+                                           detail: L10n.text("metric.total", Format.bytes(d.totalBytes)),
                                            fraction: Double(d.totalBytes - min(d.totalBytes, d.availableBytes)) / Double(d.totalBytes),
                                            warning: lowSpace, compactReading: Format.bytes(d.availableBytes))
         } else {
@@ -172,7 +172,7 @@ struct PanelData {
         }
         if let b = s.battery {
             metrics[.battery] = MetricDisplay(reading: "\(b.percent)%",
-                                              detail: b.isCharging ? "충전 중" : (b.powerSource == "AC Power" ? "전원 연결됨" : "배터리 사용"),
+                                              detail: b.isCharging ? L10n.text("battery.charging") : (b.powerSource == "AC Power" ? L10n.text("battery.connected") : L10n.text("battery.discharging")),
                                               fraction: Double(b.percent) / 100)
         }
         return metrics
@@ -180,32 +180,32 @@ struct PanelData {
 
     var powerSlotDisplay: MetricDisplay {
         if let battery = metrics[.battery] { return battery }
-        guard let s = screen.sample else { return MetricDisplay(reading: "측정 중…", available: false) }
+        guard let s = screen.sample else { return MetricDisplay(reading: L10n.text("metric.loading"), available: false) }
         return Self.desktopPower(s)
     }
 
     static func desktopPower(_ s: Snapshot) -> MetricDisplay {
         let watts = s.sensors?.systemWatts
-        return MetricDisplay(reading: watts.map { String(format: "%.0fW", $0) } ?? "AC 전원",
-                             detail: thermalLabel(s) + " · 가동 \(Format.duration(s.uptimeSeconds))",
+        return MetricDisplay(reading: watts.map { String(format: "%.0fW", $0) } ?? L10n.text("power.ac"),
+                             detail: thermalLabel(s) + L10n.text("power.uptime", Format.duration(s.uptimeSeconds)),
                              fraction: watts.map { min(1, max(0, $0 / 100)) },
                              warning: ["serious", "critical"].contains(s.thermalState),
                              compactReading: watts == nil ? "AC" : nil)
     }
 
     private static func thermalLabel(_ s: Snapshot) -> String {
-        let thermal = ["nominal": "정상", "fair": "주의", "serious": "높음", "critical": "위험"]
-        return "열 상태 \(thermal[s.thermalState] ?? "미상")"
+        let thermal = ["nominal": L10n.text("fault.normal"), "fair": L10n.text("fault.warn"), "serious": L10n.text("thermal.high"), "critical": L10n.text("thermal.critical")]
+        return L10n.text("thermal.state", thermal[s.thermalState] ?? L10n.text("thermal.unknown"))
     }
 
     func inspectorLines(_ id: MetricID) -> [String] {
         guard let s = screen.sample else { return [] }
         let h = s.sensors
         func core(_ label: String, _ percent: Double?, _ count: Int?) -> String? {
-            percent.map { "\(label)-코어 \(Format.percent($0))" + (count.map { " (\($0)C)" } ?? "") }
+            percent.map { L10n.text("cpu.cores", label, Format.percent($0)) + (count.map { " (\($0)C)" } ?? "") }
         }
-        func temperature(_ value: Double?) -> String? { value.map { String(format: "온도 %.1f°C", $0) } }
-        func power(_ value: Double?, _ label: String = "전력") -> String? {
+        func temperature(_ value: Double?) -> String? { value.map { String(format: L10n.text("metric.temp"), $0) } }
+        func power(_ value: Double?, _ label: String = L10n.text("sensor.power")) -> String? {
             value.map { label + String(format: $0 > 0 && $0 < 0.1 ? " %.2fW" : " %.1fW", $0) }
         }
         var lines: [String] = []
@@ -223,23 +223,23 @@ struct PanelData {
             row(temperature(h?.gpuTempCelsius), power(h?.gpuWatts), power(h?.aneWatts, "ANE"))
         case .memory:
             if s.isAvailable("memory") {
-                row("고정 \(Format.bytes(s.memory.wiredBytes))", "압축 \(Format.bytes(s.memory.compressedBytes))")
+                row(L10n.text("memory.wired", Format.bytes(s.memory.wiredBytes)), L10n.text("memory.compressed", Format.bytes(s.memory.compressedBytes)))
             }
-            row(s.isAvailable("swap") ? "스왑 \(Format.bytes(s.memory.swapUsedBytes))" : nil, power(h?.dramWatts, "DRAM 전력"))
+            row(s.isAvailable("swap") ? L10n.text("memory.swap", Format.bytes(s.memory.swapUsedBytes)) : nil, power(h?.dramWatts, L10n.text("memory.power")))
         case .disk:
             if s.isAvailable("disk") {
-                row(s.disk?.readBytesPerSecond.map { "읽기 " + Format.rate($0) },
-                    s.disk?.writeBytesPerSecond.map { "쓰기 " + Format.rate($0) })
+                row(s.disk?.readBytesPerSecond.map { L10n.text("disk.read") + Format.rate($0) },
+                    s.disk?.writeBytesPerSecond.map { L10n.text("disk.write") + Format.rate($0) })
             }
             row(temperature(h?.ssdTempCelsius))
         case .network:
-            row(h?.activeExternalPorts.map { "활성 포트/연결 \($0)" })
+            row(h?.activeExternalPorts.map { L10n.text("network.ports", $0) })
         case .battery:
-            let rpmFormat = FloatingPointFormatStyle<Double>.number.locale(Locale(identifier: "ko_KR"))
+            let rpmFormat = FloatingPointFormatStyle<Double>.number.locale(L10n.locale)
                 .precision(.fractionLength(0))
             let speeds = h?.fans.map { $0.rpm.formatted(rpmFormat) } ?? []
-            row(h?.systemWatts.map { String(format: "시스템 전력 %.1f W", $0) },
-                speeds.isEmpty ? nil : "팬 " + speeds.joined(separator: " / ") + " RPM")
+            row(h?.systemWatts.map { String(format: L10n.text("power.system"), $0) },
+                speeds.isEmpty ? nil : L10n.text("power.fan") + speeds.joined(separator: " / ") + " RPM")
             if s.battery != nil { row(Self.thermalLabel(s)) }
         }
         return lines

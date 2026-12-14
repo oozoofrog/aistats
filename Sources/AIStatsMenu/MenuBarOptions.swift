@@ -50,7 +50,7 @@ struct MenuBarOptions: Codable, Equatable {
 
     var summaryText: String {
         let active = normalized().metrics
-        return active.isEmpty ? "칩 아이콘" : active.map(\.tag).joined(separator: " ")
+        return active.isEmpty ? L10n.text("menu.chip") : active.map(\.tag).joined(separator: " ")
     }
 
     func canToggle(_ metric: MenuBarMetric) -> Bool { true }

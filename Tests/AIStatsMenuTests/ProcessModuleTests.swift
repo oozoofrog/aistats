@@ -26,7 +26,7 @@ struct ProcessModuleTests {
 
     // MARK: SCAN rows
 
-    @Test func scanRowsCarryIdentityScalesAndTheCulprit() throws {
+    @Test(KoreanUI()) func scanRowsCarryIdentityScalesAndTheCulprit() throws {
         let data = PanelData(try PanelFixtures.processScreen())
         #expect(data.strain.fault(.cpu) == .critical)
         let rows = data.processRows
@@ -104,7 +104,7 @@ struct ProcessModuleTests {
 
     // MARK: Orphans
 
-    @Test func terminationResultsKeepTheirRowWhenTheListReorders() throws {
+    @Test(KoreanUI()) func terminationResultsKeepTheirRowWhenTheListReorders() throws {
         let screen = try PanelFixtures.processScreen()
         let report = try #require(screen.orphans)
         try #require(report.processes.count == 2 && screen.terminations.count == 2)
@@ -118,7 +118,7 @@ struct ProcessModuleTests {
         #expect(OrphanDangerCard.partition(rows: report.processes, results: renamed).byRow.isEmpty, "a reused pid with another name is not the row")
     }
 
-    @Test func dangerCardShowsOnlyForMatchedOrphansAndFocusStillRestores() throws {
+    @Test(KoreanUI()) func dangerCardShowsOnlyForMatchedOrphansAndFocusStillRestores() throws {
         let screen = try PanelFixtures.processScreen()
         let report = try #require(screen.orphans)
         #expect(report.matched == 2)
@@ -147,7 +147,7 @@ struct ProcessModuleTests {
         #expect(ProcessTreeView.leaders(tree).cpu == 4821 && ProcessTreeView.leaders(tree).memory == 4821)
     }
 
-    @Test func revealOpensThePathToAScanRow() throws {
+    @Test(KoreanUI()) func revealOpensThePathToAScanRow() throws {
         let tree = try #require(try PanelFixtures.processScreen().tree)
         func id(_ pid: Int32) -> String { try! #require(tree.nodes[pid]).identity }
         let node = try #require(ProcessTreeView.reveal(4821, in: tree, metric: .cpu))

@@ -6,7 +6,7 @@ import os
 
 extension OriginMetric {
     var label: String {
-        switch self { case .cpu: return "CPU"; case .memory: return "메모리"; case .disk: return "디스크 I/O" }
+        switch self { case .cpu: return "CPU"; case .memory: return L10n.text("metric.memory"); case .disk: return L10n.text("metric.diskIO") }
     }
     var thresholdUnit: String {
         switch self { case .cpu: return "%"; case .memory: return "MiB"; case .disk: return "MiB/s" }
@@ -29,15 +29,15 @@ extension OriginMetric {
 /// Why a process has no agent origin, in the words both the alert and the TRACE inspector use.
 func originReasonText(_ reason: String?) -> String {
     switch reason {
-    case "no_agent_ancestor": return "launchd에서 추적 종료"
-    case "walk_limit": return "상위 프로세스 추적 한도 도달"
-    default: return "상위 프로세스를 확인할 수 없음"
+    case "no_agent_ancestor": return L10n.text("origin.launchd")
+    case "walk_limit": return L10n.text("origin.limit")
+    default: return L10n.text("origin.unknown")
     }
 }
 
 extension AgentSessions.Busy {
     var originLabel: String {
-        if let agentPid { return "\(agentName ?? "에이전트") (PID \(agentPid))" }
+        if let agentPid { return "\(agentName ?? L10n.text("agent.name")) (PID \(agentPid))" }
         return originReasonText(unattributed)
     }
 }
@@ -116,7 +116,7 @@ struct OriginPanel: View {
                     Text(message).foregroundStyle(theme.detail).fixedSize(horizontal: false, vertical: true)
                 }
                 if offerSettings {
-                    KeyButton(title: "알림 설정 열기") {
+                    KeyButton(title: L10n.text("alerts.settings")) {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.oozoofrog.aistats")!)
                     }
                 }
@@ -124,13 +124,13 @@ struct OriginPanel: View {
             if let tree {
                 ProcessTreeView(tree: tree, metric: metric, scale: scale, request: request, narrow: narrow)
             } else {
-                Text("프로세스 계보를 읽는 중…").font(Theme.TypeRole.body.font).foregroundStyle(theme.detail)
+                Text(L10n.text("origin.loading")).font(Theme.TypeRole.body.font).foregroundStyle(theme.detail)
             }
         }
     }
 
     private var alertStrip: some View {
-        let alertToggle = KeyToggle(title: "도달 시 알림", isOn: Binding(get: { enabled }, set: toggle), disabled: requesting)
+        let alertToggle = KeyToggle(title: L10n.text("alerts.toggle"), isOn: Binding(get: { enabled }, set: toggle), disabled: requesting)
             .fixedSize()
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: S.sm) {
@@ -156,7 +156,7 @@ struct OriginPanel: View {
         if enabled {
             ThresholdStepper(metric: metric).id(metric)
         } else {
-            Text("알림 꺼짐 · \(metric.label) 기준").font(Theme.TypeRole.data.font).foregroundStyle(theme.detail)
+            Text(L10n.text("alerts.off", metric.label)).font(Theme.TypeRole.data.font).foregroundStyle(theme.detail)
         }
     }
 
@@ -165,7 +165,7 @@ struct OriginPanel: View {
         offerSettings = false
         guard value else { enabled = false; return }
         guard OriginAlertRule.supportsNotifications else {
-            message = "알림을 사용하려면 AIStats 앱을 여세요."
+            message = L10n.text("alerts.openApp")
             return
         }
         ThresholdStepper.normalize(metric)
@@ -183,12 +183,12 @@ struct OriginPanel: View {
                 default:
                     enabled = false
                 }
-                if !enabled { message = "AIStats 알림을 허용한 뒤 다시 켜세요."; offerSettings = true }
+                if !enabled { message = L10n.text("alerts.allow"); offerSettings = true }
             } catch {
                 let error = error as NSError
                 Logger(subsystem: "com.oozoofrog.aistats", category: "notifications")
                     .error("requestAuthorization failed: \(error.domain, privacy: .public) \(error.code, privacy: .public)")
-                message = "알림 권한을 확인할 수 없습니다. 시스템 설정 › 알림에서 AIStats 항목을 확인한 뒤 다시 켜세요."
+                message = L10n.text("alerts.permission")
                 offerSettings = true
             }
         }
@@ -236,7 +236,7 @@ struct KeyChoice<Value: Hashable>: View {
             Picker(label, selection: $selection) {
                 ForEach(options.indices, id: \.self) { i in
                     let option = options[i]
-                    Text(badge(option.value).map { "\(option.title), 위험 \($0)개" } ?? option.title).tag(option.value)
+                    Text(badge(option.value).map { L10n.text("alerts.count", option.title, $0) } ?? option.title).tag(option.value)
                 }
             }.pickerStyle(.radioGroup)
         }
@@ -367,7 +367,7 @@ struct ThresholdStepper: View {
     static func readout(_ value: Double) -> String { String(format: "%.0f", value) }
 
     private var spokenUnit: String {
-        switch metric { case .cpu: return "퍼센트"; case .memory: return "메비바이트"; case .disk: return "메비바이트 매 초" }
+        switch metric { case .cpu: return L10n.text("unit.percent"); case .memory: return L10n.text("unit.mib"); case .disk: return L10n.text("unit.rate") }
     }
 
     var body: some View {
@@ -401,9 +401,9 @@ struct ThresholdStepper: View {
             return .handled
         }
         .onAppear { Self.normalize(metric) }
-        .help("←/→ \(Self.readout(Self.step(metric))) \(metric.thresholdUnit)씩, Shift는 10배")
+        .help(L10n.text("alerts.step", Self.readout(Self.step(metric)), metric.thresholdUnit))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("알림 기준 · \(metric.label)")
+        .accessibilityLabel(L10n.text("alerts.threshold", metric.label))
         .accessibilityValue("\(Self.readout(value)) \(spokenUnit)")
         .accessibilityAdjustableAction { direction in
             switch direction {

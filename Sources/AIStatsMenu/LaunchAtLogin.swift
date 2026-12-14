@@ -23,7 +23,7 @@ struct LaunchAtLoginState: Equatable, Sendable {
         switch current {
         case .requiresApproval:
             return Self(status: current,
-                        message: "시스템 설정 › 로그인 항목에서 AIStats를 허용하세요.",
+                        message: L10n.text("login.approval"),
                         messageIsError: false,
                         offerSettings: true)
         default:
@@ -34,7 +34,7 @@ struct LaunchAtLoginState: Equatable, Sendable {
     static func applied(requested enabled: Bool, after: Status, error: Error?) -> Self {
         if after == .unsupported {
             return Self(status: .unsupported,
-                        message: "로그인 시 자동 실행을 설정하려면 AIStats 앱을 여세요.")
+                        message: L10n.text("login.openApp"))
         }
         if after == .requiresApproval {
             return refreshed(from: .requiresApproval)
@@ -46,14 +46,14 @@ struct LaunchAtLoginState: Equatable, Sendable {
         if error != nil {
             return Self(status: after,
                         message: enabled
-                            ? "로그인 시 자동 실행을 켜지 못했습니다. 시스템 설정 › 로그인 항목에서 확인하세요."
-                            : "로그인 시 자동 실행을 끄지 못했습니다. 시스템 설정 › 로그인 항목에서 확인하세요.",
+                            ? L10n.text("login.enableFailed")
+                            : L10n.text("login.disableFailed"),
                         messageIsError: true,
                         offerSettings: true)
         }
         if enabled, after == .notFound {
             return Self(status: after,
-                        message: "로그인 항목을 등록할 수 없습니다. /Applications에 설치된 AIStats 앱에서 다시 시도하세요.",
+                        message: L10n.text("login.install"),
                         messageIsError: true,
                         offerSettings: false)
         }

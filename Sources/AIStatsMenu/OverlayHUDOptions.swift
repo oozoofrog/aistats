@@ -5,19 +5,19 @@ enum OverlayCorner: String, CaseIterable, Codable, Equatable, Sendable {
 
     var label: String {
         switch self {
-        case .bottomRight: "우하"
-        case .topRight: "우상"
-        case .bottomLeft: "좌하"
-        case .topLeft: "좌상"
+        case .bottomRight: L10n.text("corner.bottomRight")
+        case .topRight: L10n.text("corner.topRight")
+        case .bottomLeft: L10n.text("corner.bottomLeft")
+        case .topLeft: L10n.text("corner.topLeft")
         }
     }
 
     var fullLabel: String {
         switch self {
-        case .bottomRight: "우측 하단"
-        case .topRight: "우측 상단"
-        case .bottomLeft: "좌측 하단"
-        case .topLeft: "좌측 상단"
+        case .bottomRight: L10n.text("corner.fullBottomRight")
+        case .topRight: L10n.text("corner.fullTopRight")
+        case .bottomLeft: L10n.text("corner.fullBottomLeft")
+        case .topLeft: L10n.text("corner.fullTopLeft")
         }
     }
 }
@@ -25,7 +25,7 @@ enum OverlayCorner: String, CaseIterable, Codable, Equatable, Sendable {
 enum OverlayStyle: String, CaseIterable, Codable, Equatable, Sendable {
     case xray, strip
 
-    var label: String { self == .xray ? "X-Ray" : "스트립" }
+    var label: String { self == .xray ? "X-Ray" : L10n.text("hud.strip") }
     var cornerRadius: CGFloat { self == .xray ? 16 : 14 }
 }
 

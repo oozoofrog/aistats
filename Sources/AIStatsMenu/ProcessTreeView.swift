@@ -73,15 +73,15 @@ struct ProcessTreeView: View {
         }
         if filter == "all" || filter.hasPrefix("session/") {
             let active = filter == "all" ? Array(agents) : tree.sessions.filter { sessionID($0) == filter }.map(\.agentPid)
-            section("agents", "에이전트에서 시작", active)
+            section("agents", L10n.text("tree.agents"), active)
         }
-        if filter == "all" { section("hosts", "호스트 앱 · 귀속 안 함", Array(tree.hosts.keys)) }
+        if filter == "all" { section("hosts", L10n.text("tree.hosts"), Array(tree.hosts.keys)) }
         if filter == "all" || filter == "unknown" {
             let dev = tree.unknown.filter { Self.isDevRoot(tree.nodes[$0]?.name ?? "") }
-            section("unknown", "출발점 불명 · launchd", dev, hasOther: dev.count < tree.unknown.count)
+            section("unknown", L10n.text("tree.unknown"), dev, hasOther: dev.count < tree.unknown.count)
             let known = Set(dev)
             let other = tree.unknown.filter { !known.contains($0) }
-            if expanded.contains("unknown") && !other.isEmpty { section("other", "기타 (\(other.count))", other, parent: "unknown") }
+            if expanded.contains("unknown") && !other.isEmpty { section("other", L10n.text("tree.other", other.count), other, parent: "unknown") }
         }
         return result
     }
@@ -142,7 +142,7 @@ struct ProcessTreeView: View {
                 Text(verbatim: "FILTER").font(.system(size: 10, weight: .heavy, design: .monospaced))
                     .foregroundStyle(theme.detail)
                     .padding(.top, S.xs)
-                KeyChoice(label: "필터", options: filters, selection: Binding(get: { filter }, set: { key in
+                KeyChoice(label: L10n.text("tree.filter"), options: filters, selection: Binding(get: { filter }, set: { key in
                     guard key != filter else { return }
                     filter = key; selected = nil; expanded.formUnion(["agents", "unknown"])
                 }), arrangement: .wrap, help: help)
@@ -212,10 +212,10 @@ struct ProcessTreeView: View {
 
     private var columnHeader: some View {
         HStack(spacing: S.xs) {
-            Text("\(metric.label) · 막대는 보이는 행 대비").lineLimit(1).truncationMode(.tail)
+            Text(L10n.text("tree.scale", metric.label)).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: S.xxs)
-            if !narrow { Text("자체").frame(width: Self.ownWidth, alignment: .trailing) }
-            Text("합계").frame(width: Self.totalWidth, alignment: .trailing)
+            if !narrow { Text(L10n.text("tree.own")).frame(width: Self.ownWidth, alignment: .trailing) }
+            Text(L10n.text("tree.total")).frame(width: Self.totalWidth, alignment: .trailing)
             Color.clear.frame(width: barWidth, height: 1)
         }
         .font(.system(size: 10, weight: .medium))
@@ -231,12 +231,12 @@ struct ProcessTreeView: View {
             seen[s.name] = n
             return (sessionID(s), "◆ " + s.name + (n > 1 ? " \(n)" : ""))
         }
-        return [("all", "전체")] + sessions + [("unknown", "출발점 불명 \(tree.unattributedCount)")]
+        return [("all", L10n.text("tree.all"))] + sessions + [("unknown", L10n.text("tree.unassigned", tree.unattributedCount))]
     }
 
     private func help(_ key: String) -> String {
         guard let s = tree.sessions.first(where: { sessionID($0) == key }) else { return "" }
-        return "\(s.name) · 서버 PID \(s.serverPid) · 에이전트 PID \(s.agentPid)"
+        return L10n.text("tree.session", s.name, s.serverPid, s.agentPid)
     }
 
     private func reveal(_ request: TraceRequest?, reader: ScrollViewProxy) {
@@ -300,7 +300,7 @@ struct ProcessTreeView: View {
             .accessibilityAction { activate(item) }
             .accessibilityActions {
                 if item.expandable && !item.link {
-                    Button(expanded.contains(item.id) ? "접기" : "펼치기") { toggle(item) }
+                    Button(expanded.contains(item.id) ? L10n.text("tree.collapse") : L10n.text("tree.expand")) { toggle(item) }
                 }
             }
             .accessibilityFocused($accessibleRow, equals: item.id)
@@ -362,23 +362,23 @@ struct ProcessTreeView: View {
     }
 
     private func accessibilityLabel(_ item: TreeItem, leaders: (cpu: Int32?, memory: Int32?)) -> String {
-        guard !item.section else { return item.title + (expanded.contains(item.id) ? ", 펼쳐짐" : ", 접힘") }
+        guard !item.section else { return item.title + (expanded.contains(item.id) ? L10n.text("control.expanded") : L10n.text("control.collapsed")) }
         let node = item.pids.first.flatMap { tree.nodes[$0] }
         var parts = [item.title]
-        if item.link { parts.append("다른 구역으로 이동") }
+        if item.link { parts.append(L10n.text("tree.jump")) }
         if let node {
-            if tree.agents.contains(node.pid) { parts.append("에이전트") }
-            else if tree.sessions.contains(where: { $0.serverPid == node.pid }) { parts.append("MCP 서버") }
+            if tree.agents.contains(node.pid) { parts.append(L10n.text("agent.name")) }
+            else if tree.sessions.contains(where: { $0.serverPid == node.pid }) { parts.append(L10n.text("tree.server")) }
             if !item.link {
                 if item.pids.count == 1 {
                     let fault = Self.fault(node, leaders: leaders, strain: scale.strain)
-                    if fault != .none { parts.append(fault == .critical ? "과부하 원인" : fault.label) }
-                    parts.append("\(metric.label) 자체 \(node.own.display(metric))")
+                    if fault != .none { parts.append(fault == .critical ? L10n.text("tree.culprit") : fault.label) }
+                    parts.append(L10n.text("tree.selfValue", metric.label, node.own.display(metric)))
                 }
-                parts.append("합계 \(tree.total(item.pids).display(metric, total: true))")
+                parts.append(L10n.text("tree.totalValue", tree.total(item.pids).display(metric, total: true)))
             }
         }
-        if item.expandable && !item.link { parts.append(expanded.contains(item.id) ? "펼쳐짐" : "접힘") }
+        if item.expandable && !item.link { parts.append(expanded.contains(item.id) ? L10n.text("tree.expanded") : L10n.text("tree.collapsed")) }
         return parts.joined(separator: ", ")
     }
 }
@@ -401,8 +401,8 @@ private struct NodeInspector: View {
 
     private var origin: String {
         if let owner = node.owner {
-            if owner == node.pid { return "에이전트 자신" }
-            let name = tree.sessions.first { $0.agentPid == owner }?.name ?? tree.nodes[owner]?.name ?? "에이전트"
+            if owner == node.pid { return L10n.text("tree.agentSelf") }
+            let name = tree.sessions.first { $0.agentPid == owner }?.name ?? tree.nodes[owner]?.name ?? L10n.text("agent.name")
             return "\(name) (PID \(owner))"
         }
         return originReasonText(node.reason)
@@ -426,7 +426,7 @@ private struct NodeInspector: View {
                     .help(route)
             }
             field("UP") {
-                Text("\(elapsedText(tree.observedAt.timeIntervalSince(node.started))) · \(Self.since.string(from: node.started)) 시작")
+                Text(L10n.text("tree.started", elapsedText(tree.observedAt.timeIntervalSince(node.started)), Self.since.string(from: node.started)))
                     .monospacedDigit().lineLimit(1)
             }
             field("ORIGIN") { Text(origin).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
@@ -439,7 +439,7 @@ private struct NodeInspector: View {
                         opacity: fault == .none ? FX.neutralOutline : 1)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("선택한 프로세스")
+        .accessibilityLabel(L10n.text("tree.selected"))
     }
 
     private func field(_ label: String, @ViewBuilder _ value: () -> some View) -> some View {
@@ -463,9 +463,9 @@ private struct NodeInspector: View {
         let calm: Ink = metric == .cpu ? .yellow : metric == .memory ? .cyan : .green
         let help: String
         switch metric {
-        case .cpu: help = "막대는 전체 \(scale.logicalCores)코어 대비"
-        case .memory: help = "메모리 출처 · proc_pid_rusage (ri_phys_footprint)"
-        case .disk: help = "막대는 100 MiB/s 대비. 점선은 측정하지 못한 값"
+        case .cpu: help = L10n.text("tree.cpuScale", scale.logicalCores)
+        case .memory: help = L10n.text("tree.memorySource")
+        case .disk: help = L10n.text("tree.diskScale")
         }
         return HStack(spacing: S.sm) {
             Text(verbatim: metric.tag).font(.system(size: 10, weight: .heavy, design: .monospaced))
@@ -479,6 +479,6 @@ private struct NodeInspector: View {
         }
         .help(help)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(metric.label) 자체 \(node.own.display(metric)), 합계 \(total.display(metric, total: true))")
+        .accessibilityLabel(L10n.text("tree.values", metric.label, node.own.display(metric), total.display(metric, total: true)))
     }
 }
