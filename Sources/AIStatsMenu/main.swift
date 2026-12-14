@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var observers = Set<AnyCancellable>()
     private var appearanceObservation: NSKeyValueObservation?
     private var eventMonitor: Any?
+    private lazy var overlayHost = OverlayHost(model: model, theme: theme)
     private lazy var popupHost = makeHost("popover")
     private lazy var windowHost = makeHost("window")
 
@@ -66,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         popover.contentViewController = popupHost.controller
         model.statusUpdates.sink { [weak self] in self?.updateButton() }.store(in: &observers)
         updateButton()
+        overlayHost.restore()
 
         DisplayOptions.observeChanges { [weak self] in self?.updateSettings() }
             .store(in: &observers)
@@ -104,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let next = DisplayOptions.current
         guard theme.options != next else { return }
         theme = Theme(options: next)
+        overlayHost.settings(theme)
         popupHost.settings(theme)
         windowHost.settings(theme)
         dialog?.settings(theme)
@@ -187,6 +190,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             _ = option(metric.tag, value: metric, selected: options.metrics.contains(metric))
         }
         menu.addItem(.separator())
+        let overlay = model.overlayOptions
+        let hud = menu.addItem(withTitle: "오버레이 HUD", action: #selector(toggleOverlay), keyEquivalent: "")
+        hud.target = self
+        hud.state = overlay.isEnabled ? .on : .off
+        if overlay.isEnabled {
+            let move = menu.addItem(withTitle: "오버레이 위치 이동", action: #selector(toggleOverlayMoveMode), keyEquivalent: "")
+            move.target = self
+            move.state = model.screen.overlayUnlocked ? .on : .off
+            let positions = NSMenu()
+            for corner in OverlayCorner.allCases {
+                let item = positions.addItem(withTitle: corner.fullLabel, action: #selector(selectMenuOption(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = corner
+                item.state = overlay.preset == corner ? .on : .off
+            }
+            menu.addItem(withTitle: "오버레이 위치", action: nil, keyEquivalent: "").submenu = positions
+        }
+        menu.addItem(.separator())
         let soundItem = menu.addItem(withTitle: "사운드 효과", action: #selector(toggleSoundEffects), keyEquivalent: "")
         soundItem.target = self
         soundItem.state = model.soundEnabled ? .on : .off
@@ -199,7 +220,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     @objc private func selectMenuOption(_ sender: NSMenuItem) {
         if let metric = sender.representedObject as? MenuBarMetric {
             model.setMenuBarOptions(model.menuBarOptions.toggling(metric))
+        } else if let corner = sender.representedObject as? OverlayCorner {
+            model.setOverlayOptions(model.overlayOptions.pinned(to: corner))
         }
+    }
+
+    @objc private func toggleOverlay() {
+        var next = model.overlayOptions
+        next.isEnabled.toggle()
+        model.setOverlayOptions(next)
+    }
+
+    @objc private func toggleOverlayMoveMode() {
+        overlayHost.toggleMoveMode()
     }
 
     @objc private func toggleSoundEffects() {
@@ -301,11 +334,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let modal = ConfirmationDialog(consent.dialog, theme: theme, screen: host.window?.screen)
         let presentation = host.presentation
         dialog = modal
+        overlayHost.setModalSuspended(true)
         let fromPopover = host === popupHost
         if fromPopover { popover.behavior = .applicationDefined }
         let confirmed = modal.run()
         if fromPopover { popover.behavior = .transient }
         dialog = nil
+        overlayHost.setModalSuspended(false)
         if confirmed { consent.confirm(model) }
         let focus = consent.focus
         DispatchQueue.main.async { [weak host] in host?.restoreFocus(focus, presentation: presentation) }

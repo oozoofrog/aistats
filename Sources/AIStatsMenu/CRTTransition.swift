@@ -190,15 +190,17 @@ final class CRTController: ObservableObject {
 
 struct CRTStage<Content: View>: View {
     @ObservedObject var controller: CRTController
+    var backdrop: Color? = Ink.ground.color
     @ViewBuilder let content: Content
 
     var body: some View {
-        CRTStageView(frame: controller.frame) { content }
+        CRTStageView(frame: controller.frame, backdrop: backdrop) { content }
     }
 }
 
 struct CRTStageView<Content: View>: View {
     let frame: CRTFrame
+    var backdrop: Color? = Ink.ground.color
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -206,7 +208,7 @@ struct CRTStageView<Content: View>: View {
             .scaleEffect(x: frame.scaleX, y: frame.scaleY, anchor: .center)
             .opacity(frame.contentOpacity)
             .background {
-                Ink.ground.color.allowsHitTesting(false).accessibilityHidden(true)
+                backdrop?.allowsHitTesting(false).accessibilityHidden(true)
             }
             .overlay {
                 if frame.hasPhosphor {

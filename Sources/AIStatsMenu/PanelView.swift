@@ -50,6 +50,8 @@ final class PanelContent: ObservableObject {
     let confirm: (AgentTarget) -> Void
     let terminate: (OrphanReport.Row) -> Void
     let setMenuBarOptions: (MenuBarOptions) -> Void
+    let setOverlayOptions: (OverlayHUDOptions) -> Void
+    let toggleOverlayMoveMode: () -> Void
     let setSoundEnabled: (Bool) -> Void
     let setLaunchAtLogin: (Bool) -> Void
     let openLoginItemsSettings: () -> Void
@@ -59,6 +61,8 @@ final class PanelContent: ObservableObject {
          refreshRegistrations: @escaping () -> Void, confirm: @escaping (AgentTarget) -> Void,
          terminate: @escaping (OrphanReport.Row) -> Void = { _ in },
          setMenuBarOptions: @escaping (MenuBarOptions) -> Void = { _ in },
+         setOverlayOptions: @escaping (OverlayHUDOptions) -> Void = { _ in },
+         toggleOverlayMoveMode: @escaping () -> Void = {},
          setSoundEnabled: @escaping (Bool) -> Void = { _ in },
          setLaunchAtLogin: @escaping (Bool) -> Void = { _ in },
          openLoginItemsSettings: @escaping () -> Void = {}) {
@@ -72,6 +76,8 @@ final class PanelContent: ObservableObject {
         self.confirm = confirm
         self.terminate = terminate
         self.setMenuBarOptions = setMenuBarOptions
+        self.setOverlayOptions = setOverlayOptions
+        self.toggleOverlayMoveMode = toggleOverlayMoveMode
         self.setSoundEnabled = setSoundEnabled
         self.setLaunchAtLogin = setLaunchAtLogin
         self.openLoginItemsSettings = openLoginItemsSettings
@@ -327,6 +333,25 @@ struct PanelView: View {
                     ))
                     .frame(maxWidth: .infinity)
                 }
+            }
+            let overlay = screen.overlayOptions
+            HStack {
+                KeyToggle(title: "오버레이 HUD", isOn: Binding(get: { overlay.isEnabled }, set: { enabled in
+                    var next = overlay
+                    next.isEnabled = enabled
+                    content.setOverlayOptions(next)
+                }))
+                if overlay.isEnabled {
+                    KeyToggle(title: "위치 이동", isOn: Binding(
+                        get: { screen.overlayUnlocked }, set: { _ in content.toggleOverlayMoveMode() }
+                    ))
+                }
+            }
+            if overlay.isEnabled {
+                KeyChoice(label: "오버레이 위치", options: OverlayCorner.allCases.map { (Optional($0), $0.label) },
+                          selection: Binding(get: { overlay.preset }, set: { corner in
+                              if let corner { content.setOverlayOptions(overlay.pinned(to: corner)) }
+                          }), arrangement: .stretch, help: { $0?.fullLabel ?? "" })
             }
             KeyToggle(
                 title: "사운드 효과",

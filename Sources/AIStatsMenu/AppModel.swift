@@ -25,6 +25,8 @@ struct ScreenSnapshot {
     var warningGeneration: UInt64 = 0
     var registrations: [AgentTarget: AppModel.AgentRow] = [:]
     var menuBarOptions = MenuBarOptions()
+    var overlayOptions = OverlayHUDOptions()
+    var overlayUnlocked = false
     var soundEnabled = true
     var launchAtLogin = LaunchAtLoginState()
 
@@ -50,6 +52,7 @@ final class AppModel {
     private(set) var screen = ScreenSnapshot()
     private let defaults: UserDefaults
     var menuBarOptions: MenuBarOptions { screen.menuBarOptions }
+    var overlayOptions: OverlayHUDOptions { screen.overlayOptions }
     var soundEnabled: Bool { screen.soundEnabled }
 
     func setMenuBarOptions(_ next: MenuBarOptions) {
@@ -58,6 +61,22 @@ final class AppModel {
         options.save(to: defaults)
         screen.menuBarOptions = options
         CyberSoundPlayer.shared.play(.toggle)
+        publishScreen()
+        statusUpdates.send()
+    }
+
+    func setOverlayOptions(_ next: OverlayHUDOptions) {
+        guard next != overlayOptions else { return }
+        next.save(to: defaults)
+        screen.overlayOptions = next
+        if !next.isEnabled { screen.overlayUnlocked = false }
+        publishScreen()
+        statusUpdates.send()
+    }
+
+    func toggleOverlayMoveMode() {
+        guard overlayOptions.isEnabled else { return }
+        screen.overlayUnlocked.toggle()
         publishScreen()
         statusUpdates.send()
     }
@@ -250,6 +269,7 @@ final class AppModel {
         self.orphanPoll = orphanPoll
         self.lanes = lanes ?? .live(gate: processGate, orphanPoll: orphanPoll)
         screen.menuBarOptions = .load(from: defaults)
+        screen.overlayOptions = .load(from: defaults)
         screen.soundEnabled = CyberSoundPlayer.loadEnabled(from: defaults)
         history = HistoryStore(directory: directory)
         self.termination = termination ?? .live(home: directory)
@@ -268,7 +288,10 @@ final class AppModel {
                 if self.screen.gpuHistory.isEmpty {
                     self.screen.gpuHistory = recent.compactMap(\.gpuPercent).suffix(Self.sparklineLength).map { self.point($0) }
                 }
-                if !self.screen.cpuHistory.isEmpty || !self.screen.gpuHistory.isEmpty { self.publishScreen() }
+                if !self.screen.cpuHistory.isEmpty || !self.screen.gpuHistory.isEmpty {
+                    self.publishScreen()
+                    self.statusUpdates.send()
+                }
             }
         }
         refresh()

@@ -160,6 +160,14 @@ final class PanelHost {
                                        guard token.isCurrent else { return }
                                        self?.model.setMenuBarOptions(options)
                                    },
+                                   setOverlayOptions: { [weak self] options in
+                                       guard token.isCurrent else { return }
+                                       self?.model.setOverlayOptions(options)
+                                   },
+                                   toggleOverlayMoveMode: { [weak self] in
+                                       guard token.isCurrent else { return }
+                                       self?.model.toggleOverlayMoveMode()
+                                   },
                                    setSoundEnabled: { [weak self] enabled in
                                        guard token.isCurrent else { return }
                                        self?.model.setSoundEnabled(enabled)

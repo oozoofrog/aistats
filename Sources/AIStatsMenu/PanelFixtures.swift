@@ -149,6 +149,7 @@ enum PanelFixtures {
     static func render(to directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try renderMenuBar(to: directory)
+        try renderOverlay(to: directory)
         let fixtures: [(name: String, warning: Bool, width: CGFloat, frame: Double?, options: DisplayOptions)] = [
             ("normal", false, S.panelWidth, nil, .init()),
             ("menubar-expanded", false, S.panelWidth, nil, .init()),
@@ -202,7 +203,10 @@ enum PanelFixtures {
                 snapshot.sample?.battery = nil
             }
             let expanded = fixture.name.hasPrefix("menubar-expanded")
-            if expanded { snapshot.menuBarOptions.metrics = MenuBarMetric.allCases }
+            if expanded {
+                snapshot.menuBarOptions.metrics = MenuBarMetric.allCases
+                snapshot.overlayOptions.isEnabled = true
+            }
             let data = PanelData(snapshot)
             let exposure = Exposure()
             let clock = AnimationClock(time: { 0 })
@@ -250,6 +254,57 @@ enum PanelFixtures {
             exposure.invalidate()
             host.pause(closing: true)
         }
+    }
+
+    @MainActor
+    static func renderOverlay(to directory: URL) throws {
+        _ = PanelFonts.shared
+        let agents = try screen()
+        var calm = agents
+        calm.agents = []
+        var warning = calm
+        warning.sample?.memory.pressure = "warning"
+        var overload = try cyberpsychosisScreen()
+        overload.revision = 6
+        var accessible = agents
+        accessible.menuBarOptions = MenuBarOptions(metrics: MenuBarMetric.allCases)
+        let light = Color(white: 0.95)
+        let dark = Ink.ground.color
+
+        func row(_ title: String, _ screen: ScreenSnapshot, background: Color = Ink.surface.color,
+                 active: Bool = false, unlocked: Bool = false, options: DisplayOptions = .init()) -> some View {
+            let presentation = OverlayPresentation(screen: screen, agentActiveRecently: active, options: options)
+            return HStack {
+                Text(title).font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(background == light ? dark : Ink.muted.color)
+                Spacer()
+                OverlayHUDView(presentation: presentation, theme: Theme(options: options),
+                               isUnlocked: unlocked, fixtureBackdrop: true, onLock: {})
+            }
+            .padding(.horizontal, 24)
+            .frame(width: 584, height: 84)
+            .background(background)
+        }
+
+        let sheet = VStack(spacing: 0) {
+            row("CALM / LIGHT", calm, background: light)
+            row("CALM / DARK", calm, background: dark)
+            row("AGENT ACTIVE", agents, active: true)
+            row("WARNING", warning, background: dark)
+            row("OVERDRIVE", overload)
+            row("MOVE MODE", agents, background: dark, unlocked: true)
+            row("HIGH CONTRAST", accessible, background: light,
+                options: .init(reduceMotion: true, increaseContrast: true, reduceTransparency: true))
+        }
+        let renderer = ImageRenderer(content: sheet)
+        renderer.scale = 2
+        guard let image = renderer.cgImage,
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let file = directory.appendingPathComponent("overlay-modes.png")
+        try png.write(to: file, options: .atomic)
+        print(file.path)
     }
 
     @MainActor
