@@ -1,0 +1,282 @@
+import Foundation
+import StatsCore
+import Swiftal
+
+/// Shared rendering primitives for components that exist in both the compact Overlay HUD
+/// (`expansion = 0`) and the expanded Main Panel (`expansion = 1`).
+/// Using one implementation guarantees zero visual pop at both endpoints of a seamless layout morph.
+enum SwiftalSharedComponents {
+    static func clamp01(_ v: Float) -> Float { max(0, min(1, v)) }
+    static func lerp(_ a: Float, _ b: Float, _ t: Float) -> Float { a + (b - a) * t }
+    static func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
+        let u = clamp01((x - edge0) / max(1e-5, edge1 - edge0))
+        return u * u * (3 - 2 * u)
+    }
+    static func lerpRect(_ a: Rect2D, _ b: Rect2D, _ t: Float) -> Rect2D {
+        Rect2D(x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t),
+               width: lerp(a.width, b.width, t), height: lerp(a.height, b.height, t))
+    }
+    static func lerpColor(_ a: ColorRGBA, _ b: ColorRGBA, _ t: Float) -> ColorRGBA {
+        ColorRGBA(r: lerp(a.r, b.r, t), g: lerp(a.g, b.g, t), b: lerp(a.b, b.b, t), a: lerp(a.a, b.a, t))
+    }
+}
+
+/// Unified 7-segment system strain gauge shared by Overlay HUD (`expansion = 0`) and Main Panel (`expansion = 1`).
+enum SwiftalStrainGauge {
+    static func litSegments(_ score: Int) -> Int {
+        score >= 90 ? 7 : score >= SystemStrain.overdriveScore ? 6 : (max(0, score) * 5 + 79) / 80
+    }
+
+    /// Compact HUD segment geometry inside `origin` (`x = xray ? 90 : 17`, `y = xray ? 26 : 24`).
+    static func compactBarRects(originX x: CGFloat, originY y: CGFloat) -> [Rect2D] {
+        (0..<7).map { i in
+            let top = y + CGFloat(13 - i * 5 + (i > 4 ? 1 : 0))
+            return Rect2D(x + 3, top, 9, 3)
+        }
+    }
+
+    static func expandedBarRects(in frame: Rect2D) -> [Rect2D] {
+        let pitch = (frame.height - 44) / 7
+        return (0..<7).map { i in
+            Rect2D(x: frame.x + 5, y: frame.y + 22 + Float(6 - i) * pitch,
+                   width: frame.width - 10, height: max(2, pitch - 3))
+        }
+    }
+
+    static func drawCompact(_ out: inout PrimitiveEmitter, strain: SystemStrain, originX x: CGFloat, originY y: CGFloat) {
+        let gauge: Ink = strain.tier == .cyberpsychosis ? .danger : strain.tier == .elevated ? .amber : .cyan
+        let lit = litSegments(strain.score)
+        let bars = compactBarRects(originX: x, originY: y)
+        for i in 0..<7 {
+            out.roundedRect(bars[i], fill: (i < lit ? gauge : Ink.track).rgba)
+        }
+        out.trace([CGPoint(x: x + 2, y: y - 15.5), CGPoint(x: x + 0.5, y: y - 15.5),
+                   CGPoint(x: x + 0.5, y: y - 6.5), CGPoint(x: x + 2, y: y - 6.5)], gauge.rgba, 1)
+    }
+
+    static func drawExpanded(_ out: inout PrimitiveEmitter, frame f: Rect2D, strain: SystemStrain,
+                             theme: Theme, options: DisplayOptions, animated: Bool, pinnedPhase: Double?) {
+        let ink = strain.tier.ink.rgba
+        let overdrive = strain.tier == .cyberpsychosis
+        out.chamferRect(f, cut: 5, fill: Ink.surface.rgba, border: ink, borderWidth: Float(theme.boundary),
+                        glow: overdrive && options.gutterEffects ? Float(FX.overdriveGlowRadius) : 0)
+        out.label(strain.tier.tag, Rect2D(x: f.x, y: f.y + 5, width: f.width, height: 14),
+                  FontSpec(size: 8, weight: .bold, monospaced: true), ink)
+        let bars = expandedBarRects(in: f)
+        let lit = litSegments(strain.score)
+        for i in 0..<7 {
+            let isLit = i < lit
+            let color: Ink = i >= 5 ? .danger : i == 4 ? .yellow : .cyan
+            out.roundedRect(bars[i], fill: isLit ? color.rgba : Ink.track.rgba,
+                            border: i >= 5 ? Ink.danger.rgba : .clear, borderWidth: 1,
+                            glow: isLit && i >= 5 && options.gutterEffects ? 3 : 0)
+        }
+        if overdrive {
+            let pitch = (f.height - 44) / 7
+            let zone = CGRect(x: CGFloat(f.x + 5), y: CGFloat(f.y + 22),
+                              width: CGFloat(f.width - 10), height: CGFloat(2 * pitch - 3))
+            SwiftalMacSchematic.sparks(&out, zone, .critical, pinnedPhase ?? SparkGeometry.restingPhase,
+                                       77, .identity, options: options, procedural: animated)
+        }
+        out.label(String(strain.score), Rect2D(x: f.x, y: f.maxY - 20, width: f.width, height: 16), .caption, ink)
+    }
+
+    /// Interpolates seamlessly between `drawCompact` (`t = 0`) and `drawExpanded` (`t = 1`).
+    static func drawInterpolated(_ out: inout PrimitiveEmitter,
+                                 compactOriginX ox: CGFloat, compactOriginY oy: CGFloat,
+                                 compactBounds: Rect2D, expandedFrame f: Rect2D,
+                                 strain: SystemStrain, theme: Theme, options: DisplayOptions, t: Float) {
+        let ink = strain.tier.ink.rgba
+        let cardAlpha = SwiftalSharedComponents.smoothstep(0.12, 0.72, t)
+        let frame = SwiftalSharedComponents.lerpRect(compactBounds, f, t)
+        if cardAlpha > 0.01 {
+            out.chamferRect(frame, cut: 5, fill: Ink.surface.rgba.opacity(cardAlpha),
+                            border: ink.opacity(cardAlpha), borderWidth: Float(theme.boundary))
+        }
+        let bracketAlpha = 1 - SwiftalSharedComponents.smoothstep(0, 0.30, t)
+        let hudInk: Ink = strain.tier == .cyberpsychosis ? .danger : strain.tier == .elevated ? .amber : .cyan
+        if bracketAlpha > 0.01 {
+            out.trace([CGPoint(x: ox + 2, y: oy - 15.5), CGPoint(x: ox + 0.5, y: oy - 15.5),
+                       CGPoint(x: ox + 0.5, y: oy - 6.5), CGPoint(x: ox + 2, y: oy - 6.5)],
+                      hudInk.rgba.opacity(bracketAlpha), 1)
+        }
+        let startBars = compactBarRects(originX: ox, originY: oy)
+        let endBars = expandedBarRects(in: f)
+        let lit = litSegments(strain.score)
+        for i in 0..<7 {
+            let bar = SwiftalSharedComponents.lerpRect(startBars[i], endBars[i], t)
+            let isLit = i < lit
+            let expandedColor: Ink = i >= 5 ? .danger : i == 4 ? .yellow : .cyan
+            let color = isLit ? SwiftalSharedComponents.lerpColor(hudInk.rgba, expandedColor.rgba, t) : Ink.track.rgba
+            out.roundedRect(bar, fill: color,
+                            border: (i >= 5 && cardAlpha > 0.15) ? Ink.danger.rgba.opacity(cardAlpha) : .clear,
+                            borderWidth: i >= 5 ? 1 : 0,
+                            glow: isLit && i >= 5 && options.gutterEffects ? 3 * cardAlpha : 0)
+        }
+        let labelAlpha = SwiftalSharedComponents.smoothstep(0.38, 0.85, t)
+        if labelAlpha > 0.01 {
+            out.label(strain.tier.tag, Rect2D(x: frame.x, y: frame.y + 5, width: frame.width, height: 14),
+                      FontSpec(size: 8, weight: .bold, monospaced: true), ink.opacity(labelAlpha))
+            out.label(String(strain.score), Rect2D(x: frame.x, y: frame.maxY - 20, width: frame.width, height: 16),
+                      .caption, ink.opacity(labelAlpha))
+        }
+    }
+}
+
+/// Unified metric readout cell shared by Overlay HUD (`expansion = 0`) and Main Panel slots (`expansion = 1`).
+enum SwiftalMetricCell {
+    static func drawCompact(_ out: inout PrimitiveEmitter, cell: StatusMetricCell,
+                            left: CGFloat, centerY y: CGFloat, width w: CGFloat,
+                            xray: Bool, cellCount: Int, showUpload: Bool) {
+        let ink: Ink = cell.fault == .critical ? .danger : cell.fault == .warning ? .amber : .cyan
+        let upload = cell.metric == .network && showUpload
+        let value = cell.metric == .network && cell.available
+            ? (upload ? "↑" + (cell.secondaryText ?? "") : "↓" + cell.valueText)
+            : cell.available ? cell.compactPixelValue : "—"
+        let segments = upload ? cell.secondarySegments : cell.segments
+        out.label(cell.metric.tag + (cell.fault == .none ? "" : "!"), Rect2D(left, y - 18, w, 11),
+                  FontSpec(family: "Orbitron-Bold", size: 9, tracking: 0.7), ink.rgba)
+        let size: Float = xray && cellCount == 5 ? 12 : 14
+        let fit = Float(w - 2) / (0.6 * Float(max(1, value.count)))
+        out.label(value, Rect2D(left, y - 6, w, 19), FontSpec(family: "JetBrainsMono-Bold", size: min(size, fit)),
+                  cell.fault == .none ? Ink.text.rgba : ink.rgba)
+        let bar = min(xray ? 34 : 40, w - 2)
+        let pitch = (bar + 2) / 5
+        for i in 0..<5 {
+            let slot = Rect2D(left + (w - bar) / 2 + CGFloat(i) * pitch, y + 14, pitch - 2, 3)
+            out.roundedRect(slot, fill: (i < (segments ?? 0) ? ink : Ink.track).rgba)
+        }
+    }
+
+    static func drawExpanded(_ out: inout PrimitiveEmitter, frame f: Rect2D, id: MetricID,
+                             metric: MetricDisplay, label: (tag: String, name: String),
+                             fault: ComponentFault, active: Bool, focused: Bool,
+                             theme: Theme, options: DisplayOptions, detail: ColorRGBA, alpha: Float = 1) {
+        let ink = id.ink(metric, fault).rgba.opacity(alpha)
+        let inset: Float = f.width < 90 ? 4 : 7
+        let x = f.x + inset, w = f.width - 2 * inset
+        let border = (active && options.increaseContrast ? Ink.focus.rgba : id.ink(metric, fault).rgba)
+        out.chamferRect(f, cut: Float(S.smallChamfer), fill: Ink.surface.rgba.opacity(alpha),
+                        border: border.opacity(alpha * (active || fault != .none || options.increaseContrast ? 1 : 0.55)),
+                        borderWidth: active ? 2 : Float(theme.boundary))
+        if focused {
+            out.chamferRect(Rect2D(x: f.x - 2, y: f.y - 2, width: f.width + 4, height: f.height + 4),
+                            cut: 8, fill: .clear, border: Ink.focus.rgba.opacity(alpha), borderWidth: 2)
+        }
+        let symbol = !metric.available ? "⊟ " : fault == .critical ? "ϟ " : fault == .warning ? "⚠ " : ""
+        let reading = symbol + (metric.compactReading ?? metric.reading)
+        let tag = (active ? "▸" : "") + label.tag
+        let tagWidth = CoreTextMeasurer.shared.measure(tag, font: .caption).width + 3
+        out.text(tag, frame: Rect2D(x: x, y: f.y + 6, width: tagWidth, height: 15), font: .caption, color: ink)
+        out.fitted(label.name, Rect2D(x: x + tagWidth, y: f.y + 6, width: w - tagWidth, height: 15),
+                   FontSpec(size: f.width < 90 ? 9 : 10), detail.opacity(alpha), alignment: .trailing)
+        out.fitted(reading, Rect2D(x: x, y: f.y + 22, width: w, height: 22),
+                   FontSpec(family: "JetBrainsMono-Bold", size: id == .network || !metric.available ? 12 : 16,
+                            monospaced: true), ink)
+        let bar = Rect2D(x: x, y: f.maxY - 10, width: w, height: 3)
+        out.roundedRect(bar, fill: Ink.track.rgba.opacity(alpha))
+        if let fraction = metric.fraction {
+            var filled = bar
+            filled.width *= Float(MotionMath.clamp(fraction))
+            if filled.width > 0 { out.roundedRect(filled, fill: ink) }
+        } else if metric.available {
+            for i in 0..<3 {
+                out.roundedRect(Rect2D(x: x + Float(i * 7), y: bar.y, width: 5, height: 3), fill: ink)
+            }
+        }
+    }
+
+    /// Interpolates seamlessly between `drawCompact` (`t = 0`) and `drawExpanded` (`t = 1`).
+    static func drawInterpolated(_ out: inout PrimitiveEmitter,
+                                 compactLeft left: CGFloat, compactCenterY cy: CGFloat, compactWidth cw: CGFloat,
+                                 xray: Bool, cellCount: Int, showUpload: Bool, hudCell: StatusMetricCell,
+                                 expandedFrame target: Rect2D, id: MetricID, metric: MetricDisplay,
+                                 label: (tag: String, name: String), fault: ComponentFault,
+                                 active: Bool, theme: Theme, options: DisplayOptions, detail: ColorRGBA, t: Float) {
+        let startRect = Rect2D(left, cy - 18, cw, 38)
+        let rect = SwiftalSharedComponents.lerpRect(startRect, target, t)
+        let cardAlpha = SwiftalSharedComponents.smoothstep(0.14, 0.72, t)
+        let hudInk: Ink = hudCell.fault == .critical ? .danger : hudCell.fault == .warning ? .amber : .cyan
+        let panelInk = id.ink(metric, fault).rgba
+        let ink = SwiftalSharedComponents.lerpColor(hudInk.rgba, panelInk, t)
+
+        if cardAlpha > 0.01 {
+            let border = (active && options.increaseContrast ? Ink.focus.rgba : panelInk)
+            out.chamferRect(rect, cut: Float(S.smallChamfer),
+                            fill: Ink.surface.rgba.opacity(cardAlpha),
+                            border: border.opacity(cardAlpha * (active || fault != .none || options.increaseContrast ? 1 : 0.55)),
+                            borderWidth: active ? 2 : Float(theme.boundary))
+        }
+
+        let endInset: Float = target.width < 90 ? 4 : 7
+        let inset = SwiftalSharedComponents.lerp(0, endInset, t)
+        let w = max(12, rect.width - 2 * inset)
+
+        // Tag glides from centered compact label to leading slot header; localized name fades in.
+        let tagStartBox = Rect2D(left, cy - 18, cw, 11)
+        let symbol = !metric.available ? "⊟ " : fault == .critical ? "ϟ " : fault == .warning ? "⚠ " : ""
+        let expandedTag = (active ? "▸" : "") + label.tag
+        let expandedTagWidth = CoreTextMeasurer.shared.measure(expandedTag, font: .caption).width + 3
+        let tagEndBox = Rect2D(x: target.x + endInset, y: target.y + 6, width: expandedTagWidth, height: 15)
+        let tagBox = SwiftalSharedComponents.lerpRect(tagStartBox, tagEndBox, t)
+        let tagText = t < 0.45 ? (hudCell.metric.tag + (hudCell.fault == .none ? "" : "!")) : expandedTag
+        let tagFont = t < 0.45
+            ? FontSpec(family: "Orbitron-Bold", size: 9, tracking: 0.7)
+            : FontSpec.caption
+        out.text(tagText, frame: tagBox, font: tagFont, color: ink, alignment: t < 0.35 ? .center : .leading)
+
+        let nameAlpha = SwiftalSharedComponents.smoothstep(0.45, 0.88, t)
+        if nameAlpha > 0.01 {
+            out.fitted(label.name,
+                       Rect2D(x: rect.x + inset + expandedTagWidth, y: rect.y + 6,
+                              width: max(8, w - expandedTagWidth), height: 15),
+                       FontSpec(size: rect.width < 90 ? 9 : 10), detail.opacity(nameAlpha), alignment: .trailing)
+        }
+
+        // Value glides from centered compact readout to expanded slot readout.
+        let upload = hudCell.metric == .network && showUpload
+        let compactValue = hudCell.metric == .network && hudCell.available
+            ? (upload ? "↑" + (hudCell.secondaryText ?? "") : "↓" + hudCell.valueText)
+            : hudCell.available ? hudCell.compactPixelValue : "—"
+        let expandedValue = symbol + (metric.compactReading ?? metric.reading)
+        let compactFontSize: Float = xray && cellCount == 5 ? 12 : 14
+        let compactFit = Float(cw - 2) / (0.6 * Float(max(1, compactValue.count)))
+        let startSize = min(compactFontSize, compactFit)
+        let endSize: Float = id == .network || !metric.available ? 12 : 16
+        let valueBox = SwiftalSharedComponents.lerpRect(
+            Rect2D(left, cy - 6, cw, 19),
+            Rect2D(x: target.x + endInset, y: target.y + 22, width: target.width - 2 * endInset, height: 22),
+            t
+        )
+        let valueColor = SwiftalSharedComponents.lerpColor(hudCell.fault == .none ? Ink.text.rgba : hudInk.rgba, panelInk, t)
+        out.fitted(t < 0.45 ? compactValue : expandedValue, valueBox,
+                   FontSpec(family: "JetBrainsMono-Bold", size: SwiftalSharedComponents.lerp(startSize, endSize, t),
+                            monospaced: true),
+                   valueColor, alignment: t < 0.35 ? .center : .leading)
+
+        // Bar smoothly morphs from the 5 compact segments into the continuous expanded heat bar.
+        let compactBarW = min(xray ? 34 : 40, cw - 2)
+        let compactBarBox = Rect2D(left + (cw - compactBarW) / 2, cy + 14, compactBarW, 3)
+        let expandedBarBox = Rect2D(x: target.x + endInset, y: target.maxY - 10, width: target.width - 2 * endInset, height: 3)
+        let barBox = SwiftalSharedComponents.lerpRect(compactBarBox, expandedBarBox, t)
+        if t < 0.35 {
+            let segments = upload ? hudCell.secondarySegments : hudCell.segments
+            let pitch = (barBox.width + 2) / 5
+            for i in 0..<5 {
+                let seg = Rect2D(x: barBox.x + Float(i) * pitch, y: barBox.y, width: max(1, pitch - 2), height: 3)
+                out.roundedRect(seg, fill: (i < (segments ?? 0) ? ink : Ink.track.rgba))
+            }
+        } else {
+            out.roundedRect(barBox, fill: Ink.track.rgba)
+            if let fraction = metric.fraction {
+                var filled = barBox
+                filled.width *= Float(MotionMath.clamp(fraction))
+                if filled.width > 0 { out.roundedRect(filled, fill: ink) }
+            } else if metric.available {
+                for i in 0..<3 {
+                    out.roundedRect(Rect2D(x: barBox.x + Float(i * 7), y: barBox.y, width: 5, height: 3), fill: ink)
+                }
+            }
+        }
+    }
+}

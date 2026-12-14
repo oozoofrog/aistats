@@ -18,8 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     private var statusReadingsWritten: TimeInterval?
     private enum StandalonePanelMode: Equatable {
         case closed
-        case charging(hudFrame: CGRect, panelFrame: CGRect, corner: OverlayCorner)
-        case hoverExpanded(hudFrame: CGRect, initialOrigin: CGPoint, corner: OverlayCorner)
+        case hoverExpanded(restHUDFrame: CGRect, initialOrigin: CGPoint, corner: OverlayCorner)
         case collapsing
         case pinned
     }
@@ -77,14 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         }
         model.statusUpdates.sink { [weak self] in self?.updateButton() }.store(in: &observers)
         updateButton()
-        overlayHost.onHoverChargeStart = { [weak self] anchorFrame, corner, screen in
-            self?.beginHoverCharge(fromHUDFrame: anchorFrame, corner: corner, on: screen)
-        }
-        overlayHost.onHoverChargeCancel = { [weak self] in
-            self?.cancelHoverCharge()
-        }
-        overlayHost.onOpenPanel = { [weak self] anchorFrame, corner, screen in
-            self?.openMainPanelSeamlessly(fromHUDFrame: anchorFrame, corner: corner, on: screen)
+        overlayHost.onOpenPanel = { [weak self] bloomedFrame, restFrame, corner, screen in
+            self?.openMainPanelSeamlessly(fromBloomedFrame: bloomedFrame, restHUDFrame: restFrame, corner: corner, on: screen)
         }
         overlayHost.restore()
 
@@ -160,75 +153,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         windowHost.setApplicationHidden(false)
     }
 
-    private func beginHoverCharge(fromHUDFrame hudFrame: CGRect, corner: OverlayCorner, on screen: NSScreen) {
-        guard dialog == nil, !theme.options.reduceMotion else { return }
-        switch standaloneMode {
-        case .closed, .collapsing: break
-        case .charging, .hoverExpanded, .pinned: return
-        }
-        morphGeneration &+= 1
-        windowHost.resize(on: screen)
-        let panelFrame = OverlayPanelPlacement.morphFrame(for: windowHost.size, over: hudFrame,
-                                                          corner: corner, visibleFrame: screen.visibleFrame)
-        if window == nil {
-            let w = MainPanelWindow(contentViewController: windowHost.controller, size: panelFrame.size)
-            w.delegate = self
-            window = w
-        }
-        guard let window else { return }
-        isPositioningWindow = true
-        window.setFrame(panelFrame, display: false)
-        isPositioningWindow = false
-        window.level = .floating
-        window.hasShadow = false
-        window.ignoresMouseEvents = true
-
-        let hudPres = overlayHost.currentPresentation
-            ?? OverlayPresentation(screen: model.screen, agentActiveRecently: model.agentActiveRecently, options: theme.options)
-        let hudRect = HUDElementGeometry.hudRectInPanel(hudFrame: hudFrame, panelFrame: panelFrame)
-        let targets = MorphTargets.extract(from: nil, panelSize: panelFrame.size)
-        let state = SwiftalMorphState(hud: hudPres, panel: PanelData(model.screen), theme: theme, corner: corner,
-                                      hudRectInPanel: hudRect, targets: targets,
-                                      fanRotors: overlayHost.currentFanRotors,
-                                      selectedMetric: windowHost.selectedMetric, bloom: 0, progress: 0)
-        guard morph.prepare(in: windowHost.controller.view, state: state) != nil else { return }
-        standaloneMode = .charging(hudFrame: hudFrame, panelFrame: panelFrame, corner: corner)
-        window.orderFrontRegardless()
-        overlayHost.setChargeHidden(true)
-        morph.animate(on: window, duration: 0.50, bloom: 1, progress: 0, isMorphPhase: false) {}
-    }
-
-    private func cancelHoverCharge() {
-        guard case .charging = standaloneMode, let window else {
-            overlayHost.setChargeHidden(false)
-            return
-        }
-        morphGeneration &+= 1
-        let generation = morphGeneration
-        standaloneMode = .collapsing
-        morph.animate(on: window, duration: 0.14, bloom: 0, progress: 0, isMorphPhase: false) { [weak self, weak window] in
-            guard let self, self.morphGeneration == generation else { return }
-            self.overlayHost.setChargeHidden(false)
-            self.morph.teardown()
-            if let window {
-                window.ignoresMouseEvents = false
-                self.finishImmediateWindowClose(window)
-            }
-            self.standaloneMode = .closed
-        }
-    }
-
-    private func openMainPanelSeamlessly(fromHUDFrame hudFrame: CGRect, corner: OverlayCorner, on screen: NSScreen) {
+    private func openMainPanelSeamlessly(fromBloomedFrame bloomedFrame: CGRect, restHUDFrame: CGRect,
+                                         corner: OverlayCorner, on screen: NSScreen) {
         guard dialog == nil else { return }
         if case .pinned = standaloneMode, let window, window.isVisible {
-            showWindow(anchoredNear: hudFrame, on: screen)
+            showWindow(anchoredNear: restHUDFrame, on: screen)
             return
         }
         morphGeneration &+= 1
         let generation = morphGeneration
         stopHoverExitMonitoring()
         windowHost.resize(on: screen)
-        let panelFrame = OverlayPanelPlacement.morphFrame(for: windowHost.size, over: hudFrame,
+        let panelFrame = OverlayPanelPlacement.morphFrame(for: windowHost.size, over: restHUDFrame,
                                                           corner: corner, visibleFrame: screen.visibleFrame)
         if window == nil {
             let w = MainPanelWindow(contentViewController: windowHost.controller, size: panelFrame.size)
@@ -243,15 +179,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         window.level = .floating
         window.ignoresMouseEvents = false
         window.hasShadow = theme.options.reduceMotion
-        standaloneMode = .hoverExpanded(hudFrame: hudFrame, initialOrigin: panelFrame.origin, corner: corner)
+        standaloneMode = .hoverExpanded(restHUDFrame: restHUDFrame, initialOrigin: panelFrame.origin, corner: corner)
+
+        let reduceMotion = theme.options.reduceMotion
+        if !reduceMotion { windowHost.setHideSharedElements(true) }
         windowHost.open(on: screen, suppressCRTTransition: true)
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.orderFrontRegardless()
         windowHost.reconcile()
-        overlayHost.setSuppressedForPanel(true, animated: false)
 
-        if theme.options.reduceMotion {
+        if reduceMotion {
+            overlayHost.setSuppressedForPanel(true, animated: false)
             morph.teardown()
+            windowHost.setHideSharedElements(false)
             windowHost.clearMorphAnimation()
             window.hasShadow = true
             window.invalidateShadow()
@@ -262,23 +202,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let targets = windowHost.extractMorphTargets()
         let hudPres = overlayHost.currentPresentation
             ?? OverlayPresentation(screen: model.screen, agentActiveRecently: model.agentActiveRecently, options: theme.options)
-        let hudRect = HUDElementGeometry.hudRectInPanel(hudFrame: hudFrame, panelFrame: panelFrame)
+        let hudRect = HUDElementGeometry.hudRectInPanel(hudFrame: bloomedFrame, panelFrame: panelFrame)
         let rotors = overlayHost.currentFanRotors.isEmpty ? windowHost.currentFanRotors : overlayHost.currentFanRotors
         let startState = SwiftalMorphState(hud: hudPres, panel: windowHost.appliedData ?? PanelData(model.screen),
                                            theme: theme, corner: corner, hudRectInPanel: hudRect, targets: targets,
-                                           fanRotors: rotors, selectedMetric: windowHost.selectedMetric,
-                                           bloom: 1, progress: 0)
-        windowHost.swiftalHostView?.layer?.opacity = 0
+                                           fanRotors: rotors, selectedMetric: windowHost.selectedMetric, progress: 0)
         if morph.prepare(in: windowHost.controller.view, state: startState) != nil {
-            morph.animate(on: window, duration: 0.34, bloom: 1, progress: 1, isMorphPhase: true,
+            overlayHost.setSuppressedForPanel(true, animated: false)
+            morph.animate(on: window, duration: 0.34, to: 1,
                           panelHost: { [weak self] in self?.windowHost.swiftalHostView }) { [weak self, weak window] in
                 guard let self, self.morphGeneration == generation, let window, window.isVisible else { return }
+                self.windowHost.setHideSharedElements(false)
                 self.morph.teardown()
                 self.windowHost.clearMorphAnimation()
                 window.hasShadow = true
                 window.invalidateShadow()
             }
         } else {
+            overlayHost.setSuppressedForPanel(true, animated: false)
+            windowHost.setHideSharedElements(false)
             windowHost.clearMorphAnimation()
             window.hasShadow = true
             window.invalidateShadow()
@@ -326,6 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         guard case .hoverExpanded = standaloneMode else { return }
         standaloneMode = .pinned
         stopHoverExitMonitoring()
+        windowHost.setHideSharedElements(false)
         morph.teardown()
         windowHost.clearMorphAnimation()
         if let window {
@@ -338,7 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     }
 
     private func collapseHoverPanelToHUD(requireExit: Bool) {
-        guard case .hoverExpanded(let hudFrame, _, let corner) = standaloneMode, let window, dialog == nil else { return }
+        guard case .hoverExpanded(let restHUDFrame, _, let corner) = standaloneMode, let window, dialog == nil else { return }
         if !requireExit {
             let activeBounds = window.frame.insetBy(dx: -8, dy: -8)
             if activeBounds.contains(NSEvent.mouseLocation) || NSEvent.pressedMouseButtons != 0 {
@@ -353,7 +296,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         window.hasShadow = false
         let reduceMotion = theme.options.reduceMotion
         if !reduceMotion && window.isVisible {
-            let targetHUDFrame = overlayHost.panel.frame.isEmpty ? hudFrame : overlayHost.panel.frame
+            let targetHUDFrame = overlayHost.panel.frame.isEmpty ? restHUDFrame : overlayHost.panel.frame
             let hudRect = HUDElementGeometry.hudRectInPanel(hudFrame: targetHUDFrame, panelFrame: window.frame)
             let targets = windowHost.extractMorphTargets()
             let hudPres = overlayHost.currentPresentation
@@ -361,19 +304,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             let startState = SwiftalMorphState(hud: hudPres, panel: windowHost.appliedData ?? PanelData(model.screen),
                                                theme: theme, corner: corner, hudRectInPanel: hudRect, targets: targets,
                                                fanRotors: windowHost.currentFanRotors,
-                                               selectedMetric: windowHost.selectedMetric, bloom: 0, progress: 1)
+                                               selectedMetric: windowHost.selectedMetric, progress: 1)
+            windowHost.setHideSharedElements(true)
             if morph.prepare(in: windowHost.controller.view, state: startState) != nil {
-                morph.animate(on: window, duration: 0.26, bloom: 0, progress: 0, isMorphPhase: true,
+                morph.animate(on: window, duration: 0.26, to: 0,
                               panelHost: { [weak self] in self?.windowHost.swiftalHostView }) { [weak self, weak window] in
                     guard let self, self.morphGeneration == generation, let window else { return }
                     self.overlayHost.setSuppressedForPanel(false, animated: false, requireExit: requireExit)
                     self.morph.teardown()
+                    self.windowHost.setHideSharedElements(false)
                     self.finishImmediateWindowClose(window)
                 }
                 return
             }
         }
         morph.teardown()
+        windowHost.setHideSharedElements(false)
         overlayHost.setSuppressedForPanel(false, animated: false, requireExit: requireExit)
         finishImmediateWindowClose(window)
     }
@@ -386,9 +332,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     private func showWindow(anchoredNear hudFrame: CGRect? = nil, on screen: NSScreen? = nil) {
         stopHoverExitMonitoring()
+        windowHost.setHideSharedElements(false)
         morph.teardown()
         morphGeneration &+= 1
-        overlayHost.setChargeHidden(false)
         if overlayHost.suppressedForPanel {
             overlayHost.setSuppressedForPanel(false, animated: false, requireExit: false)
         }
@@ -653,9 +599,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             return
         }
         stopHoverExitMonitoring()
+        windowHost.setHideSharedElements(false)
         morph.teardown()
         standaloneMode = .closed
-        overlayHost.setChargeHidden(false)
         if overlayHost.suppressedForPanel {
             overlayHost.setSuppressedForPanel(false, animated: false, requireExit: true)
         }

@@ -43,6 +43,7 @@ struct SwiftalPanelState: Equatable, Sendable {
     var pinnedPhase: Double?
     var standalone = false
     var bezelless = false
+    var hideSharedElements = false
     // Swiftal resolves bodies on its own queue, outside the caller's task-local scope.
     var language = L10n.language
 
@@ -71,7 +72,8 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.selectedMetric == rhs.selectedMetric && lhs.fanRotors == rhs.fanRotors
             && lhs.showMenuBarOptions == rhs.showMenuBarOptions && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
-            && lhs.standalone == rhs.standalone && lhs.bezelless == rhs.bezelless && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
+            && lhs.standalone == rhs.standalone && lhs.bezelless == rhs.bezelless
+            && lhs.hideSharedElements == rhs.hideSharedElements && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
             && a.screen.launchAtLogin == b.screen.launchAtLogin && a.warnings == b.warnings
             && a.screen.topProcesses == b.screen.topProcesses && a.screen.terminations == b.screen.terminations
             && a.screen.tree?.observedAt == b.screen.tree?.observedAt

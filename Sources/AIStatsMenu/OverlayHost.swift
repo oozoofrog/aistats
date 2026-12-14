@@ -46,19 +46,26 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     private var placement: OverlayHUDOptions?
     private var enabled = false
     private var unlocked = false
-    var onHoverChargeStart: ((CGRect, OverlayCorner, NSScreen) -> Void)?
-    var onHoverChargeCancel: (() -> Void)?
-    var onOpenPanel: ((CGRect, OverlayCorner, NSScreen) -> Void)?
+    var onOpenPanel: ((CGRect, CGRect, OverlayCorner, NSScreen) -> Void)?
     var hoverDwellDuration: Duration = .milliseconds(500)
     var pointerButtons: () -> Int = { Int(NSEvent.pressedMouseButtons) }
     private(set) var hovered = false
+    private(set) var bloomScale: CGFloat = 1
     private(set) var suppressedForPanel = false
     private var requirePointerExitBeforeCharge = false
     private var hoverDwellTask: Task<Void, Never>?
+    private var bloomDisplayLink: CADisplayLink?
+    private var bloomRestFrame: CGRect?
+    private var bloomStartTime: CFTimeInterval = 0
+    private var bloomDuration: CFTimeInterval = 0.5
+    private var bloomFrom: CGFloat = 0
+    private var bloomTo: CGFloat = 0
+    private var bloomProgress: CGFloat = 0
     private var suppressGeneration: UInt64 = 0
     private var lastPointerLocation: NSPoint?
     var currentFanRotors: [GPURotor] { fanRotors.rotors }
     var currentPresentation: OverlayPresentation? { presentation }
+    private static let maxBloomScale: CGFloat = 1.07
     private var pointerMonitors: AnyCancellable?
     var isMonitoringPointer: Bool { pointerMonitors != nil }
     private var suspended = false
@@ -77,6 +84,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     deinit {
         dragSettle?.cancel()
         hoverDwellTask?.cancel()
+        bloomDisplayLink?.invalidate()
     }
 
     init(model: AppModel, theme: Theme, panel: OverlayHUDPanel? = nil) {
@@ -128,8 +136,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     func settings(_ theme: Theme) {
         self.theme = theme
         if !allowsMotion {
-            hostingView?.layer?.removeAnimation(forKey: "hoverBloom")
-            hostingView?.layer?.removeAnimation(forKey: "morph")
+            resetBloomImmediate()
         }
         presentation = nil
         sync()
@@ -206,30 +213,17 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         startHoverCharge()
     }
 
-    /// Temporarily hides the HUD window visually while keeping pointer tracking active during the 0.5s hover bloom.
-    func setChargeHidden(_ hidden: Bool) {
-        guard !suppressedForPanel else { return }
-        panel.alphaValue = hidden ? 0 : 1
-    }
-
-    /// Begins a 0.5s hover bloom: if the pointer stays over the HUD throughout, triggers seamless morphing to Main Panel.
+    /// Begins a 0.5s in-place hover bloom directly on the HUD panel (zero window swap, zero relayout).
+    /// If the pointer remains over the HUD throughout, hands off seamlessly to the Main Panel morph.
     private func startHoverCharge() {
-        guard let screen = panel.screen else { return }
+        guard panel.screen != nil else { return }
         hovered = true
         panel.ignoresMouseEvents = true
-        if let onHoverChargeStart {
-            onHoverChargeStart(panel.frame, model.overlayOptions.corner, screen)
-        } else if allowsMotion, let hostLayer = hostingView?.layer {
+        if allowsMotion {
+            if bloomRestFrame == nil { bloomRestFrame = panel.frame }
             let seconds = Double(hoverDwellDuration.components.seconds)
                 + Double(hoverDwellDuration.components.attoseconds) / 1e18
-            let bloom = CABasicAnimation(keyPath: "transform")
-            bloom.fromValue = CATransform3DIdentity
-            bloom.toValue = CATransform3DMakeScale(1.06, 1.06, 1)
-            bloom.duration = max(0.08, seconds)
-            bloom.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
-            bloom.fillMode = .forwards
-            bloom.isRemovedOnCompletion = false
-            hostLayer.add(bloom, forKey: "hoverBloom")
+            startBloomAnimation(to: 1, duration: max(0.08, seconds))
         }
         hoverDwellTask?.cancel()
         let dwell = hoverDwellDuration
@@ -250,56 +244,117 @@ final class OverlayHost: NSObject, NSWindowDelegate {
             cancelHoverCharge()
             return
         }
-        let frame = panel.frame
+        let currentFrame = panel.frame
+        let restFrame = bloomRestFrame ?? currentFrame
         let corner = model.overlayOptions.corner
         hovered = false
-        hostingView?.layer?.removeAnimation(forKey: "hoverBloom")
-        onOpenPanel?(frame, corner, screen)
+        stopBloomDisplayLink()
+        onOpenPanel?(currentFrame, restFrame, corner, screen)
     }
 
-    private func cancelHoverCharge(notify: Bool = true) {
-        let wasHovered = hovered
+    private func cancelHoverCharge(immediate: Bool = false) {
         hovered = false
         hoverDwellTask?.cancel()
         hoverDwellTask = nil
-        hostingView?.layer?.removeAnimation(forKey: "hoverBloom")
-        if wasHovered && notify {
-            onHoverChargeCancel?()
+        if immediate || !allowsMotion || bloomProgress <= 0 {
+            resetBloomImmediate()
+        } else {
+            startBloomAnimation(to: 0, duration: 0.16)
         }
-        if !suppressedForPanel && onHoverChargeCancel == nil {
-            panel.alphaValue = 1
+    }
+
+    private func startBloomAnimation(to target: CGFloat, duration: CFTimeInterval) {
+        stopBloomDisplayLink()
+        guard let rest = bloomRestFrame, let host = hostingView else { return }
+        host.metalView.autoresizingMask = []
+        host.metalView.frame = CGRect(origin: .zero, size: rest.size)
+        bloomFrom = bloomProgress
+        bloomTo = target
+        bloomDuration = max(0.01, duration)
+        bloomStartTime = CACurrentMediaTime()
+        let link = panel.displayLink(target: self, selector: #selector(stepBloom(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        bloomDisplayLink = link
+    }
+
+    @objc private func stepBloom(_ link: CADisplayLink) {
+        guard let rest = bloomRestFrame, let screen = panel.screen ?? NSScreen.main else {
+            resetBloomImmediate()
+            return
         }
+        let raw = min(1.0, max(0.0, (CACurrentMediaTime() - bloomStartTime) / bloomDuration))
+        let eased = CGFloat(1 - pow(1 - raw, 3))
+        bloomProgress = bloomFrom + (bloomTo - bloomFrom) * eased
+        let scale = 1 + (Self.maxBloomScale - 1) * bloomProgress
+        bloomScale = scale
+        let targetFrame = HUDElementGeometry.bloomedScreenFrame(rest, corner: model.overlayOptions.corner,
+                                                                scale: scale, visibleFrame: screen.visibleFrame)
+        applyBloomGeometry(frame: targetFrame, restSize: rest.size)
+        if raw >= 1.0 {
+            stopBloomDisplayLink()
+            if bloomTo == 0 {
+                resetBloomImmediate()
+            }
+        }
+    }
+
+    private func applyBloomGeometry(frame: CGRect, restSize: CGSize) {
+        guard restSize.width > 0, restSize.height > 0 else { return }
+        let sx = frame.width / restSize.width
+        let sy = frame.height / restSize.height
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        positioning = true
+        panel.setFrame(frame, display: true)
+        positioning = false
+        if let metal = hostingView?.metalView {
+            metal.frame = CGRect(origin: .zero, size: restSize)
+            metal.layer?.transform = CATransform3DMakeScale(sx, sy, 1)
+        }
+        CATransaction.commit()
+    }
+
+    private func stopBloomDisplayLink() {
+        bloomDisplayLink?.invalidate()
+        bloomDisplayLink = nil
+    }
+
+    private func resetBloomImmediate() {
+        stopBloomDisplayLink()
+        let rest = bloomRestFrame
+        bloomRestFrame = nil
+        bloomProgress = 0
+        bloomScale = 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let metal = hostingView?.metalView {
+            metal.layer?.transform = CATransform3DIdentity
+            metal.autoresizingMask = [.width, .height]
+            if let host = hostingView { metal.frame = host.bounds }
+        }
+        if let rest, panel.frame != rest {
+            positioning = true
+            panel.setFrame(rest, display: true)
+            positioning = false
+            if let host = hostingView { host.metalView.frame = host.bounds }
+        }
+        CATransaction.commit()
     }
 
     /// Suppresses the HUD while the Main Panel occupies its place during a seamless morph transition,
     /// without altering the persisted `overlayOptions`.
     func setSuppressedForPanel(_ suppressed: Bool, animated: Bool, requireExit: Bool = false) {
         suppressGeneration &+= 1
-        let generation = suppressGeneration
         if suppressed {
             guard !suppressedForPanel else { return }
             suppressedForPanel = true
-            cancelHoverCharge(notify: false)
+            cancelHoverCharge(immediate: true)
             updateInteraction()
             guard panel.isVisible else { return }
-            if animated && allowsMotion {
-                NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = 0.12
-                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    self.panel.animator().alphaValue = 0
-                }, completionHandler: { [weak self] in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.suppressGeneration == generation, self.suppressedForPanel else { return }
-                        self.panel.orderOut(nil)
-                        self.panel.alphaValue = 1
-                        self.stopMotion()
-                    }
-                })
-            } else {
-                panel.orderOut(nil)
-                panel.alphaValue = 1
-                stopMotion()
-            }
+            panel.orderOut(nil)
+            panel.alphaValue = 1
+            stopMotion()
             return
         }
 
@@ -307,8 +362,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         suppressedForPanel = false
         requirePointerExitBeforeCharge = requireExit
         guard enabled else { return }
-        hostingView?.layer?.removeAnimation(forKey: "hoverBloom")
-        hostingView?.layer?.removeAnimation(forKey: "morph")
+        resetBloomImmediate()
         panel.alphaValue = 1
         sync(reposition: true, suppressLaunch: true)
         updateInteraction()
@@ -590,7 +644,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         positioning = true
         defer { positioning = false }
         if panel.frame != frame {
-            cancelHoverCharge()
+            cancelHoverCharge(immediate: true)
             panel.setFrame(frame, display: true)
             if isMonitoringPointer { handlePointerLocation(NSEvent.mouseLocation) }
         }

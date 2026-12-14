@@ -150,15 +150,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
     private func metrics(_ out: inout PrimitiveEmitter) {
         let x: CGFloat = xray ? 90 : 17
         let y: CGFloat = xray ? 26 : 24
-        let strain = p.strain
-        let gauge: Ink = strain.tier == .cyberpsychosis ? .danger : strain.tier == .elevated ? .amber : .cyan
-        let n = strain.score >= 80 ? (strain.score >= 90 ? 7 : 6) : (strain.score * 5 + 79) / 80
-        for i in 0..<7 {
-            let top = y + CGFloat(13 - i * 5 + (i > 4 ? 1 : 0))
-            out.roundedRect(Rect2D(x + 3, top, 9, 3), fill: (i < n ? gauge : Ink.track).rgba)
-        }
-        out.trace([CGPoint(x: x + 2, y: y - 15.5), CGPoint(x: x + 0.5, y: y - 15.5),
-                   CGPoint(x: x + 0.5, y: y - 6.5), CGPoint(x: x + 2, y: y - 6.5)], gauge.rgba, 1)
+        SwiftalStrainGauge.drawCompact(&out, strain: p.strain, originX: x, originY: y)
         let start = x + (xray ? 16 : 22)
         if p.cells.isEmpty {
             out.label("AISTATS  ···", Rect2D(start, y - 8, right - controls - badgeWidth - start, 16),
@@ -169,24 +161,8 @@ struct SwiftalOverlayHUDView: SwiftalView {
         let w = (right - reserved - start) / CGFloat(p.cells.count)
         for (index, cell) in p.cells.enumerated() {
             let left = start + CGFloat(index) * w
-            let ink: Ink = cell.fault == .critical ? .danger : cell.fault == .warning ? .amber : .cyan
-            let upload = cell.metric == .network && p.showUpload
-            let value = cell.metric == .network && cell.available
-                ? (upload ? "↑" + (cell.secondaryText ?? "") : "↓" + cell.valueText)
-                : cell.available ? cell.compactPixelValue : "—"
-            let segments = upload ? cell.secondarySegments : cell.segments
-            out.label(cell.metric.tag + (cell.fault == .none ? "" : "!"), Rect2D(left, y - 18, w, 11),
-                      FontSpec(family: "Orbitron-Bold", size: 9, tracking: 0.7), ink.rgba)
-            let size: Float = xray && p.cells.count == 5 ? 12 : 14
-            let fit = Float(w - 2) / (0.6 * Float(max(1, value.count)))
-            out.label(value, Rect2D(left, y - 6, w, 19), FontSpec(family: "JetBrainsMono-Bold", size: min(size, fit)),
-                      cell.fault == .none ? Ink.text.rgba : ink.rgba)
-            let bar = min(xray ? 34 : 40, w - 2)
-            let pitch = (bar + 2) / 5
-            for i in 0..<5 {
-                let slot = Rect2D(left + (w - bar) / 2 + CGFloat(i) * pitch, y + 14, pitch - 2, 3)
-                out.roundedRect(slot, fill: (i < (segments ?? 0) ? ink : Ink.track).rgba)
-            }
+            SwiftalMetricCell.drawCompact(&out, cell: cell, left: left, centerY: y, width: w,
+                                          xray: xray, cellCount: p.cells.count, showUpload: p.showUpload)
         }
     }
 

@@ -35,34 +35,15 @@ struct SwiftalMacAnatomySection: SwiftalView {
     }
 
     static func litSegments(_ score: Int) -> Int {
-        score >= 90 ? 7 : score >= SystemStrain.overdriveScore ? 6 : (max(0, score) * 5 + 79) / 80
+        SwiftalStrainGauge.litSegments(score)
     }
 
     private var gauge: some SwiftalView {
         let strain = data.strain
-        let ink = strain.tier.ink.rgba
-        let overdrive = strain.tier == .cyberpsychosis
         return Canvas { f, out in
-            out.chamferRect(f, cut: 5, fill: Ink.surface.rgba, border: ink, borderWidth: Float(state.theme.boundary),
-                            glow: overdrive && options.gutterEffects ? Float(FX.overdriveGlowRadius) : 0)
-            out.label(strain.tier.tag, Rect2D(x: f.x, y: f.y + 5, width: f.width, height: 14),
-                      FontSpec(size: 8, weight: .bold, monospaced: true), ink)
-            let pitch = (f.height - 44) / 7
-            for i in 0..<7 {
-                let lit = i < Self.litSegments(strain.score)
-                let color: Ink = i >= 5 ? .danger : i == 4 ? .yellow : .cyan
-                let box = Rect2D(x: f.x + 5, y: f.y + 22 + Float(6 - i) * pitch, width: f.width - 10, height: pitch - 3)
-                out.roundedRect(box, fill: lit ? color.rgba : Ink.track.rgba,
-                                border: i >= 5 ? Ink.danger.rgba : .clear, borderWidth: 1,
-                                glow: lit && i >= 5 && options.gutterEffects ? 3 : 0)
-            }
-            if overdrive {
-                let zone = CGRect(x: CGFloat(f.x + 5), y: CGFloat(f.y + 22),
-                                  width: CGFloat(f.width - 10), height: CGFloat(2 * pitch - 3))
-                SwiftalMacSchematic.sparks(&out, zone, .critical, state.pinnedPhase ?? SparkGeometry.restingPhase,
-                                            77, .identity, options: options, procedural: state.animated)
-            }
-            out.label(String(strain.score), Rect2D(x: f.x, y: f.maxY - 20, width: f.width, height: 16), .caption, ink)
+            guard !state.hideSharedElements else { return }
+            SwiftalStrainGauge.drawExpanded(&out, frame: f, strain: strain, theme: state.theme,
+                                            options: options, animated: state.animated, pinnedPhase: state.pinnedPhase)
         }
         .accessibility(identifier: "strain.gauge", label: strain.accessibilityLabel, help: strain.helpText, role: .staticText)
     }
@@ -81,43 +62,15 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let active = id == state.selectedMetric
         let focused = state.focusedID == key
         let fault = data.slotFault(id)
-        let ink = id.ink(metric, fault).rgba
         let causes = data.strain.causes(for: id).map(\.text)
         let status = metric.available ? ([fault.label] + causes).joined(separator: ", ") : L10n.text("metric.unavailable")
         let ax = [label.tag, label.name, metric.reading, status, active ? L10n.text("metric.selected") : ""]
             .filter { !$0.isEmpty }.joined(separator: ", ")
-        let symbol = !metric.available ? "⊟ " : fault == .critical ? "ϟ " : fault == .warning ? "⚠ " : ""
-        let reading = symbol + (metric.compactReading ?? metric.reading)
         return Canvas { f, out in
-            let inset: Float = f.width < 90 ? 4 : 7
-            let x = f.x + inset, w = f.width - 2 * inset
-            let border = active && options.increaseContrast ? Ink.focus.rgba : ink
-            out.chamferRect(f, cut: Float(S.smallChamfer), fill: Ink.surface.rgba,
-                            border: border.opacity(active || fault != .none || options.increaseContrast ? 1 : 0.55),
-                            borderWidth: active ? 2 : Float(state.theme.boundary))
-            if focused {
-                out.chamferRect(Rect2D(x: f.x - 2, y: f.y - 2, width: f.width + 4, height: f.height + 4),
-                                cut: 8, fill: .clear, border: Ink.focus.rgba, borderWidth: 2)
-            }
-            let tag = (active ? "▸" : "") + label.tag
-            let tagWidth = CoreTextMeasurer.shared.measure(tag, font: .caption).width + 3
-            out.text(tag, frame: Rect2D(x: x, y: f.y + 6, width: tagWidth, height: 15), font: .caption, color: ink)
-            out.fitted(label.name, Rect2D(x: x + tagWidth, y: f.y + 6, width: w - tagWidth, height: 15),
-                       FontSpec(size: f.width < 90 ? 9 : 10), detail, alignment: .trailing)
-            out.fitted(reading, Rect2D(x: x, y: f.y + 22, width: w, height: 22),
-                       FontSpec(family: "JetBrainsMono-Bold", size: id == .network || !metric.available ? 12 : 16,
-                                monospaced: true), ink)
-            let bar = Rect2D(x: x, y: f.maxY - 10, width: w, height: 3)
-            out.roundedRect(bar, fill: Ink.track.rgba)
-            if let fraction = metric.fraction {
-                var filled = bar
-                filled.width *= Float(MotionMath.clamp(fraction))
-                if filled.width > 0 { out.roundedRect(filled, fill: ink) }
-            } else if metric.available {
-                for i in 0..<3 {
-                    out.roundedRect(Rect2D(x: x + Float(i * 7), y: bar.y, width: 5, height: 3), fill: ink)
-                }
-            }
+            guard !state.hideSharedElements else { return }
+            SwiftalMetricCell.drawExpanded(&out, frame: f, id: id, metric: metric, label: label,
+                                           fault: fault, active: active, focused: focused,
+                                           theme: state.theme, options: options, detail: detail)
         }
         .onTap { actions.onSelectMetric(id) }
         .focusable(id: key).cursor(.pointingHand)
@@ -140,6 +93,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
                                         fanRotors: rotors, proceduralSparks: state.animated)
         return ZStack(alignment: .topLeading) {
             Canvas { frame, out in
+                guard !state.hideSharedElements else { return }
                 out.drawSchematic(scene, size: size, origin: frame.origin)
             }.frame(width: Float(size.width), height: Float(size.height))
             for id in MetricID.allCases {

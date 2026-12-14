@@ -548,12 +548,8 @@ struct OverlayHUDTests {
         var pressedButtons = 0
         host.pointerButtons = { pressedButtons }
         defer { panel.orderOut(nil) }
-        var chargeStarts = 0
-        var chargeCancels = 0
-        var calls: [(CGRect, OverlayCorner, NSScreen)] = []
-        host.onHoverChargeStart = { _, _, _ in chargeStarts += 1 }
-        host.onHoverChargeCancel = { chargeCancels += 1 }
-        host.onOpenPanel = { calls.append(($0, $1, $2)) }
+        var calls: [(CGRect, CGRect, OverlayCorner, NSScreen)] = []
+        host.onOpenPanel = { calls.append(($0, $1, $2, $3)) }
 
         for style in OverlayStyle.allCases {
             let options = OverlayHUDOptions(isEnabled: true, style: style)
@@ -568,41 +564,41 @@ struct OverlayHUDTests {
 
             // Outside: idle, click-through.
             host.handlePointerLocation(outside)
-            #expect(host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents)
+            #expect(host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents && host.bloomScale == 1)
 
             // Pressed mouse button must never start hover charge.
             pressedButtons = 1
             host.handlePointerLocation(body)
-            #expect(!host.hovered && chargeStarts == 0)
+            #expect(!host.hovered)
             pressedButtons = 0
 
-            // Brief hover begins bloom charge, stays click-through, and cancels on early exit.
+            // Brief hover begins in-place bloom charge, stays click-through, and cancels on early exit.
             host.handlePointerLocation(body)
-            #expect(host.hovered && panel.ignoresMouseEvents && chargeStarts == 1)
+            #expect(host.hovered && panel.ignoresMouseEvents)
             #expect(hud.engine.layoutPassCount == passes)
             host.handlePointerLocation(outside)
-            #expect(!host.hovered && chargeCancels == 1 && panel.ignoresMouseEvents)
+            #expect(!host.hovered && panel.ignoresMouseEvents)
             try await Task.sleep(for: .milliseconds(70))
             #expect(calls.isEmpty)
 
             // Sustained hover completes charge and triggers seamless shared-element morph.
             host.handlePointerLocation(body)
-            #expect(host.hovered && chargeStarts == 2 && panel.ignoresMouseEvents)
+            #expect(host.hovered && panel.ignoresMouseEvents)
             for _ in 0..<40 where calls.isEmpty {
                 try await Task.sleep(for: .milliseconds(10))
             }
             #expect(calls.count == 1)
-            #expect(calls.first?.0 == frame && calls.first?.1 == options.corner && calls.first?.2 === screen)
+            #expect(calls.first?.1 == frame && calls.first?.2 == options.corner && calls.first?.3 === screen)
             #expect(!host.hovered && panel.ignoresMouseEvents)
             #expect(model.overlayOptions == options && OverlayHUDOptions.load(from: defaults) == options)
-            #expect(panel.frame == frame && hud.engine.layoutPassCount == passes)
+            #expect(hud.engine.layoutPassCount == passes)
 
             // Suppressing HUD hides it without altering preferences; restoring with requireExit blocks immediate loop.
             host.setSuppressedForPanel(true, animated: false)
-            #expect(host.suppressedForPanel && !panel.isVisible && !host.isMonitoringPointer)
+            #expect(host.suppressedForPanel && !panel.isVisible && !host.isMonitoringPointer && host.bloomScale == 1)
             #expect(model.overlayOptions.isEnabled)
             host.setSuppressedForPanel(false, animated: false, requireExit: true)
-            #expect(!host.suppressedForPanel && panel.isVisible && host.isMonitoringPointer)
+            #expect(!host.suppressedForPanel && panel.isVisible && host.isMonitoringPointer && panel.frame == frame)
             host.handlePointerLocation(body)
             #expect(!host.hovered)
             host.handlePointerLocation(outside)
@@ -628,11 +624,9 @@ struct OverlayHUDTests {
             #expect(!host.isMonitoringPointer && !host.hovered && panel.ignoresMouseEvents)
             host.settings(Theme())
             calls.removeAll()
-            chargeStarts = 0
-            chargeCancels = 0
         }
 
-        // Verify shared-element morph renders smoothly across bloom (0→1) and morph (0→1)
+        // Verify shared-element morph renders smoothly across progress (0→1)
         // matching live Main Panel slot destinations extracted from RenderScene.
         let sampleScreen = try PanelFixtures.screen()
         let panelData = PanelData(sampleScreen)
@@ -650,26 +644,30 @@ struct OverlayHUDTests {
         let hudSize = hudPres.estimatedSize(unlocked: false)
         let screenBounds = CGRect(x: 0, y: 40, width: 1440, height: 900)
         let hudFrame = OverlayPlacement.frame(size: hudSize, corner: .bottomRight, offset: .zero, visibleFrame: screenBounds)
+        let bloomedFrame = HUDElementGeometry.bloomedScreenFrame(hudFrame, corner: .bottomRight, scale: 1.07, visibleFrame: screenBounds)
+        #expect(bloomedFrame.width > hudFrame.width && bloomedFrame.height > hudFrame.height)
+        #expect(abs(bloomedFrame.maxX - hudFrame.maxX) < 0.5 && abs(bloomedFrame.minY - hudFrame.minY) < 0.5)
+
         let panelFrame = OverlayPanelPlacement.morphFrame(for: panelSize, over: hudFrame, corner: .bottomRight, visibleFrame: screenBounds)
-        let hudRect = HUDElementGeometry.hudRectInPanel(hudFrame: hudFrame, panelFrame: panelFrame)
-        let bloomed = HUDElementGeometry.bloomedRect(hudRect, corner: .bottomRight, scale: 1.07, panelSize: targets.panelSize)
-        #expect(bloomed.width > hudRect.width && bloomed.height > hudRect.height)
-        #expect(abs(bloomed.maxX - hudRect.maxX) < 0.5 && abs(bloomed.maxY - hudRect.maxY) < 0.5)
+        let hudRect = HUDElementGeometry.hudRectInPanel(hudFrame: bloomedFrame, panelFrame: panelFrame)
 
         var morphState = SwiftalMorphState(hud: hudPres, panel: panelData, theme: Theme(), corner: .bottomRight,
                                            hudRectInPanel: hudRect, targets: targets, fanRotors: [],
-                                           selectedMetric: .cpu, bloom: 0, progress: 0)
+                                           selectedMetric: .cpu, progress: 0)
         let atStart = try SwiftalSnapshot.render(root: SwiftalMorphView(state: morphState),
                                                  viewport: targets.panelSize, clearColor: .clear)
-        morphState.bloom = 1
         morphState.progress = 0.5
         let atMid = try SwiftalSnapshot.render(root: SwiftalMorphView(state: morphState),
                                                viewport: targets.panelSize, clearColor: .clear)
         morphState.progress = 1
         let atEnd = try SwiftalSnapshot.render(root: SwiftalMorphView(state: morphState),
                                                viewport: targets.panelSize, clearColor: .clear)
-        #expect(atStart.metrics.primitiveCount > 0 && atMid.metrics.primitiveCount > atStart.metrics.primitiveCount)
+        #expect(atStart.metrics.primitiveCount > 0 && atMid.metrics.primitiveCount > 0 && atEnd.metrics.primitiveCount > 0)
         #expect(atEnd.metrics.glyphCount > atStart.metrics.glyphCount)
+        let startData = try #require(atStart.image.dataProvider?.data) as Data
+        let midData = try #require(atMid.image.dataProvider?.data) as Data
+        let endData = try #require(atEnd.image.dataProvider?.data) as Data
+        #expect(startData != midData && midData != endData)
     }
 
     @MainActor @Test func swiftalHUDUsesBundledFontsClearCornersAndLockHitRegion() throws {

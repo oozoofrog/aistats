@@ -64,11 +64,18 @@ struct MorphTargets: Equatable, Sendable {
 
 /// Exact HUD element rects in top-down panel coordinates, matching `SwiftalOverlayHUDView` layout math.
 struct HUDElementGeometry: Equatable, Sendable {
+    struct MetricSlot: Equatable, Sendable {
+        let left: CGFloat
+        let centerY: CGFloat
+        let width: CGFloat
+    }
+
     let bounds: Rect2D
     let schematicRect: Rect2D?
-    let gaugeRect: Rect2D
-    let gaugeBarRects: [Rect2D]
-    let metricRects: [MetricID: Rect2D]
+    let gaugeOriginX: CGFloat
+    let gaugeOriginY: CGFloat
+    let gaugeBounds: Rect2D
+    let metricSlots: [MetricID: MetricSlot]
     let telemetryRect: Rect2D?
 
     static func compute(presentation p: OverlayPresentation, hudRect: Rect2D) -> HUDElementGeometry {
@@ -83,24 +90,17 @@ struct HUDElementGeometry: Equatable, Sendable {
         let schematicRect: Rect2D? = xray
             ? Rect2D(ox + 4, oy + 5, 86, 78)
             : nil
-
-        var bars: [Rect2D] = []
-        bars.reserveCapacity(7)
-        for i in 0..<7 {
-            let top = y + CGFloat(13 - i * 5 + (i > 4 ? 1 : 0))
-            bars.append(Rect2D(ox + x + 3, oy + top, 9, 3))
-        }
-        let gaugeRect = Rect2D(ox + x, oy + y - 16, 15, 34)
+        let gaugeBounds = Rect2D(ox + x, oy + y - 16, 15, 34)
 
         let start = x + (xray ? 16 : 22)
         let reserved = xray ? 0 : badgeWidth
-        var metricRects: [MetricID: Rect2D] = [:]
+        var metricSlots: [MetricID: MetricSlot] = [:]
         if !p.cells.isEmpty {
             let cellW = (right - reserved - start) / CGFloat(p.cells.count)
             for (index, cell) in p.cells.enumerated() {
                 if let id = MetricID(rawValue: cell.metric.rawValue) {
-                    let left = start + CGFloat(index) * cellW
-                    metricRects[id] = Rect2D(ox + left, oy + y - 18, cellW, 38)
+                    metricSlots[id] = MetricSlot(left: ox + start + CGFloat(index) * cellW,
+                                                 centerY: oy + y, width: cellW)
                 }
             }
         }
@@ -113,8 +113,9 @@ struct HUDElementGeometry: Equatable, Sendable {
             ? Rect2D(ox + footerRight - badgeWidth - pillWidth, oy + 53, pillWidth, 20)
             : nil
 
-        return HUDElementGeometry(bounds: hudRect, schematicRect: schematicRect, gaugeRect: gaugeRect,
-                                  gaugeBarRects: bars, metricRects: metricRects, telemetryRect: telemetryRect)
+        return HUDElementGeometry(bounds: hudRect, schematicRect: schematicRect,
+                                  gaugeOriginX: ox + x, gaugeOriginY: oy + y, gaugeBounds: gaugeBounds,
+                                  metricSlots: metricSlots, telemetryRect: telemetryRect)
     }
 
     /// Converts AppKit bottom-up screen rects into Swiftal top-down coordinates inside `panelFrame`.
@@ -150,6 +151,33 @@ struct HUDElementGeometry: Equatable, Sendable {
                       y: max(0, min(ny, panelSize.height - nh)),
                       width: nw, height: nh)
     }
+
+    /// Expands an AppKit bottom-up `hudFrame` away from `corner` by `scale`, clamped inside `visibleFrame`.
+    static func bloomedScreenFrame(_ hudFrame: CGRect, corner: OverlayCorner, scale: CGFloat,
+                                   visibleFrame: CGRect) -> CGRect {
+        let s = max(1, scale)
+        let nw = min(visibleFrame.width, hudFrame.width * s)
+        let nh = min(visibleFrame.height, hudFrame.height * s)
+        let nx: CGFloat
+        let ny: CGFloat
+        switch corner {
+        case .bottomRight:
+            nx = hudFrame.maxX - nw
+            ny = hudFrame.minY
+        case .topRight:
+            nx = hudFrame.maxX - nw
+            ny = hudFrame.maxY - nh
+        case .bottomLeft:
+            nx = hudFrame.minX
+            ny = hudFrame.minY
+        case .topLeft:
+            nx = hudFrame.minX
+            ny = hudFrame.maxY - nh
+        }
+        let x = max(visibleFrame.minX, min(nx, visibleFrame.maxX - nw))
+        let y = max(visibleFrame.minY, min(ny, visibleFrame.maxY - nh))
+        return CGRect(x: x, y: y, width: nw, height: nh)
+    }
 }
 
 struct SwiftalMorphState: Sendable {
@@ -161,18 +189,24 @@ struct SwiftalMorphState: Sendable {
     var targets: MorphTargets
     var fanRotors: [GPURotor]
     var selectedMetric: MetricID = .cpu
-    /// `0.0` = HUD at rest, `1.0` = full 0.5s hover bloom before morph begins.
-    var bloom: Float = 0
-    /// `0.0` = HUD (at current bloom), `1.0` = full Main Panel layout.
+    /// `0.0` = compact Overlay HUD layout, `1.0` = expanded Main Panel layout.
     var progress: Float = 0
+
+    func containerRect() -> (rect: Rect2D, cornerRadius: Float) {
+        let t = SwiftalSharedComponents.clamp01(progress)
+        let panelBounds = Rect2D(x: 0, y: 0, width: targets.panelSize.width, height: targets.panelSize.height)
+        let rect = SwiftalSharedComponents.lerpRect(hudRectInPanel, panelBounds, t)
+        let radius = SwiftalSharedComponents.lerp(Float(hud.style.cornerRadius), Float(MainPanelWindow.cornerRadius), t)
+        return (rect, radius)
+    }
 }
 
-/// Shared-element GPU morph stage: smoothly interpolates the outer card, Mac X-Ray chassis
-/// (with continuously spinning GPU fan rotors), 7-segment strain gauge, and each matching
-/// metric cell directly into their exact Main Panel slot coordinates.
+/// Unified shared-element morph layer: renders the exact same `SwiftalMacSchematic`,
+/// `SwiftalStrainGauge`, and `SwiftalMetricCell` components shared by Overlay HUD and Main Panel,
+/// interpolating them directly from HUD positions to Main Panel slots while the real Main Panel
+/// reveals beneath through a synchronized rounded aperture mask.
 struct SwiftalMorphView: SwiftalView {
     let state: SwiftalMorphState
-    private static let maxBloomScale: Float = 1.07
 
     var body: some SwiftalView {
         Canvas(size: state.targets.panelSize) { _, out in
@@ -182,28 +216,21 @@ struct SwiftalMorphView: SwiftalView {
     }
 
     private func draw(_ out: inout PrimitiveEmitter) {
-        let t = clamp01(state.progress)
-        let bloom = clamp01(state.bloom)
-        let panelSize = state.targets.panelSize
-        let panelBounds = Rect2D(x: 0, y: 0, width: panelSize.width, height: panelSize.height)
-        let bloomScale = 1 + (Self.maxBloomScale - 1) * bloom
-        let startHUD = HUDElementGeometry.bloomedRect(state.hudRectInPanel, corner: state.corner,
-                                                      scale: bloomScale, panelSize: panelSize)
-        let hudGeo = HUDElementGeometry.compute(presentation: state.hud, hudRect: startHUD)
-        let container = lerpRect(startHUD, panelBounds, t)
+        let t = SwiftalSharedComponents.clamp01(state.progress)
+        let hudGeo = HUDElementGeometry.compute(presentation: state.hud, hudRect: state.hudRectInPanel)
+        let (container, radius) = state.containerRect()
+        let options = state.theme.options
+        let detail = (options.increaseContrast ? Ink.text : Ink.muted).rgba
 
-        // 1. Container card morphing seamlessly from HUD pill/card to 12pt bezelless panel.
-        let radius = lerp(Float(state.hud.style.cornerRadius), Float(MainPanelWindow.cornerRadius), t)
-        let hudFill = state.theme.options.gutterEffects ? state.hud.tint.rgba.opacity(0.78) : Ink.ground.rgba
-        let fill = lerpColor(hudFill, Ink.ground.rgba, smoothstep(0.05, 0.55, t))
-        let baseRimAlpha: Float = 0.35 + 0.50 * bloom * (1 - t)
-        let rim = Ink.cyan.rgba.opacity(state.theme.options.increaseContrast ? 0.85 : baseRimAlpha)
-        out.roundedRect(container, fill: fill, cornerRadius: radius,
-                        border: rim, borderWidth: Float(state.theme.boundary),
-                        glow: state.theme.options.gutterEffects ? (4 * bloom * (1 - t)) : 0)
+        // 1. Container shell: bridges the HUD fill while the masked Main Panel fades in behind,
+        // and keeps a crisp continuous outer border throughout the entire transition.
+        let hudFillAlpha = 1 - SwiftalSharedComponents.smoothstep(0.12, 0.52, t)
+        let hudFill = (options.gutterEffects ? state.hud.tint.rgba.opacity(0.84) : Ink.ground.rgba).opacity(hudFillAlpha)
+        let rim = Ink.cyan.rgba.opacity(options.increaseContrast ? 0.75 : SwiftalSharedComponents.lerp(0.75, 0.35, t))
+        out.roundedRect(container, fill: hudFill, cornerRadius: radius,
+                        border: rim, borderWidth: Float(state.theme.boundary))
 
-        // Corner ticks fade out gently as the panel expands.
-        let tickAlpha = 1 - smoothstep(0, 0.35, t)
+        let tickAlpha = 1 - SwiftalSharedComponents.smoothstep(0, 0.32, t)
         if tickAlpha > 0.01 {
             let tickColor = rim.opacity(tickAlpha)
             for dx: CGFloat in [-1, 1] {
@@ -215,18 +242,25 @@ struct SwiftalMorphView: SwiftalView {
             }
         }
 
-        // 2. Shared Element #1: Mac X-Ray schematic + continuously spinning GPU fans.
+        // 2. Shared Component #1: Mac X-Ray schematic + continuously spinning GPU fans.
         drawSchematic(&out, hudGeo: hudGeo, t: t)
 
-        // 3. Shared Element #2: 7-segment strain gauge morphing into the panel's left gauge card.
-        drawStrainGauge(&out, hudGeo: hudGeo, t: t)
+        // 3. Shared Component #2: 7-segment strain gauge (identical code as HUD & Main Panel).
+        SwiftalStrainGauge.drawInterpolated(&out,
+                                            compactOriginX: hudGeo.gaugeOriginX,
+                                            compactOriginY: hudGeo.gaugeOriginY,
+                                            compactBounds: hudGeo.gaugeBounds,
+                                            expandedFrame: state.targets.gaugeRect,
+                                            strain: state.panel.strain,
+                                            theme: state.theme,
+                                            options: options,
+                                            t: t)
 
-        // 4. Shared Element #3: Individual metric cells flying directly into their Main Panel slot cards.
-        drawMetrics(&out, hudGeo: hudGeo, t: t)
+        // 4. Shared Component #3: Individual metric cells (identical code as HUD & Main Panel).
+        drawMetrics(&out, hudGeo: hudGeo, options: options, detail: detail, t: t)
 
-        // 5. HUD telemetry pill fades out early; yellow AISTATS header preview glides in late.
+        // 5. Compact telemetry pill fades out smoothly as the panel's inspector reveals beneath.
         drawTelemetryPill(&out, hudGeo: hudGeo, t: t)
-        drawHeaderPreview(&out, container: container, t: t)
     }
 
     private func drawSchematic(_ out: inout PrimitiveEmitter, hudGeo: HUDElementGeometry, t: Float) {
@@ -234,9 +268,9 @@ struct SwiftalMorphView: SwiftalView {
         let start = hudGeo.schematicRect ?? Rect2D(x: hudGeo.bounds.x + 8, y: hudGeo.bounds.y + 8,
                                                    width: max(48, hudGeo.bounds.height - 16),
                                                    height: max(48, hudGeo.bounds.height - 16))
-        if hudGeo.schematicRect == nil && t < 0.08 { return }
-        let rect = lerpRect(start, target, t)
-        let scale = lerp(hudGeo.schematicRect == nil ? 0.45 : 0.5, 1.0, t)
+        if hudGeo.schematicRect == nil && t < 0.06 { return }
+        let rect = SwiftalSharedComponents.lerpRect(start, target, t)
+        let scale = SwiftalSharedComponents.lerp(hudGeo.schematicRect == nil ? 0.45 : 0.5, 1.0, t)
         let layout = MacAnatomyLayout(state.panel.screen.hardware.formFactor)
         let readings = CutawayReadings(state.panel.screen, strain: state.panel.strain,
                                        options: state.theme.options, metrics: state.panel.metrics)
@@ -248,121 +282,48 @@ struct SwiftalMorphView: SwiftalView {
                                         proceduralSparks: !state.theme.options.reduceMotion)
         scene.draw(&out, in: CGRect(x: CGFloat(rect.x), y: CGFloat(rect.y),
                                     width: CGFloat(rect.width), height: CGFloat(rect.height)),
-                   scale: scale, showLeaders: t > 0.68, miniatureFillAlpha: 1 - t)
+                   scale: scale, showLeaders: t > 0.72, miniatureFillAlpha: 1 - t)
     }
 
-    private func drawStrainGauge(_ out: inout PrimitiveEmitter, hudGeo: HUDElementGeometry, t: Float) {
-        let target = state.targets.gaugeRect
-        let frame = lerpRect(hudGeo.gaugeRect, target, t)
-        let strain = state.panel.strain
-        let ink = strain.tier.ink.rgba
-        let cardAlpha = smoothstep(0.15, 0.72, t)
-        if cardAlpha > 0.01 {
-            out.chamferRect(frame, cut: 5, fill: Ink.surface.rgba.opacity(cardAlpha),
-                            border: ink.opacity(cardAlpha), borderWidth: Float(state.theme.boundary))
-        }
-        let lit = SwiftalMacAnatomySection.litSegments(strain.score)
-        let targetPitch = (target.height - 44) / 7
-        for i in 0..<7 {
-            let startBar = hudGeo.gaugeBarRects[i]
-            let endBar = Rect2D(x: target.x + 5, y: target.y + 22 + Float(6 - i) * targetPitch,
-                                width: target.width - 10, height: max(2, targetPitch - 3))
-            let bar = lerpRect(startBar, endBar, t)
-            let litColor: Ink = i >= 5 ? .danger : (i == 4 ? .yellow : .cyan)
-            let hudColor: Ink = strain.tier == .cyberpsychosis ? .danger : strain.tier == .elevated ? .amber : .cyan
-            let color = i < lit ? lerpColor(hudColor.rgba, litColor.rgba, t) : Ink.track.rgba
-            out.roundedRect(bar, fill: color,
-                            border: (i >= 5 && cardAlpha > 0.2) ? Ink.danger.rgba.opacity(cardAlpha) : .clear,
-                            borderWidth: i >= 5 ? 1 : 0)
-        }
-        let labelAlpha = smoothstep(0.40, 0.85, t)
-        if labelAlpha > 0.01 {
-            out.label(strain.tier.tag, Rect2D(x: frame.x, y: frame.y + 5, width: frame.width, height: 14),
-                      FontSpec(size: 8, weight: .bold, monospaced: true), ink.opacity(labelAlpha))
-            out.label(String(strain.score), Rect2D(x: frame.x, y: frame.maxY - 20, width: frame.width, height: 16),
-                      .caption, ink.opacity(labelAlpha))
-        }
-    }
-
-    private func drawMetrics(_ out: inout PrimitiveEmitter, hudGeo: HUDElementGeometry, t: Float) {
+    private func drawMetrics(_ out: inout PrimitiveEmitter, hudGeo: HUDElementGeometry,
+                             options: DisplayOptions, detail: ColorRGBA, t: Float) {
         let cellByID: [MetricID: StatusMetricCell] = Dictionary(
             uniqueKeysWithValues: state.hud.cells.compactMap { cell in
                 MetricID(rawValue: cell.metric.rawValue).map { ($0, cell) }
             }
         )
-        let cardAlpha = smoothstep(0.18, 0.72, t)
-        let nonSharedAlpha = smoothstep(0.38, 0.90, t)
+        let xray = state.hud.style == .xray
+        let nonSharedAlpha = SwiftalSharedComponents.smoothstep(0.35, 0.90, t)
 
         for id in MetricID.allCases {
             guard let target = state.targets.metricRects[id],
                   let display = state.panel.display(id) else { continue }
             let fault = state.panel.slotFault(id)
-            let ink = id.ink(display, fault).rgba
             let active = id == state.selectedMetric
             let label = state.panel.label(id)
 
-            if let startRect = hudGeo.metricRects[id], let hudCell = cellByID[id] {
-                // Shared metric: flies directly from its HUD cell to its Main Panel slot card.
-                let rect = lerpRect(startRect, target, t)
-                if cardAlpha > 0.01 {
-                    out.chamferRect(rect, cut: Float(S.smallChamfer),
-                                    fill: Ink.surface.rgba.opacity(cardAlpha),
-                                    border: ink.opacity(cardAlpha * (active || fault != .none ? 1 : 0.55)),
-                                    borderWidth: active ? 2 : Float(state.theme.boundary))
-                }
-                let inset: Float = lerp(2, rect.width < 90 ? 4 : 7, t)
-                let innerX = rect.x + inset
-                let innerW = max(12, rect.width - 2 * inset)
-                let tagText = (t > 0.5 && active ? "▸" : "") + label.tag + (t < 0.5 && hudCell.fault != .none ? "!" : "")
-                let tagSize = lerp(9, 10, t)
-                out.text(tagText,
-                         frame: Rect2D(x: innerX, y: rect.y + lerp(0, 6, t), width: innerW, height: 15),
-                         font: FontSpec(family: "Orbitron-Bold", size: tagSize, tracking: 0.5),
-                         color: ink, alignment: t < 0.35 ? .center : .leading)
-
-                let valueText = t < 0.45
-                    ? (hudCell.available ? hudCell.compactPixelValue : "—")
-                    : (display.compactReading ?? display.reading)
-                let valueSize = lerp(13, id == .network || !display.available ? 12 : 16, t)
-                let valueColor = lerpColor(hudCell.fault == .none ? Ink.text.rgba : ink, ink, t)
-                out.text(valueText,
-                         frame: Rect2D(x: innerX, y: rect.y + lerp(12, 22, t), width: innerW, height: 22),
-                         font: FontSpec(family: "JetBrainsMono-Bold", size: valueSize, monospaced: true),
-                         color: valueColor, alignment: t < 0.35 ? .center : .leading)
-
-                let bar = Rect2D(x: innerX, y: rect.maxY - lerp(5, 10, t), width: innerW, height: 3)
-                out.roundedRect(bar, fill: Ink.track.rgba)
-                if let fraction = display.fraction {
-                    var filled = bar
-                    filled.width *= Float(MotionMath.clamp(fraction))
-                    if filled.width > 0 { out.roundedRect(filled, fill: ink) }
-                }
+            if let slot = hudGeo.metricSlots[id], let hudCell = cellByID[id] {
+                SwiftalMetricCell.drawInterpolated(&out,
+                                                   compactLeft: slot.left, compactCenterY: slot.centerY, compactWidth: slot.width,
+                                                   xray: xray, cellCount: state.hud.cells.count, showUpload: state.hud.showUpload,
+                                                   hudCell: hudCell, expandedFrame: target, id: id, metric: display,
+                                                   label: label, fault: fault, active: active,
+                                                   theme: state.theme, options: options, detail: detail, t: t)
             } else if nonSharedAlpha > 0.01 {
-                // Slots not shown in the compact HUD emerge smoothly in place.
-                let grow = lerp(0.88, 1.0, nonSharedAlpha)
+                let grow = SwiftalSharedComponents.lerp(0.88, 1.0, nonSharedAlpha)
                 let w = target.width * grow, h = target.height * grow
                 let rect = Rect2D(x: target.x + (target.width - w) * 0.5,
                                   y: target.y + (target.height - h) * 0.5,
                                   width: w, height: h)
-                out.chamferRect(rect, cut: Float(S.smallChamfer),
-                                fill: Ink.surface.rgba.opacity(nonSharedAlpha),
-                                border: ink.opacity(nonSharedAlpha * (active ? 1 : 0.55)),
-                                borderWidth: active ? 2 : Float(state.theme.boundary))
-                let inset: Float = rect.width < 90 ? 4 : 7
-                let x = rect.x + inset, innerW = max(12, rect.width - 2 * inset)
-                out.text((active ? "▸" : "") + label.tag,
-                         frame: Rect2D(x: x, y: rect.y + 6, width: innerW, height: 15),
-                         font: .caption, color: ink.opacity(nonSharedAlpha))
-                out.text(display.compactReading ?? display.reading,
-                         frame: Rect2D(x: x, y: rect.y + 22, width: innerW, height: 22),
-                         font: FontSpec(family: "JetBrainsMono-Bold", size: id == .network ? 12 : 16, monospaced: true),
-                         color: ink.opacity(nonSharedAlpha))
+                SwiftalMetricCell.drawExpanded(&out, frame: rect, id: id, metric: display, label: label,
+                                               fault: fault, active: active, focused: false,
+                                               theme: state.theme, options: options, detail: detail, alpha: nonSharedAlpha)
             }
         }
     }
 
     private func drawTelemetryPill(_ out: inout PrimitiveEmitter, hudGeo: HUDElementGeometry, t: Float) {
-        let alpha = 1 - smoothstep(0, 0.35, t)
+        let alpha = 1 - SwiftalSharedComponents.smoothstep(0, 0.32, t)
         guard alpha > 0.01, let pill = hudGeo.telemetryRect, !state.hud.telemetry.isEmpty else { return }
         out.roundedRect(pill, fill: Ink.ground.rgba.opacity(0.82 * alpha), cornerRadius: 5,
                         border: Ink.cyan.rgba.opacity(0.45 * alpha), borderWidth: 1)
@@ -370,51 +331,22 @@ struct SwiftalMorphView: SwiftalView {
                  font: FontSpec(family: "JetBrainsMono-Bold", size: 9.5, monospaced: true),
                  color: Ink.text.rgba.opacity(alpha), alignment: .center)
     }
-
-    private func drawHeaderPreview(_ out: inout PrimitiveEmitter, container: Rect2D, t: Float) {
-        let alpha = smoothstep(0.35, 0.85, t)
-        guard alpha > 0.01 else { return }
-        let target = state.targets.headerRect
-        let yOffset = (1 - alpha) * 14
-        let bar = Rect2D(x: target.x, y: max(container.y + 6, target.y - yOffset),
-                         width: min(target.width, max(40, container.width - 2 * Float(S.panelInset))), height: 42)
-        out.chamferRect(bar, cut: 12, fill: Ink.yellow.rgba.opacity(alpha))
-        out.text("AISTATS", frame: Rect2D(x: bar.x + 12, y: bar.y + 8, width: 128, height: 28),
-                 font: FontSpec(family: "Orbitron-Black", size: 21, tracking: 1),
-                 color: Ink.ground.rgba.opacity(alpha))
-    }
-
-    private func clamp01(_ v: Float) -> Float { max(0, min(1, v)) }
-    private func lerp(_ a: Float, _ b: Float, _ t: Float) -> Float { a + (b - a) * t }
-    private func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
-        let u = clamp01((x - edge0) / max(1e-5, edge1 - edge0))
-        return u * u * (3 - 2 * u)
-    }
-    private func lerpRect(_ a: Rect2D, _ b: Rect2D, _ t: Float) -> Rect2D {
-        Rect2D(x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t),
-               width: lerp(a.width, b.width, t), height: lerp(a.height, b.height, t))
-    }
-    private func lerpColor(_ a: ColorRGBA, _ b: ColorRGBA, _ t: Float) -> ColorRGBA {
-        ColorRGBA(r: lerp(a.r, b.r, t), g: lerp(a.g, b.g, t), b: lerp(a.b, b.b, t), a: lerp(a.a, b.a, t))
-    }
 }
 
-/// Drives a smooth 60–120 Hz shared-element morph (`bloom` or `progress`) on a temporary
-/// `SwiftalHostView` layered over the real interactive Main Panel, retiring all GPU resources on finish.
+/// Drives a 60–120 Hz shared-element morph (`0 ↔ 1`) while revealing the live Main Panel
+/// beneath through a synchronized rounded aperture `CAShapeLayer` mask — zero ghosting, zero double-draw.
 @MainActor
 final class SwiftalMorphController: NSObject {
     private(set) var hostView: SwiftalHostView?
     private var signal: Signal<SwiftalMorphState>?
     private var displayLink: CADisplayLink?
+    private var maskLayer: CAShapeLayer?
     private var startTime: CFTimeInterval = 0
     private var duration: CFTimeInterval = 0
-    private var fromBloom: Float = 0
-    private var toBloom: Float = 0
     private var fromProgress: Float = 0
     private var toProgress: Float = 0
-    private var crossfadePanel: (() -> SwiftalHostView?)?
+    private var panelViewProvider: (() -> SwiftalHostView?)?
     private var completion: (() -> Void)?
-    private var isMorphPhase = false
 
     deinit {
         displayLink?.invalidate()
@@ -450,26 +382,21 @@ final class SwiftalMorphController: NSObject {
         }
     }
 
-    /// Animates `bloom` (0.5s hover growth) or `progress` (shared-element morph in/out).
     func animate(on window: NSWindow, duration: CFTimeInterval,
-                 bloom toBloom: Float, progress toProgress: Float,
-                 isMorphPhase: Bool,
-                 panelHost: (() -> SwiftalHostView?)? = nil,
+                 to toProgress: Float,
+                 panelHost: @escaping () -> SwiftalHostView?,
                  completion: @escaping () -> Void) {
         stopDisplayLink()
         guard let signal, let host = hostView else { completion(); return }
         let current = signal.peek()
-        self.fromBloom = current.bloom
-        self.toBloom = toBloom
         self.fromProgress = current.progress
         self.toProgress = toProgress
         self.duration = max(0.01, duration)
         self.startTime = CACurrentMediaTime()
-        self.isMorphPhase = isMorphPhase
-        self.crossfadePanel = panelHost
+        self.panelViewProvider = panelHost
         self.completion = completion
         host.layer?.opacity = 1
-        applyCrossfade(progress: current.progress)
+        applyApertureMask(state: current)
 
         let link = window.displayLink(target: self, selector: #selector(step(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -481,15 +408,13 @@ final class SwiftalMorphController: NSObject {
         guard let signal else { stopDisplayLink(); return }
         let raw = min(1.0, max(0.0, (CACurrentMediaTime() - startTime) / duration))
         let u = Float(raw)
-        // Smooth ease-out cubic for expansion & bloom; smooth ease-in-out for reverse collapse.
         let eased: Float = toProgress < fromProgress
             ? (u < 0.5 ? 4 * u * u * u : 1 - pow(-2 * u + 2, 3) / 2)
             : (1 - pow(1 - u, 3))
         var next = signal.peek()
-        next.bloom = fromBloom + (toBloom - fromBloom) * eased
         next.progress = fromProgress + (toProgress - fromProgress) * eased
         signal.value = next
-        if isMorphPhase { applyCrossfade(progress: next.progress) }
+        applyApertureMask(state: next)
 
         if raw >= 1.0 {
             let done = completion
@@ -498,22 +423,34 @@ final class SwiftalMorphController: NSObject {
         }
     }
 
-    private func applyCrossfade(progress p: Float) {
-        guard let panelView = crossfadePanel?() else { return }
-        // Panel fades in over the final 35% once shared elements have nearly arrived at exact slots;
-        // morph overlay fades out over the final 22% for a crisp, ghost-free handoff.
-        let panelAlpha = smoothstep(0.62, 1.0, p)
-        let morphAlpha = 1 - smoothstep(0.78, 1.0, p)
+    private func applyApertureMask(state: SwiftalMorphState) {
+        guard let panelView = panelViewProvider?(), let layer = panelView.layer else { return }
+        let (rect, radius) = state.containerRect()
+        let panelH = state.targets.panelSize.height
+        let flippedY = CGFloat(panelH - rect.maxY)
+        let cgRect = CGRect(x: CGFloat(rect.x), y: flippedY, width: CGFloat(rect.width), height: CGFloat(rect.height))
+        let mask = maskLayer ?? {
+            let m = CAShapeLayer()
+            maskLayer = m
+            return m
+        }()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        panelView.layer?.opacity = panelAlpha
-        hostView?.layer?.opacity = morphAlpha
+        mask.path = CGPath(roundedRect: cgRect, cornerWidth: CGFloat(radius), cornerHeight: CGFloat(radius), transform: nil)
+        layer.mask = mask
+        layer.opacity = SwiftalSharedComponents.smoothstep(0.10, 0.52, state.progress)
         CATransaction.commit()
     }
 
-    private func smoothstep(_ a: Float, _ b: Float, _ x: Float) -> Float {
-        let u = max(0, min(1, (x - a) / max(1e-5, b - a)))
-        return u * u * (3 - 2 * u)
+    func clearPanelMask() {
+        if let panelView = panelViewProvider?() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            panelView.layer?.mask = nil
+            panelView.layer?.opacity = 1
+            CATransaction.commit()
+        }
+        maskLayer = nil
     }
 
     func stopDisplayLink() {
@@ -524,7 +461,8 @@ final class SwiftalMorphController: NSObject {
 
     func teardown() {
         stopDisplayLink()
-        crossfadePanel = nil
+        clearPanelMask()
+        panelViewProvider = nil
         if let host = hostView {
             hostView = nil
             host.retire()

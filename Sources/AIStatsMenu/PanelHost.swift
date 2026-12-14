@@ -78,6 +78,7 @@ final class PanelHost {
     private var applicationHidden = false
     private var minimizing = false
     private var wantsImmediateSample = false
+    private var hideSharedElements = false
 
     weak var window: NSWindow?
     private(set) var shown = false
@@ -129,6 +130,17 @@ final class PanelHost {
         crt.playTurnOn()
         if isExposed { play(.powerOn) }
         CyberSoundPlayer.shared.play(.crtOn)
+    }
+
+    /// Temporarily blanks shared Anatomy elements during HUD ↔ Panel morph so the morph layer
+    /// drives them directly with zero double-draw or ghosting.
+    func setHideSharedElements(_ hidden: Bool) {
+        guard hideSharedElements != hidden else { return }
+        hideSharedElements = hidden
+        render()
+        if let host = swiftalHostView {
+            _ = host.engine.buildSceneSync()
+        }
     }
 
     /// Extracts exact shared-element destinations from the live Main Panel `RenderScene`.
@@ -289,7 +301,8 @@ final class PanelHost {
         guard let data = appliedData, let streams, let exposure else { return }
         var state = SwiftalPanelState(data: data, theme: theme, size: dimensions, selectedMetric: selection.metric,
                                       resultEpochs: resultEpochs, showMenuBarOptions: selection.showMenuBarOptions,
-                                      bootEpoch: bootEpoch, standalone: standalone, bezelless: bezelless)
+                                      bootEpoch: bootEpoch, standalone: standalone, bezelless: bezelless,
+                                      hideSharedElements: hideSharedElements)
         rotors.update(fanCount: MacAnatomyLayout(data.screen.hardware.formFactor).fans.count,
                       readings: state.readings, allowMotion: state.animated)
         state.fanRotors = rotors.rotors
@@ -438,6 +451,7 @@ final class PanelHost {
         appliedData = nil
         appliedFocusRequest = nil
         resultEpochs.removeAll()
+        hideSharedElements = false
         if wasExposed { PanelTrace.event("Exposure end", id) }
     }
 }
