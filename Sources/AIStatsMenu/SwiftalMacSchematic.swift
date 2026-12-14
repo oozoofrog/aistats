@@ -51,24 +51,40 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     func draw(_ out: inout PrimitiveEmitter, size: CGSize, miniature: Bool = false) {
         let placement = miniature ? CGAffineTransform(translationX: 4, y: 5).scaledBy(x: 0.5, y: 0.5) : .identity
         let scale: Float = miniature ? 0.5 : 1
+        draw(&out, size: size, placement: placement, scale: scale, showLeaders: !miniature,
+             miniature: miniature, miniatureFillAlpha: miniature ? 1 : 0)
+    }
+
+    /// Renders the schematic mapped smoothly into an arbitrary target rectangle during HUD ↔ Panel morphing.
+    func draw(_ out: inout PrimitiveEmitter, in rect: CGRect, scale: Float,
+              showLeaders: Bool, miniatureFillAlpha: Float) {
+        let placement = CGAffineTransform(translationX: rect.minX, y: rect.minY)
+        draw(&out, size: rect.size, placement: placement, scale: scale, showLeaders: showLeaders,
+             miniature: miniatureFillAlpha > 0.5, miniatureFillAlpha: miniatureFillAlpha)
+    }
+
+    private func draw(_ out: inout PrimitiveEmitter, size: CGSize, placement: CGAffineTransform,
+                      scale: Float, showLeaders: Bool, miniature: Bool, miniatureFillAlpha: Float) {
         let transform = layout.transform(in: size).concatenating(placement)
         let board = layout.board(in: size).applying(placement)
-        chassis(&out, board: board, transform: transform, miniature: miniature, scale: scale)
+        chassis(&out, board: board, transform: transform, miniatureFillAlpha: miniatureFillAlpha, scale: scale)
         for (index, unit) in layout.fans.enumerated() {
             fan(&out, unit.applying(transform), index: index, scale: scale)
         }
         packages(&out, transform: transform, miniature: miniature, scale: scale)
-        if !miniature { leaders(&out, size: size) }
+        if showLeaders { leaders(&out, size: size, placement: placement) }
         if let phase, !readings.faults.isEmpty {
             faults(&out, phase: phase, size: size, placement: placement, miniature: miniature)
         }
     }
 
     private func chassis(_ out: inout PrimitiveEmitter, board: CGRect, transform: CGAffineTransform,
-                         miniature: Bool, scale: Float) {
+                         miniatureFillAlpha: Float, scale: Float) {
+        let miniature = miniatureFillAlpha > 0.5
         let edge = (options.increaseContrast ? Ink.text : Ink.blue).rgba
         let radius: Float = [.macMini, .macStudio].contains(layout.factor) ? Float(board.width * 0.15) : 4 * scale
-        out.roundedRect(Rect2D(board), fill: Ink.surface.rgba.opacity(miniature && options.gutterEffects ? 0.52 : 1),
+        let fillAlpha: Float = options.gutterEffects ? (1 - 0.48 * max(0, min(1, miniatureFillAlpha))) : 1
+        out.roundedRect(Rect2D(board), fill: Ink.surface.rgba.opacity(fillAlpha),
                         cornerRadius: radius, border: edge, borderWidth: (options.increaseContrast ? 2 : 1) * scale)
         out.roundedRect(Rect2D(board.insetBy(dx: 3 * CGFloat(scale), dy: 3 * CGFloat(scale))), fill: .clear,
                         cornerRadius: radius - 2 * scale, border: edge.opacity(0.52), borderWidth: 0.8 * scale)
@@ -209,16 +225,17 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         }
     }
 
-    private func leaders(_ out: inout PrimitiveEmitter, size: CGSize) {
+    private func leaders(_ out: inout PrimitiveEmitter, size: CGSize, placement: CGAffineTransform = .identity) {
         for id in MetricID.left + MetricID.right {
             guard let metric = readings.components[id] else { continue }
             var points = layout.leader(id, in: size)
             let fault = readings.faults[id] ?? .none
             if fault == .critical, let kink = SparkGeometry.kink(points) { points = kink.points }
+            let mapped = points.map { $0.applying(placement) }
             let ink = id.ink(metric, fault).rgba
-            out.trace(points, Ink.ground.rgba, 3)
-            out.trace(points, ink, selection == id ? 2 : 1)
-            if let end = points.last {
+            out.trace(mapped, Ink.ground.rgba, 3)
+            out.trace(mapped, ink, selection == id ? 2 : 1)
+            if let end = mapped.last {
                 out.circle(Rect2D(end.x - 2.5, end.y - 2.5, 5, 5), fill: Ink.ground.rgba)
                 out.circle(Rect2D(end.x - 1.5, end.y - 1.5, 3, 3), fill: ink)
             }
@@ -234,8 +251,9 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                 let rect = unit.applying(transform)
                 if !miniature && !options.reduceMotion && !options.increaseContrast {
                     let dx = FX.chromaticOffset * ((SparkGeometry.step(phase) + index).isMultiple(of: 2) ? 1 : -1)
+                    let placed = rect.applying(placement)
                     for (offset, ink) in [(dx, Ink.cyan), (-dx, Ink.danger)] {
-                        out.roundedRect(Rect2D(rect.offsetBy(dx: offset, dy: 0)), fill: .clear,
+                        out.roundedRect(Rect2D(placed.offsetBy(dx: offset, dy: 0)), fill: .clear,
                                         cornerRadius: 1, border: ink.rgba.opacity(0.6), borderWidth: 0.8)
                     }
                 }
@@ -243,10 +261,12 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                             procedural: proceduralSparks)
             }
             if !miniature, fault == .critical, let node = SparkGeometry.kink(layout.leader(id, in: size))?.node {
+                let placedNode = node.applying(placement)
                 for ray in SparkGeometry.node(at: node, phase: phase, seed: id.seed) {
-                    out.trace([ray.from, ray.to], Ink.text.rgba, 1, glow: options.gutterEffects ? 2 : 0)
+                    out.trace([ray.from.applying(placement), ray.to.applying(placement)], Ink.text.rgba, 1,
+                              glow: options.gutterEffects ? 2 : 0)
                 }
-                out.circle(Rect2D(node.x - 1.6, node.y - 1.6, 3.2, 3.2), fill: Ink.text.rgba)
+                out.circle(Rect2D(placedNode.x - 1.6, placedNode.y - 1.6, 3.2, 3.2), fill: Ink.text.rgba)
             }
         }
     }

@@ -46,16 +46,19 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     private var placement: OverlayHUDOptions?
     private var enabled = false
     private var unlocked = false
+    var onHoverChargeStart: ((CGRect, OverlayCorner, NSScreen) -> Void)?
+    var onHoverChargeCancel: (() -> Void)?
     var onOpenPanel: ((CGRect, OverlayCorner, NSScreen) -> Void)?
-    var hoverDwellDuration: Duration = .milliseconds(180)
+    var hoverDwellDuration: Duration = .milliseconds(500)
     var pointerButtons: () -> Int = { Int(NSEvent.pressedMouseButtons) }
     private(set) var hovered = false
-    private(set) var scanLayer: CAGradientLayer?
     private(set) var suppressedForPanel = false
-    private var requirePointerExitBeforeScan = false
+    private var requirePointerExitBeforeCharge = false
     private var hoverDwellTask: Task<Void, Never>?
     private var suppressGeneration: UInt64 = 0
     private var lastPointerLocation: NSPoint?
+    var currentFanRotors: [GPURotor] { fanRotors.rotors }
+    var currentPresentation: OverlayPresentation? { presentation }
     private var pointerMonitors: AnyCancellable?
     var isMonitoringPointer: Bool { pointerMonitors != nil }
     private var suspended = false
@@ -125,7 +128,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     func settings(_ theme: Theme) {
         self.theme = theme
         if !allowsMotion {
-            removeScanLayer()
+            hostingView?.layer?.removeAnimation(forKey: "hoverBloom")
             hostingView?.layer?.removeAnimation(forKey: "morph")
         }
         presentation = nil
@@ -158,7 +161,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
             startMonitoringPointer()
         } else {
             pointerMonitors = nil
-            cancelHoverScan()
+            cancelHoverCharge()
         }
         panel.ignoresMouseEvents = !movable
         panel.isMovableByWindowBackground = movable
@@ -191,93 +194,81 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         lastPointerLocation = screenPoint
         let inside = panel.frame.contains(screenPoint)
         if !inside {
-            requirePointerExitBeforeScan = false
-            if hovered { cancelHoverScan() }
+            requirePointerExitBeforeCharge = false
+            if hovered { cancelHoverCharge() }
             return
         }
-        guard !requirePointerExitBeforeScan, pointerButtons() == 0 else {
-            if hovered { cancelHoverScan() }
+        guard !requirePointerExitBeforeCharge, pointerButtons() == 0 else {
+            if hovered { cancelHoverCharge() }
             return
         }
         guard !hovered else { return }
-        startHoverScan()
+        startHoverCharge()
     }
 
-    /// Runs a GPU-only neon scan sweep across the HUD during the hover dwell;
-    /// if the pointer remains over the HUD when the sweep completes, morphs seamlessly to the Main Panel.
-    private func startHoverScan() {
+    /// Temporarily hides the HUD window visually while keeping pointer tracking active during the 0.5s hover bloom.
+    func setChargeHidden(_ hidden: Bool) {
+        guard !suppressedForPanel else { return }
+        panel.alphaValue = hidden ? 0 : 1
+    }
+
+    /// Begins a 0.5s hover bloom: if the pointer stays over the HUD throughout, triggers seamless morphing to Main Panel.
+    private func startHoverCharge() {
+        guard let screen = panel.screen else { return }
         hovered = true
         panel.ignoresMouseEvents = true
-        if allowsMotion, let hostLayer = hostingView?.layer {
-            attachScanBeam(to: hostLayer)
+        if let onHoverChargeStart {
+            onHoverChargeStart(panel.frame, model.overlayOptions.corner, screen)
+        } else if allowsMotion, let hostLayer = hostingView?.layer {
+            let seconds = Double(hoverDwellDuration.components.seconds)
+                + Double(hoverDwellDuration.components.attoseconds) / 1e18
+            let bloom = CABasicAnimation(keyPath: "transform")
+            bloom.fromValue = CATransform3DIdentity
+            bloom.toValue = CATransform3DMakeScale(1.06, 1.06, 1)
+            bloom.duration = max(0.08, seconds)
+            bloom.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+            bloom.fillMode = .forwards
+            bloom.isRemovedOnCompletion = false
+            hostLayer.add(bloom, forKey: "hoverBloom")
         }
         hoverDwellTask?.cancel()
         let dwell = hoverDwellDuration
         hoverDwellTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: dwell) } catch { return }
-            self?.completeHoverScan()
+            self?.completeHoverCharge()
         }
     }
 
-    private func completeHoverScan() {
+    private func completeHoverCharge() {
         hoverDwellTask = nil
         guard hovered, visible, !unlocked, !suspended, !suppressedForPanel, pointerButtons() == 0,
               let screen = panel.screen else {
-            cancelHoverScan()
+            cancelHoverCharge()
             return
         }
         if let last = lastPointerLocation, !panel.frame.contains(last) {
-            cancelHoverScan()
+            cancelHoverCharge()
             return
         }
         let frame = panel.frame
         let corner = model.overlayOptions.corner
-        cancelHoverScan()
+        hovered = false
+        hostingView?.layer?.removeAnimation(forKey: "hoverBloom")
         onOpenPanel?(frame, corner, screen)
     }
 
-    private func cancelHoverScan() {
+    private func cancelHoverCharge(notify: Bool = true) {
+        let wasHovered = hovered
         hovered = false
         hoverDwellTask?.cancel()
         hoverDwellTask = nil
-        removeScanLayer()
-    }
-
-    private func removeScanLayer() {
-        scanLayer?.removeAllAnimations()
-        scanLayer?.removeFromSuperlayer()
-        scanLayer = nil
-    }
-
-    private func attachScanBeam(to hostLayer: CALayer) {
-        removeScanLayer()
-        let bounds = hostLayer.bounds
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        let beamWidth = max(56, bounds.width * 0.28)
-        let layer = CAGradientLayer()
-        layer.startPoint = CGPoint(x: 0, y: 0.35)
-        layer.endPoint = CGPoint(x: 1, y: 0.65)
-        let cyan = Ink.cyan.rgb
-        let clear = CGColor(srgbRed: cyan.red, green: cyan.green, blue: cyan.blue, alpha: 0)
-        let halo = CGColor(srgbRed: cyan.red, green: cyan.green, blue: cyan.blue, alpha: 0.30)
-        let core = CGColor(srgbRed: 0.72, green: 1.0, blue: 1.0, alpha: 0.88)
-        layer.colors = [clear, halo, core, halo, clear]
-        layer.locations = [0.0, 0.32, 0.5, 0.68, 1.0]
-        layer.frame = CGRect(x: -beamWidth, y: 0, width: beamWidth, height: bounds.height)
-        layer.compositingFilter = "screenBlendMode"
-        hostLayer.addSublayer(layer)
-        scanLayer = layer
-
-        let seconds = Double(hoverDwellDuration.components.seconds)
-            + Double(hoverDwellDuration.components.attoseconds) / 1e18
-        let sweep = CABasicAnimation(keyPath: "position.x")
-        sweep.fromValue = -beamWidth * 0.5
-        sweep.toValue = bounds.width + beamWidth * 0.5
-        sweep.duration = max(0.08, seconds)
-        sweep.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
-        sweep.fillMode = .forwards
-        sweep.isRemovedOnCompletion = false
-        layer.add(sweep, forKey: "scanSweep")
+        hostingView?.layer?.removeAnimation(forKey: "hoverBloom")
+        if wasHovered && notify {
+            onHoverChargeCancel?()
+        }
+        if !suppressedForPanel && onHoverChargeCancel == nil {
+            panel.alphaValue = 1
+        }
     }
 
     /// Suppresses the HUD while the Main Panel occupies its place during a seamless morph transition,
@@ -288,20 +279,12 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         if suppressed {
             guard !suppressedForPanel else { return }
             suppressedForPanel = true
-            cancelHoverScan()
+            cancelHoverCharge(notify: false)
             updateInteraction()
             guard panel.isVisible else { return }
             if animated && allowsMotion {
-                if let hostLayer = hostingView?.layer {
-                    let scale = CABasicAnimation(keyPath: "transform")
-                    scale.fromValue = CATransform3DIdentity
-                    scale.toValue = CATransform3DMakeScale(1.06, 1.06, 1)
-                    scale.duration = 0.16
-                    scale.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
-                    hostLayer.add(scale, forKey: "morph")
-                }
                 NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = 0.16
+                    context.duration = 0.12
                     context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                     self.panel.animator().alphaValue = 0
                 }, completionHandler: { [weak self] in
@@ -309,7 +292,6 @@ final class OverlayHost: NSObject, NSWindowDelegate {
                         guard let self, self.suppressGeneration == generation, self.suppressedForPanel else { return }
                         self.panel.orderOut(nil)
                         self.panel.alphaValue = 1
-                        self.hostingView?.layer?.removeAnimation(forKey: "morph")
                         self.stopMotion()
                     }
                 })
@@ -323,33 +305,12 @@ final class OverlayHost: NSObject, NSWindowDelegate {
 
         guard suppressedForPanel else { return }
         suppressedForPanel = false
-        requirePointerExitBeforeScan = requireExit
+        requirePointerExitBeforeCharge = requireExit
         guard enabled else { return }
+        hostingView?.layer?.removeAnimation(forKey: "hoverBloom")
         hostingView?.layer?.removeAnimation(forKey: "morph")
-        if animated && allowsMotion {
-            panel.alphaValue = 0
-            sync(reposition: true, suppressLaunch: true)
-            guard panel.isVisible else {
-                panel.alphaValue = 1
-                return
-            }
-            if let hostLayer = hostingView?.layer {
-                let scale = CABasicAnimation(keyPath: "transform")
-                scale.fromValue = CATransform3DMakeScale(1.06, 1.06, 1)
-                scale.toValue = CATransform3DIdentity
-                scale.duration = 0.20
-                scale.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
-                hostLayer.add(scale, forKey: "morph")
-            }
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.20
-                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
-                self.panel.animator().alphaValue = 1
-            }
-        } else {
-            panel.alphaValue = 1
-            sync(reposition: true, suppressLaunch: true)
-        }
+        panel.alphaValue = 1
+        sync(reposition: true, suppressLaunch: true)
         updateInteraction()
     }
 
@@ -523,7 +484,6 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         dragSettle = nil
         panel.orderOut(nil)
         panel.alphaValue = 1
-        removeScanLayer()
         panel.contentView = nil
         hostingView?.retire()
         hostingView = nil
@@ -630,7 +590,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         positioning = true
         defer { positioning = false }
         if panel.frame != frame {
-            cancelHoverScan()
+            cancelHoverCharge()
             panel.setFrame(frame, display: true)
             if isMonitoringPointer { handlePointerLocation(NSEvent.mouseLocation) }
         }

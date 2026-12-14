@@ -5,7 +5,7 @@ import Swiftal
 
 @MainActor
 class MainPanelWindow: NSWindow {
-    static let cornerRadius: CGFloat = 12
+    nonisolated static let cornerRadius: CGFloat = 12
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
@@ -84,6 +84,8 @@ final class PanelHost {
     private(set) var presentation: UInt64 = 0
     var isExposed: Bool { exposure?.isCurrent == true }
     var size: CGSize { dimensions }
+    var selectedMetric: MetricID { selection.metric }
+    var currentFanRotors: [GPURotor] { rotors.rotors }
     private(set) var appliedData: PanelData?
     private(set) var appliedFocusRequest: FocusRequest?
 
@@ -129,75 +131,10 @@ final class PanelHost {
         CyberSoundPlayer.shared.play(.crtOn)
     }
 
-    /// Zero-relayout GPU morph expanding the panel layer from the HUD rectangle into full panel bounds.
-    func animateMorphIn(fromHUDFrame hudFrame: CGRect, windowFrame: CGRect, reduceMotion: Bool,
-                        completion: @escaping @MainActor () -> Void) {
-        guard let host = swiftalHostView else { completion(); return }
-        _ = host.engine.buildSceneSync()
-        guard !reduceMotion, let layer = host.layer else {
-            clearMorphAnimation()
-            completion()
-            return
-        }
-        let start = OverlayPanelPlacement.morphTransform(from: hudFrame, to: windowFrame, anchorPoint: layer.anchorPoint)
-        layer.removeAnimation(forKey: "morph")
-        layer.transform = CATransform3DIdentity
-        layer.opacity = 1
-        CATransaction.begin()
-        CATransaction.setCompletionBlock {
-            Task { @MainActor in completion() }
-        }
-        let move = CABasicAnimation(keyPath: "transform")
-        move.fromValue = start
-        move.toValue = CATransform3DIdentity
-        move.duration = 0.24
-        move.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
-
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = Float(0)
-        fade.toValue = Float(1)
-        fade.duration = 0.16
-        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-
-        let group = CAAnimationGroup()
-        group.animations = [move, fade]
-        group.duration = 0.24
-        layer.add(group, forKey: "morph")
-        CATransaction.commit()
-    }
-
-    /// Zero-relayout GPU morph collapsing the panel layer back into the HUD rectangle.
-    func animateMorphOut(toHUDFrame hudFrame: CGRect, windowFrame: CGRect, reduceMotion: Bool,
-                         completion: @escaping @MainActor () -> Void) {
-        guard !reduceMotion, let layer = swiftalHostView?.layer else {
-            completion()
-            return
-        }
-        let end = OverlayPanelPlacement.morphTransform(from: hudFrame, to: windowFrame, anchorPoint: layer.anchorPoint)
-        layer.removeAnimation(forKey: "morph")
-        CATransaction.begin()
-        CATransaction.setCompletionBlock {
-            Task { @MainActor in completion() }
-        }
-        let move = CABasicAnimation(keyPath: "transform")
-        move.fromValue = CATransform3DIdentity
-        move.toValue = end
-        move.duration = 0.20
-        move.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
-
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = Float(1)
-        fade.toValue = Float(0)
-        fade.duration = 0.18
-        fade.timingFunction = CAMediaTimingFunction(name: .easeIn)
-
-        let group = CAAnimationGroup()
-        group.animations = [move, fade]
-        group.duration = 0.20
-        group.fillMode = .forwards
-        group.isRemovedOnCompletion = false
-        layer.add(group, forKey: "morph")
-        CATransaction.commit()
+    /// Extracts exact shared-element destinations from the live Main Panel `RenderScene`.
+    func extractMorphTargets() -> MorphTargets {
+        let scene = swiftalHostView?.engine.buildSceneSync() ?? swiftalHostView?.engine.latestScene
+        return MorphTargets.extract(from: scene, panelSize: dimensions)
     }
 
     func clearMorphAnimation() {
