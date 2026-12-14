@@ -213,105 +213,40 @@ private func inertLease() -> ActivityLease {
     #expect(policy.isDue(at: 106.1, cpuPercent: 99), "exposure resets the backoff")
 }
 
-@Test func saturationHysteresisEntersAt95AndLeavesBelow88() {
-    var s = HighLoadPolicy.Saturation()
-    func step(_ cpu: Double?, _ thermal: String = "nominal") -> (changed: Bool, saturated: Bool) {
-        let changed = s.update(cpuPercent: cpu, thermalState: thermal)
-        return (changed, s.isSaturated)
-    }
-    #expect(step(94.9) == (false, false))
-    #expect(step(95) == (true, true), "enters at 95 %")
-    #expect(step(90) == (false, true), "stays shed at 90 %")
-    #expect(step(88) == (false, true))
-    #expect(step(nil) == (false, true), "a missing reading keeps the state")
-    #expect(step(87.9) == (true, false), "leaves below 88 %")
-    #expect(step(92, "serious") == (false, false), "no re-entry below 95 %")
-    #expect(step(20, "critical") == (true, true), "critical thermal enters at any CPU")
-    #expect(step(20, "critical") == (false, true), "and holds while critical")
-    #expect(step(20, "fair") == (true, false))
-    #expect(HighLoadPolicy.Saturation.shedLoops == [.grid, .shimmer, .chartScan])
-}
-
-// MARK: Ambient-loop shedding
-
-@Test @MainActor func saturationShedsAmbientLoopsButKeepsSparkAndHazard() throws {
+@Test @MainActor func allLoopsAdvanceAtSaturationUntilReduceMotion() throws {
     var time = 10.0
-    let motion = HostMotion(host: "shed", clock: AnimationClock(time: { time }))
+    let motion = HostMotion(host: "saturation", clock: AnimationClock(time: { time }))
     let token = Exposure()
     defer {
         token.invalidate()
         motion.pause(closing: true)
     }
     var screen = try PanelFixtures.cyberpsychosisScreen()
-    screen.sample?.thermalState = "serious"
-    func data(cpu: Double, thermal: String = "serious") -> PanelData {
-        var next = screen
-        next.sample?.cpu.usagePercent = cpu
-        next.sample?.thermalState = thermal
-        return PanelData(next)
-    }
-    let ambient: [EffectID] = [.grid, .shimmer, .chartScan]
-    let kept: [EffectID] = [.spark, .hazard]
-
-    motion.expose(token, data: data(cpu: 60))
-    #expect(!motion.isShedding)
-    for id in ambient + kept {
-        let cell = try #require(motion.cells[id])
-        #expect(cell.loopSeed != nil, "\(id.traceName) runs at 60 % CPU")
-        cell.recordDraw(cell.frame)
-    }
-
-    motion.update(data(cpu: 96))
-    #expect(motion.isShedding)
-    for id in ambient {
-        let cell = try #require(motion.cells[id])
-        #expect(cell.loopSeed == nil && cell.frame == .none, "\(id.traceName) is shed at 96 %")
-    }
-    for id in kept { #expect(motion.cells[id]?.loopSeed != nil, "\(id.traceName) stays alive at 96 %") }
-    time += 0.3
-    #expect(motion.nextDeadline(at: time) != nil)
-    motion.tick(time)
-    #expect(motion.cells[.spark]?.frame.phase != nil && motion.cells[.spark]?.frame.phase != 0)
-    #expect(motion.cells[.hazard]?.frame.phase != nil)
-    for id in ambient { #expect(motion.cells[id]?.frame == EffectFrame.none) }
-
-    motion.update(data(cpu: 90))
-    #expect(motion.isShedding, "hysteresis: 90 % stays shed")
-    for id in ambient { #expect(motion.cells[id]?.loopSeed == nil) }
-
-    motion.update(data(cpu: 87))
-    #expect(!motion.isShedding)
-    for id in ambient + kept {
-        #expect(motion.cells[id]?.loopSeed != nil, "\(id.traceName) resumes below 88 %")
-    }
-    for id in ambient {
-        let cell = try #require(motion.cells[id])
-        cell.recordDraw(cell.frame)
-    }
-    time += 0.5
-    motion.tick(time)
-    for id in ambient { #expect(motion.cells[id]?.frame.phase != nil, "\(id.traceName) animates again") }
-
-    motion.update(data(cpu: 40, thermal: "critical"))
-    #expect(motion.isShedding, "critical thermal sheds at any CPU")
-    for id in ambient { #expect(motion.cells[id]?.loopSeed == nil) }
-    for id in kept { #expect(motion.cells[id]?.loopSeed != nil) }
-}
-
-@Test @MainActor func reducedMotionDoesNotResumeShedLoops() throws {
-    let motion = HostMotion(host: "shed-reduced", clock: AnimationClock(time: { 10 }))
-    let token = Exposure()
-    defer {
-        token.invalidate()
-        motion.pause(closing: true)
-    }
-    var screen = try PanelFixtures.screen()
-    screen.sample?.cpu.usagePercent = 99
+    screen.sample?.cpu.usagePercent = 60
     motion.expose(token, data: PanelData(screen))
-    #expect(motion.isShedding)
+    let ids: [EffectID] = [.grid, .shimmer, .chartScan, .spark, .hazard]
+    for id in ids {
+        let cell = try #require(motion.cells[id])
+        cell.recordDraw(cell.frame)
+    }
+    for cpu in [96.0, 100.0] {
+        screen.sample?.cpu.usagePercent = cpu
+        motion.update(PanelData(screen))
+        let previous = ids.map { motion.cells[$0]?.frame.phase }
+        time += 0.31
+        #expect(motion.nextDeadline(at: time) != nil)
+        motion.tick(time)
+        for (id, phase) in zip(ids, previous) {
+            let cell = try #require(motion.cells[id])
+            #expect(cell.loopSeed != nil)
+            #expect(cell.frame.phase != nil && cell.frame.phase != phase, "\(id.traceName) advances at \(cpu)%")
+        }
+    }
     motion.settings(DisplayOptions(reduceMotion: true))
-    screen.sample?.cpu.usagePercent = 20
-    motion.update(PanelData(screen))
-    #expect(!motion.isShedding)
-    for id: EffectID in [.grid, .shimmer, .chartScan] { #expect(motion.cells[id]?.loopSeed == nil) }
+    for cpu in [100.0, 20.0] {
+        screen.sample?.cpu.usagePercent = cpu
+        motion.update(PanelData(screen))
+        #expect(motion.nextDeadline(at: time) == nil)
+        for id in ids { #expect(motion.cells[id]?.loopSeed == nil) }
+    }
 }

@@ -10,7 +10,7 @@ let package = Package(
         .executable(name: "AIStatsMenu", targets: ["AIStatsMenu"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/oozoofrog/Swiftal.git", from: "0.5.0"),
+        .package(path: "../../tools/Swiftal"),
     ],
     targets: [
         .target(name: "StatsCore"),

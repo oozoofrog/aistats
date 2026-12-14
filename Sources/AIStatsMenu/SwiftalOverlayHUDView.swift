@@ -21,6 +21,10 @@ struct SwiftalOverlayState: Equatable, Sendable {
     var fanRotors: [GPURotor] = []
     var sparkPhaseOverride: Double? = nil
 
+    var proceduralSparks: Bool {
+        presentation.sparkPhase != nil && sparkPhaseOverride == nil && !theme.options.reduceMotion
+    }
+
     var viewport: Size2D {
         let size = presentation.estimatedSize(unlocked: unlocked)
         return Size2D(width: Float(availableWidth ?? size.width), height: Float(size.height))
@@ -63,7 +67,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
                     SwiftalMacSchematic(layout: MacAnatomyLayout(p.formFactor), readings: p.cutaway,
                                         selection: nil, options: options,
                                         phase: state.sparkPhaseOverride ?? p.sparkPhase,
-                                        fanRotors: state.fanRotors)
+                                        fanRotors: state.fanRotors, proceduralSparks: state.proceduralSparks)
                         .draw(&out, size: CGSize(width: 172, height: 156), miniature: true)
                 }
                 metrics(&out)
@@ -98,7 +102,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
         }
         if (!xray || p.strain.faults.isEmpty), let phase = state.sparkPhaseOverride ?? p.sparkPhase {
             SwiftalMacSchematic.sparks(&out, CGRect(x: 0, y: 0, width: 52, height: 3), max(.warning, p.worstFault), phase, 7,
-                   CGAffineTransform(translationX: width / 2 - 26, y: 2).scaledBy(x: 1, y: 0.45), options: options)
+                   CGAffineTransform(translationX: width / 2 - 26, y: 2).scaledBy(x: 1, y: 0.45), options: options, procedural: state.proceduralSparks)
         }
     }
 

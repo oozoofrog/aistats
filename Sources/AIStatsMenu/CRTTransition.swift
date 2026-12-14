@@ -1,7 +1,9 @@
 import Combine
 import Metal
 import struct Swiftal.CRTScreenEffect
-import class Swiftal.SwiftalHostView
+import struct Swiftal.CRTTransition
+import enum Swiftal.CRTTransitionKind
+import struct Swiftal.GPUTimeline
 import SwiftUI
 
 enum CRTPhase: Equatable {
@@ -39,6 +41,18 @@ enum CRTMath {
     static let turnOffDuration = 0.22
     static let fps = 120.0
     static let launchDuration = 0.55
+
+    // Swiftal has one CRT timeline per surface. The clock-driven screen glitch
+    // overlaps ignition, then the GPU fades it for the rest of the launch.
+    static func transition(_ kind: CRTTransitionKind) -> CRTTransition {
+        let duration: Double
+        switch kind {
+        case .powerOn: duration = turnOnDuration
+        case .powerOff: duration = turnOffDuration
+        case .glitch: duration = launchDuration - turnOnDuration
+        }
+        return CRTTransition(kind: kind, timeline: GPUTimeline(duration: Float(duration)))
+    }
 
     static func launchGlitch(progress: Double) -> Float {
         let p = MotionMath.clamp(progress)
@@ -131,6 +145,13 @@ enum CRTPanelShader {
 }
 
 extension CRTScreenEffect {
+    static func overlay(options: DisplayOptions, launching: Bool, overdrive: Bool) -> Self {
+        let glitch: Float = options.reduceMotion ? 0 : launching ? 1 : overdrive ? 0.22 : 0
+        var effect = screen(glitch: glitch, time: 0, options: options, curvature: 0)
+        effect.clockDriven = glitch > 0
+        return effect
+    }
+
     static func screen(glitch: Float, time: Float, options: DisplayOptions,
                        curvature: Float = CRTPanelShader.curvature) -> Self {
         var effect = cyberpunkCRT(glitch: glitch, time: time, reduceMotion: options.reduceMotion,
@@ -149,7 +170,6 @@ final class CRTScreenDriver: ObservableObject {
         self.curvature = curvature
     }
 
-    private let hosts = NSHashTable<SwiftalHostView>.weakObjects()
     private let epoch = ProcessInfo.processInfo.systemUptime
     private var timer: Timer?
     private var start = 0.0
@@ -160,11 +180,6 @@ final class CRTScreenDriver: ObservableObject {
     var isLaunching: Bool { timer != nil }
 
     deinit { timer?.invalidate() }
-
-    func attach(_ host: SwiftalHostView) {
-        if !hosts.contains(host) { hosts.add(host) }
-        host.setScreenEffect(effect)
-    }
 
     func configure(enabled: Bool, options: DisplayOptions, overdrive: Bool, launch: Bool = false) {
         self.enabled = enabled
@@ -213,7 +228,6 @@ final class CRTScreenDriver: ObservableObject {
             : .off
         guard effect != next else { return }
         effect = next
-        for host in hosts.allObjects { host.setScreenEffect(next) }
     }
 }
 

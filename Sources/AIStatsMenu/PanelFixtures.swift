@@ -6,6 +6,7 @@ import struct Swiftal.GPURotor
 import struct Swiftal.SwiftalPerformanceDelta
 import enum Swiftal.SwiftalSnapshot
 import class Swiftal.SwiftalHostView
+import class Swiftal.SwiftalMetalContext
 import class Swiftal.Signal
 
 enum PanelFixtures {
@@ -380,7 +381,8 @@ enum PanelFixtures {
             let presentation = OverlayPresentation(screen: screen, agentActiveRecently: active, options: options)
             let image: CGImage?
             if swiftal {
-                let state = SwiftalOverlayState(presentation: presentation, theme: Theme(options: options), unlocked: unlocked, availableWidth: width)
+                let state = SwiftalOverlayState(presentation: presentation, theme: Theme(options: options), unlocked: unlocked, availableWidth: width,
+                                                sparkPhaseOverride: presentation.sparkPhase)
                 image = try SwiftalSnapshot.render(root: SwiftalOverlayHUDView(state: state),
                                                    viewport: state.viewport, clearColor: .clear,
                                                    screenEffect: screen.crtEffectEnabled ? .screen(
@@ -687,11 +689,11 @@ extension PanelFixtures {
             sample.revision = UInt64(i)
             sample.overlayOptions.style = (i / 4).isMultiple(of: 2) ? .xray : .strip
             let p = OverlayPresentation(screen: sample, agentActiveRecently: i % 4 == 1, options: .init())
-            return SwiftalOverlayState(presentation: p, theme: Theme(), unlocked: false)
+            return SwiftalOverlayState(presentation: p, theme: Theme(), unlocked: false, sparkPhaseOverride: p.sparkPhase)
         }
 
         let signal = Signal(states[0])
-        let metal = try SwiftalHostView(clearColor: .clear) { SwiftalOverlayHUDView(state: signal.value) }
+        let metal = try SwiftalHostView(clearColor: .clear, context: SwiftalMetalContext.shared()) { SwiftalOverlayHUDView(state: signal.value) }
         enum BenchmarkError: Error { case invalidLayout(Int), emptyMetalFrame, invalidSwiftUIImage }
         let controller = CRTController(now: { 0 })
         func stage(_ state: SwiftalOverlayState) -> CRTStage<OverlayHUDView> {

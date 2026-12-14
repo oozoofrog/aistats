@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import Swiftal
 
-final class OverlayHUDPanel: NSPanel {
+class OverlayHUDPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
@@ -26,10 +26,9 @@ final class OverlayHUDPanel: NSPanel {
 
 @MainActor
 final class OverlayHost: NSObject, NSWindowDelegate {
-    let panel = OverlayHUDPanel()
+    let panel: OverlayHUDPanel
     private let model: AppModel
-    private let crt = CRTController()
-    private let screenDriver = CRTScreenDriver(curvature: 0)
+    private(set) var transition: CRTTransitionKind?
     private var pendingLaunch = false
     private var theme: Theme
     private var observers = Set<AnyCancellable>()
@@ -44,33 +43,24 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     private var inactive = false
     private var positioning = false
     private var positionedFrame: CGRect?
-    private var dragSettleTimer: Timer?
-    private var motionTimer: Timer?
+    private var dragSettle: Task<Void, Never>?
     private var fanRotors = FanRotorBank()
-    private var saturation = HighLoadPolicy.Saturation()
     private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-    var isMotionRunning: Bool { motionTimer != nil || (hostingView?.isAnimating ?? false) }
-    var isSparkTimerRunning: Bool { motionTimer != nil }
-    var isSheddingMotion: Bool { saturation.isSaturated || lowPower }
+    private var allowsMotion: Bool { !theme.options.reduceMotion && !lowPower && !inactive && !asleep }
+    var isMotionRunning: Bool { hostingView?.isAnimating ?? false }
+    var isSparkTimerRunning: Bool { false }
 
-    deinit {
-        dragSettleTimer?.invalidate()
-        motionTimer?.invalidate()
-    }
+    deinit { dragSettle?.cancel() }
 
-    init(model: AppModel, theme: Theme) {
+    init(model: AppModel, theme: Theme, panel: OverlayHUDPanel? = nil) {
+        self.panel = panel ?? OverlayHUDPanel()
         self.model = model
         self.theme = theme
         super.init()
-        panel.delegate = self
-        panel.appearance = NSAppearance(named: .darkAqua)
-        crt.reduceMotion = theme.options.reduceMotion
-        crt.$phase.sink { [weak self] phase in
-            guard let self else { return }
-            self.hostingView?.setCRTEnvelope(CRTMath.frame(for: phase, reduceMotion: self.crt.reduceMotion).envelope)
-        }.store(in: &observers)
+        self.panel.delegate = self
+        self.panel.appearance = NSAppearance(named: .darkAqua)
         model.statusUpdates.sink { [weak self] in self?.sync() }.store(in: &observers)
-        NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: panel)
+        NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: self.panel)
             .sink { [weak self] _ in self?.sync() }.store(in: &observers)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in
@@ -104,7 +94,6 @@ final class OverlayHost: NSObject, NSWindowDelegate {
 
     func settings(_ theme: Theme) {
         self.theme = theme
-        crt.reduceMotion = theme.options.reduceMotion
         presentation = nil
         sync()
     }
@@ -131,7 +120,6 @@ final class OverlayHost: NSObject, NSWindowDelegate {
 
     // Reconcile visibility before checking occlusion. An ordered-out panel is always occluded.
     private func sync(restoring: Bool = false, reposition: Bool = false) {
-        _ = saturation.update(model.screen.sample)
         let options = model.overlayOptions
         let toggled = enabled != options.isEnabled
         enabled = options.isEnabled
@@ -142,32 +130,39 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         if toggled && !restoring && model.soundEnabled {
             CyberSoundPlayer.shared.play(enabled ? .crtOn : .crtOff)
         }
-        if !enabled || asleep || inactive || !panel.occlusionState.contains(.visible) {
-            pendingLaunch = false
-            screenDriver.stop()
-            stopMotion()
-            model.setOverlayVisible(false)
-        }
         guard enabled else {
+            model.setOverlayVisible(false)
             if toggled {
-                crt.playTurnOff { [weak self] in self?.panel.orderOut(nil) }
+                pendingLaunch = false
+                close()
+            } else if transition == .powerOff && !allowsMotion {
+                finishClosing()
             }
             return
         }
+        if toggled || !allowsMotion { cancelTransition() }
+        if asleep || inactive || !panel.occlusionState.contains(.visible) {
+            stopMotion()
+            model.setOverlayVisible(false)
+        }
         guard !asleep, !inactive else { return }
         // Do not resize under the pointer, even if a sample changes the visible metrics.
-        if unlocked, dragSettleTimer != nil {
+        if unlocked, dragSettle != nil {
             if let presentation { updateEffect(presentation) }
             return
         }
-        let opening = toggled || !panel.isVisible || crt.isClosing
+        let opening = toggled || !panel.isVisible
         // Explicit settings changes must apply even before AppKit delivers its first occlusion update.
         guard opening || modeChanged || placement != options || panel.occlusionState.contains(.visible) else {
             if reposition, let presentation { position(presentation.estimatedSize(unlocked: unlocked)) }
             return
         }
 
-        let next = OverlayPresentation(screen: model.screen, agentActiveRecently: model.agentActiveRecently,
+        // The revision drives the fixture blade step and spark phase. Live motion
+        // comes from the GPU clock, so identical samples must reuse the scene.
+        var screen = model.screen
+        screen.revision = 0
+        let next = OverlayPresentation(screen: screen, agentActiveRecently: model.agentActiveRecently,
                                        options: theme.options)
         if let hostingView {
             hostingView.engine.withBatchedUpdates { apply(next, opening: opening, reposition: reposition) }
@@ -182,8 +177,6 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         if opening || reposition || placement != options || positionedFrame?.size != size {
             position(size)
         }
-        if opening { crt.playTurnOn() }
-        updateFanRotor(for: next)
         if opening || presentation != next {
             guard install(next) else { return }
             presentation = next
@@ -198,63 +191,42 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     private func updateEffect(_ next: OverlayPresentation) {
         let visible = panel.isVisible && panel.occlusionState.contains(.visible) && enabled && !asleep && !inactive
         model.setOverlayVisible(visible)
+        // AppKit may deliver the first occlusion update after a settings change.
+        // Keep hit regions current even while frame delivery is suspended.
+        updateFanRotor(for: next)
+        let updated = makeState(next)
+        if signal?.peek() != updated { signal?.value = updated }
         guard visible else {
             stopMotion()
             return
         }
-        screenDriver.configure(enabled: model.crtEffectEnabled, options: theme.options,
-                               overdrive: next.strain.tier == .cyberpsychosis, launch: pendingLaunch)
+        guard let host = hostingView else { return }
+        if pendingLaunch && allowsMotion {
+            playLaunchStage(.powerOn, on: host)
+        } else if transition == .glitch && !model.crtEffectEnabled {
+            cancelTransition()
+        }
         pendingLaunch = false
-        reconcileMotion(next)
+        let overdrive = next.strain.tier == .cyberpsychosis
+        host.setScreenEffect(model.crtEffectEnabled
+            ? .overlay(options: theme.options, launching: transition == .powerOn && allowsMotion,
+                       overdrive: overdrive && allowsMotion) : .off)
+
+        host.animationSuspended = !allowsMotion
+        let fast = next.sparkPhase != nil || transition != nil || (overdrive && model.crtEffectEnabled)
+        if !allowsMotion || (!fast && !fanRotors.isSpinning) {
+            host.frameRatePolicy = .onDemand
+        } else if let override = Self.configuredOverlayFPS {
+            host.frameRatePolicy = .capped(override)
+        } else {
+            host.frameRatePolicy = fast ? .capped(Int(Motion.loopFPS))
+                : .adaptive(maximum: Int(Motion.quietGutterFPS), lowPower: 0)
+        }
     }
 
     private func updateFanRotor(for next: OverlayPresentation) {
-        let now = GPUMotionClock.now()
         let fanCount = next.style == .xray ? MacAnatomyLayout(next.formFactor).fans.count : 0
-        let allowMotion = !theme.options.reduceMotion && !isSheddingMotion
-        fanRotors.update(fanCount: fanCount, readings: next.cutaway, allowMotion: allowMotion, at: now)
-    }
-
-    private func reconcileMotion(_ next: OverlayPresentation) {
-        let sparks = next.sparkPhase != nil
-        let allowMotion = !theme.options.reduceMotion && !isSheddingMotion
-        updateFanRotor(for: next)
-        let spins = fanRotors.isSpinning
-
-        if let host = hostingView {
-            host.animationSuspended = !allowMotion || asleep || inactive
-            if !allowMotion || (!spins && !sparks) {
-                host.frameRatePolicy = .onDemand
-            } else if let override = Self.configuredOverlayFPS {
-                host.frameRatePolicy = .capped(override)
-            } else {
-                host.frameRatePolicy = sparks ? .capped(Int(Motion.loopFPS)) : .adaptive(maximum: Int(Motion.quietGutterFPS), lowPower: 0)
-            }
-        }
-
-        // Push updated rotor state even when `presentation` itself did not change (e.g. saturation/low-power flip).
-        if let signal {
-            let sparkOverride: Double? = (allowMotion && sparks)
-                ? (ProcessInfo.processInfo.systemUptime / Motion.spark).truncatingRemainder(dividingBy: 1) : nil
-            let updated = makeState(next, sparkOverride: sparkOverride)
-            if signal.value != updated { signal.value = updated }
-        }
-
-        // Only fault sparks require a layout-driving timer; fan rotation runs purely on GPU with 0 layout passes.
-        guard allowMotion && sparks else {
-            stopSparkTimer()
-            return
-        }
-        guard motionTimer == nil else { return }
-        let timer = Timer(timeInterval: 1 / Motion.loopFPS, repeats: true) { [weak self] fired in
-            MainActor.assumeIsolated {
-                guard let self, self.motionTimer === fired else { return }
-                self.tickMotion()
-            }
-        }
-        timer.tolerance = 0.002
-        RunLoop.main.add(timer, forMode: .common)
-        motionTimer = timer
+        fanRotors.update(fanCount: fanCount, readings: next.cutaway, allowMotion: allowsMotion)
     }
 
     private static let configuredOverlayFPS: Int? = {
@@ -263,51 +235,62 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         return fps
     }()
 
+    private func playLaunchStage(_ kind: CRTTransitionKind, on host: SwiftalHostView) {
+        transition = kind
+        host.playCRTTransition(CRTMath.transition(kind)) { [weak self] in
+            guard let self, let next = self.presentation, let host = self.hostingView else { return }
+            self.transition = nil
+            if kind == .powerOn && self.model.crtEffectEnabled && self.allowsMotion {
+                self.playLaunchStage(.glitch, on: host)
+            }
+            self.updateEffect(next)
+        }
+    }
+
+    private func close() {
+        guard allowsMotion, panel.isVisible, panel.occlusionState.contains(.visible), let host = hostingView else {
+            finishClosing()
+            return
+        }
+        transition = .powerOff
+        host.animationSuspended = false
+        host.frameRatePolicy = .capped(Int(Motion.loopFPS))
+        host.playCRTTransition(CRTMath.transition(.powerOff)) { [weak self] in self?.finishClosing() }
+    }
+
+    private func cancelTransition() {
+        guard transition != nil else { return }
+        hostingView?.stopCRTTransition()
+        transition = nil
+    }
+
+    private func finishClosing() {
+        stopMotion()
+        panel.orderOut(nil)
+    }
+
     private func stopMotion() {
-        stopSparkTimer()
+        cancelTransition()
         fanRotors.freeze(at: GPUMotionClock.now())
         hostingView?.animationSuspended = true
         hostingView?.frameRatePolicy = .onDemand
     }
 
-    private func stopSparkTimer() {
-        motionTimer?.invalidate()
-        motionTimer = nil
-    }
-
-    private func tickMotion() {
-        guard enabled, !asleep, !inactive, panel.isVisible, panel.occlusionState.contains(.visible),
-              !theme.options.reduceMotion, !isSheddingMotion, let presentation, presentation.sparkPhase != nil,
-              let signal else {
-            stopSparkTimer()
-            return
-        }
-        let now = ProcessInfo.processInfo.systemUptime
-        let sparkPhase = (now / Motion.spark).truncatingRemainder(dividingBy: 1)
-        let next = makeState(presentation, sparkOverride: sparkPhase)
-        if signal.value != next { signal.value = next }
-        screenDriver.spark()
-    }
-
-    private func makeState(_ next: OverlayPresentation, sparkOverride: Double?) -> SwiftalOverlayState {
+    private func makeState(_ next: OverlayPresentation) -> SwiftalOverlayState {
         let rotors: [GPURotor] = (next.style == .xray && !theme.options.reduceMotion) ? fanRotors.rotors : []
         return SwiftalOverlayState(presentation: next, theme: theme, unlocked: unlocked,
                                    availableWidth: panel.frame.width,
                                    fanRotors: rotors,
-                                   sparkPhaseOverride: sparkOverride)
+                                   sparkPhaseOverride: allowsMotion ? nil : next.sparkPhase)
     }
 
     private func install(_ next: OverlayPresentation) -> Bool {
         let opaque = !theme.options.gutterEffects
         let clear: ColorRGBA = opaque ? Ink.ground.rgba : .clear
-        let sparkOverride: Double? = (!theme.options.reduceMotion && !isSheddingMotion && next.sparkPhase != nil)
-            ? (ProcessInfo.processInfo.systemUptime / Motion.spark).truncatingRemainder(dividingBy: 1) : nil
-        let state = makeState(next, sparkOverride: sparkOverride)
-        if let signal {
-            if signal.value != state { signal.value = state }
-        } else {
+        if signal == nil {
             _ = PanelFonts.shared
-            let signal = Signal(state)
+            updateFanRotor(for: next)
+            let signal = Signal(makeState(next))
             let lock: @Sendable () -> Void = { [weak self] in
                 Task { @MainActor [weak self] in
                     guard let self, self.unlocked else { return }
@@ -315,14 +298,12 @@ final class OverlayHost: NSObject, NSWindowDelegate {
                 }
             }
             do {
-                let view = try SwiftalHostView(clearColor: clear) {
+                let view = try SwiftalHostView(clearColor: clear, context: SwiftalMetalContext.shared()) {
                     SwiftalOverlayHUDView(state: signal.value, onLock: lock)
                 }
                 view.allowsWindowDrag = true
                 view.acceptsFirstMouseClick = true
                 view.autoresizingMask = [.width, .height]
-                view.setCRTEnvelope(crt.frame.envelope)
-                screenDriver.attach(view)
                 view.wantsLayer = true
                 view.layer?.masksToBounds = true
                 self.hostingView = view
@@ -375,8 +356,8 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     }
 
     private func position(_ size: CGSize) {
-        dragSettleTimer?.invalidate()
-        dragSettleTimer = nil
+        dragSettle?.cancel()
+        dragSettle = nil
         let options = model.overlayOptions
         guard let screen = NSScreen.screens.first(where: { $0.overlayID == options.displayID })
                 ?? NSScreen.main ?? NSScreen.screens.first else { return }
@@ -397,16 +378,15 @@ final class OverlayHost: NSObject, NSWindowDelegate {
 
     /// Snap and persist only after the live drag finishes, so `setFrame` never fights the pointer mid-drag.
     private func scheduleDragSettle() {
-        dragSettleTimer?.invalidate()
-        let timer = Timer(timeInterval: 0.14, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.commitDraggedFrame() }
+        dragSettle?.cancel()
+        dragSettle = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+            self?.commitDraggedFrame()
         }
-        RunLoop.main.add(timer, forMode: .common)
-        dragSettleTimer = timer
     }
 
     private func commitDraggedFrame() {
-        dragSettleTimer = nil
+        dragSettle = nil
         guard unlocked, !suspended, !positioning, panel.isVisible else { return }
         if (NSEvent.pressedMouseButtons & 1) != 0 {
             scheduleDragSettle()

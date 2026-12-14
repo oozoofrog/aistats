@@ -321,9 +321,6 @@ final class HostMotion {
     private var data: PanelData?
     private var pendingBoot = false
     private var lastWarningEcho = -Double.infinity
-    private var saturation = HighLoadPolicy.Saturation()
-    /// True while CPU saturation sheds the ambient loops (`HighLoadPolicy.Saturation.shedLoops`).
-    var isShedding: Bool { saturation.isSaturated }
 
     init(host: String, clock: AnimationClock) {
         self.host = host
@@ -409,11 +406,6 @@ final class HostMotion {
         let onset = previous?.warnings.isEmpty != false && !next.warnings.isEmpty
         if let event = next.screen.quietEvent { quiet.input(at: event) }
         if previous?.screen.warningGeneration != next.screen.warningGeneration { resetLoop(.hazard) }
-        if saturation.update(next.screen.sample), saturation.isSaturated {
-            // Stop redrawing background chrome; `seedLoops` below re-seeds these once saturation clears.
-            for id in HighLoadPolicy.Saturation.shedLoops { pauseLoop(id) }
-            PanelTrace.event("Shed ambient loops", host)
-        }
 
         let shouldAnimate = animate && !options.reduceMotion
         if onset, shouldAnimate, !options.increaseContrast, now - lastWarningEcho >= Motion.warningCooldown {
@@ -555,9 +547,7 @@ final class HostMotion {
     }
 
     private var movingLoops: Set<EffectID> {
-        var loops = options.gutterEffects ? eligible : eligible.subtracting([.grid, .shimmer])
-        if saturation.isSaturated { loops.subtract(HighLoadPolicy.Saturation.shedLoops) }
-        return loops
+        options.gutterEffects ? eligible : eligible.subtracting([.grid, .shimmer])
     }
 
     func nextDeadline(at time: Double) -> Double? {

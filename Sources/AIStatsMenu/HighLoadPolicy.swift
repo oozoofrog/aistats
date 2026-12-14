@@ -1,5 +1,4 @@
 import Foundation
-import StatsCore
 
 /// Backs off the heavy process-table scan while the Mac is busy, so the scan never competes with the fast
 /// telemetry lane or the panel's animation frames when CPU is pinned at 100 %.
@@ -46,41 +45,6 @@ struct HighLoadPolicy: Equatable {
     mutating func reset() {
         lastScanStart = nil
         lastScanDuration = nil
-    }
-
-    /// Hysteresis for shedding decorative ambient loops under CPU saturation: enter at ≥ 95 % CPU or a critical
-    /// thermal state, leave only below 88 % CPU with a non-critical thermal state, so the panel does not flap
-    /// between shed and unshed while the CPU hovers around the threshold.
-    struct Saturation: Equatable {
-        static let enterCPU = 95.0
-        static let exitCPU = 88.0
-        /// Ambient decoration that stops while saturated. Sparks, hazard, boot, warnings, busy rows, readings,
-        /// segment and chart transitions and the CRT power cycle keep running.
-        static let shedLoops: Set<EffectID> = [.grid, .shimmer, .chartScan]
-
-        private(set) var isSaturated = false
-
-        /// Feeds the newest reading. A missing CPU reading keeps the current state unless the thermal state is
-        /// critical. Returns true when the state changed.
-        @discardableResult
-        mutating func update(cpuPercent: Double?, thermalState: String?) -> Bool {
-            let critical = thermalState == "critical"
-            let next: Bool
-            if isSaturated {
-                guard let cpu = cpuPercent else { return false }
-                next = critical || cpu >= Self.exitCPU
-            } else {
-                next = critical || (cpuPercent ?? 0) >= Self.enterCPU
-            }
-            defer { isSaturated = next }
-            return next != isSaturated
-        }
-
-        mutating func update(_ sample: Snapshot?) -> Bool {
-            guard let sample else { return false }
-            return update(cpuPercent: sample.isAvailable("cpu") ? sample.cpu.usagePercent : nil,
-                          thermalState: sample.thermalState)
-        }
     }
 }
 

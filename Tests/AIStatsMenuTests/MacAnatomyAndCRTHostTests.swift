@@ -270,7 +270,7 @@ extension MacAnatomyAndCRTHostTests {
         let size = CGSize(width: 128, height: MacAnatomyLayout.stageHeight)
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
                               backing: .buffered, defer: false)
-        func makeScene(rpm: Double, cpuTemp: Double, gpuTemp: Double) throws -> SwiftalMacSchematic {
+        func makeScene(rpm: Double, cpuTemp: Double, gpuTemp: Double, reduced: Bool = false) throws -> SwiftalMacSchematic {
             var screen = try PanelFixtures.screen(formFactor: .macMini)
             if var fan = screen.sample?.sensors?.fans.first {
                 fan.rpm = rpm
@@ -278,18 +278,19 @@ extension MacAnatomyAndCRTHostTests {
                 fan.maxRPM = 4900
                 screen.sample?.sensors?.fans = [fan]
             }
+            screen.sample?.cpu.usagePercent = 100
             screen.sample?.sensors?.cpuTempCelsius = cpuTemp
             screen.sample?.sensors?.gpuTempCelsius = gpuTemp
             screen.sample?.thermalState = "nominal"
             let data = PanelData(screen)
             return SwiftalMacSchematic(
                 layout: MacAnatomyLayout(.macMini),
-                readings: CutawayReadings(data.screen, strain: data.strain, options: .init()),
-                selection: nil, options: .init(), phase: nil
+                readings: CutawayReadings(data.screen, strain: data.strain, options: .init(reduceMotion: reduced)),
+                selection: nil, options: .init(reduceMotion: reduced), phase: nil
             )
         }
-        func stageView(_ scene: SwiftalMacSchematic, shedding: Bool = false) -> some View {
-            SwiftalMacStageView(scene: scene, soundEnabled: false, sheddingMotion: shedding) { _ in }
+        func stageView(_ scene: SwiftalMacSchematic) -> some View {
+            SwiftalMacStageView(scene: scene, soundEnabled: false) { _ in }
                 .frame(width: size.width, height: size.height)
                 .environment(\.swiftalLiveHost, true)
         }
@@ -327,8 +328,7 @@ extension MacAnatomyAndCRTHostTests {
         #expect(hotPixels != stoppedCoolPixels)
         #expect(hotPixels != coolPixels)
 
-        // Shedding under saturation pauses live fan rotation even when RPM > 0.
-        container.rootView = stageView(spinningCool, shedding: true)
+        container.rootView = stageView(try makeScene(rpm: 2400, cpuTemp: 42, gpuTemp: 40, reduced: true))
         container.layoutSubtreeIfNeeded()
         await host.engine.waitUntilIdle()
         #expect(!host.metalView.renderer.isAnimating)

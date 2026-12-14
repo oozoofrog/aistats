@@ -7,6 +7,15 @@ import Swiftal
 import Testing
 @testable import AIStatsMenu
 
+// SwiftPM can run without a visible desktop. Exercise the real Metal view
+// with deterministic AppKit occlusion notifications.
+private final class TestHUDPanel: OverlayHUDPanel {
+    var exposed = true {
+        didSet { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self) }
+    }
+    override var occlusionState: NSWindow.OcclusionState { exposed ? .visible : [] }
+}
+
 struct OverlayHUDTests {
     @MainActor @Test func crtPreferencePersistsAndPublishesToHUD() throws {
         let suite = UUID().uuidString
@@ -204,7 +213,7 @@ struct OverlayHUDTests {
         #expect(strip.estimatedSize(unlocked: true).height == 48)
     }
 
-    @Test func sparksAdvanceOnlyWithRevisionAndRestUnderReducedMotion() throws {
+    @Test func fixtureSparksAdvanceOnlyWithRevisionAndRestUnderReducedMotion() throws {
         var screen = try PanelFixtures.screen()
         screen.sample?.memory.pressure = "warning"
         let hud = project(screen)
@@ -227,6 +236,9 @@ struct OverlayHUDTests {
         #expect(hud.strain.faults.isEmpty)
         #expect(hud.strain.tier == .cyberpsychosis)
         #expect(hud.sparkPhase != nil)
+        let state = SwiftalOverlayState(presentation: hud, theme: Theme(), unlocked: false)
+        let engine = SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport)
+        #expect(engine.buildSceneSync().primitives.contains { $0.effect?.kind == .sparks })
     }
 
     @MainActor @Test func panelIsFloatingNonactivatingAndClickThrough() {
@@ -428,25 +440,35 @@ struct OverlayHUDTests {
         await host.engine.waitUntilIdle()
         let passes = host.engine.layoutPassCount
         let renderer = host.metalView.renderer
-        let baseline = try renderer.measureSubmittedFrame()
-        for i in 0..<30 {
-            let progress = Double(i) / 30
-            host.setScreenEffect(.cyberpunkCRT(glitch: CRTMath.launchGlitch(progress: progress),
-                                               time: Float(progress * CRTMath.launchDuration)))
-            let metrics = try renderer.measureSubmittedFrame()
-            #expect(metrics.drawCallCount == baseline.drawCallCount + 1)
+        let context = try SwiftalMetalContext.shared()
+        #expect(renderer.context === context)
+        #expect(context.resourceSnapshot().usedPrecompiledLibrary)
+        let scene = try #require(host.engine.latestScene)
+        #expect(scene.primitives.contains { $0.effect?.kind == .sparks })
+        func pixels(_ time: Double, _ transition: CRTTransition? = nil) throws -> Data {
+            let image = try renderer.renderOffscreen(scene: scene, transition: transition, animationClock: time)
+            return try #require(image.dataProvider?.data) as Data
         }
-        host.setScreenEffect(.off)
-        for i in 0..<30 {
-            host.setCRTEnvelope(CRTMath.frame(for: .turningOff(progress: Double(i + 1) / 31)).envelope)
-            let metrics = try renderer.measureSubmittedFrame()
-            #expect(metrics.drawCallCount == baseline.drawCallCount + 1)
+        let baseline = try pixels(0)
+        #expect(try pixels(0.2) != baseline)
+        for kind in [CRTTransitionKind.powerOn, .glitch, .powerOff] {
+            let transition = CRTMath.transition(kind)
+            host.playCRTTransition(transition)
+            let start = transition.timeline.startTime
+            let mid = start + Double(transition.timeline.duration) * 0.5
+            #expect(try pixels(mid, transition) != pixels(mid))
+            _ = try renderer.measureSubmittedFrame()
         }
+        host.stopCRTTransition()
+        var pinned = state
+        pinned.sparkPhaseOverride = 0.37
+        let fixture = SwiftalEngine(root: SwiftalOverlayHUDView(state: pinned), viewport: pinned.viewport)
+        #expect(!fixture.buildSceneSync().primitives.contains { $0.effect?.kind == .sparks })
         await host.engine.waitUntilIdle()
         #expect(host.engine.layoutPassCount == passes)
     }
 
-    @MainActor @Test func overlayMotionShedsUnderCPUSaturation() async throws {
+    @MainActor @Test func overlayMotionContinuesAtSaturationWithoutTimersOrLayout() async throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -462,41 +484,81 @@ struct OverlayHUDTests {
         var calmSample = try #require(try PanelFixtures.screen().sample)
         calmSample.cpu.usagePercent = 30
         var saturatedSample = calmSample
-        saturatedSample.cpu.usagePercent = 97
+        saturatedSample.cpu.usagePercent = 100
         let calm = calmSample
         let saturated = saturatedSample
         let current = OSAllocatedUnfairLock(initialState: calm)
         let lanes = AppModel.SamplingLanes(fast: { current.withLock { $0 } }, processes: { _ in .init() })
         let model = AppModel(directory: directory, defaults: defaults, lanes: lanes,
                              activityLease: ActivityLease(acquire: { NSObject() }, release: { _ in }))
-        let host = OverlayHost(model: model, theme: Theme(options: DisplayOptions(reduceMotion: false)))
+        let panel = TestHUDPanel()
+        let host = OverlayHost(model: model, theme: Theme(), panel: panel)
         for _ in 0..<40 where model.screen.sample == nil {
             try await Task.sleep(for: .milliseconds(10))
         }
         host.restore()
         defer { host.panel.orderOut(nil) }
 
-        await host.hostingView?.engine.waitUntilIdle()
-        #expect(!host.isSheddingMotion)
-        #expect(!host.isSparkTimerRunning, "fan rotation uses zero-layout GPU motion with no Foundation.Timer")
-        #expect(host.hostingView?.metalView.renderer.isAnimating == true)
+        let view = try #require(host.hostingView)
+        await view.engine.waitUntilIdle()
+        #expect(!host.isSparkTimerRunning)
+        #expect(view.metalView.renderer.isAnimating)
 
         current.withLock { $0 = saturated }
         model.refresh()
-        for _ in 0..<40 where (model.screen.sample?.cpu.usagePercent ?? 0) < 95 {
+        for _ in 0..<80 where model.screen.sample?.cpu.usagePercent != 100 || !host.isMotionRunning {
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(host.isSheddingMotion)
-        #expect(!host.isMotionRunning)
-        #expect(!host.isSparkTimerRunning)
-
-        current.withLock { $0 = calm }
+        await view.engine.waitUntilIdle()
+        #expect(model.screen.sample?.cpu.usagePercent == 100)
+        let scene = try #require(view.engine.latestScene)
+        #expect(scene.primitives.contains { $0.motion.isAnimated })
+        #expect(scene.primitives.contains { $0.effect?.kind == .sparks })
+        #expect(host.isMotionRunning && !host.isSparkTimerRunning)
+        let passes = view.engine.layoutPassCount
+        let revision = model.screen.revision
         model.refresh()
-        for _ in 0..<40 where (model.screen.sample?.cpu.usagePercent ?? 100) >= 88 {
+        for _ in 0..<80 where model.screen.revision == revision {
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(!host.isSheddingMotion)
+        #expect(model.screen.revision != revision)
+        try await Task.sleep(for: .milliseconds(120))
+        await view.engine.waitUntilIdle()
+        #expect(view.engine.layoutPassCount == passes)
+
+        panel.exposed = false
+        #expect(!host.isMotionRunning && view.animationSuspended)
+        panel.exposed = true
+        #expect(host.isMotionRunning)
+
+        let saved = model.overlayOptions
+        model.setOverlayOptions(OverlayHUDOptions())
+        #expect(host.transition == .powerOff && host.panel.isVisible)
+        model.setOverlayOptions(saved)
+        #expect(host.transition == .powerOn)
+        await view.engine.waitUntilIdle()
+        let reopened = view.engine.layoutPassCount
+        try await Task.sleep(for: .milliseconds(360))
+        #expect(host.panel.isVisible && host.transition == .glitch)
+        #expect(view.engine.layoutPassCount == reopened)
         #expect(!host.isSparkTimerRunning)
+        model.setOverlayOptions(OverlayHUDOptions())
+        #expect(host.isMotionRunning && host.transition == .powerOff)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(view.engine.layoutPassCount == reopened)
+        #expect(!host.panel.isVisible && !host.isMotionRunning)
+
+        model.setOverlayOptions(saved)
+        host.settings(Theme(options: .init(reduceMotion: true)))
+        await view.engine.waitUntilIdle()
+        #expect(host.transition == nil && !host.isMotionRunning)
+        #expect(!view.metalView.renderer.isAnimating)
+        #expect(!host.isSparkTimerRunning)
+        host.settings(Theme())
+        model.setOverlayOptions(OverlayHUDOptions())
+        #expect(host.transition == .powerOff)
+        host.settings(Theme(options: .init(reduceMotion: true)))
+        #expect(host.transition == nil && !host.panel.isVisible)
     }
 
     @Test func fanSpinFollowsRPMOnlyAndHeatFollowsTemperature() throws {

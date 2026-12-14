@@ -39,6 +39,7 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     let options: DisplayOptions
     let phase: Double?
     var fanRotors: [GPURotor] = []
+    var proceduralSparks = false
     var omitFanBlades: Bool = false
 
     var body: some SwiftalView {
@@ -238,7 +239,8 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                                         cornerRadius: 1, border: ink.rgba.opacity(0.6), borderWidth: 0.8)
                     }
                 }
-                Self.sparks(&out, rect, fault, phase, id.seed * 16 + index, placement, options: options)
+                Self.sparks(&out, rect, fault, phase, id.seed * 16 + index, placement, options: options,
+                            procedural: proceduralSparks)
             }
             if !miniature, fault == .critical, let node = SparkGeometry.kink(layout.leader(id, in: size))?.node {
                 for ray in SparkGeometry.node(at: node, phase: phase, seed: id.seed) {
@@ -347,7 +349,15 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     }
 
     static func sparks(_ out: inout PrimitiveEmitter, _ rect: CGRect, _ fault: ComponentFault,
-                       _ phase: Double, _ seed: Int, _ transform: CGAffineTransform, options: DisplayOptions) {
+                       _ phase: Double, _ seed: Int, _ transform: CGAffineTransform, options: DisplayOptions,
+                       procedural: Bool = false) {
+        if procedural && !options.reduceMotion {
+            let ink: Ink = options.increaseContrast ? .text : fault == .warning ? .amber : .danger
+            let bounds = rect.applying(transform).insetBy(dx: -3, dy: -4)
+            out.effect(GPUEffectDescriptor(kind: .sparks, speed: Float(1 / Motion.spark), seed: UInt32(seed)),
+                       in: Rect2D(bounds), color: ink.rgba)
+            return
+        }
         let bolt = SparkGeometry(rect: rect, fault: fault, phase: phase, seed: seed)
         let full = transform.isIdentity
         for (index, arc) in bolt.arcs.enumerated() {

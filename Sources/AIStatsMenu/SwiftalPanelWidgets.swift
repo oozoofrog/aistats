@@ -20,7 +20,7 @@ extension EnvironmentValues {
 // the last unfiltered image across shader ticks, rebuilding only for new inputs.
 @MainActor
 private final class SurfaceCache<Input: Equatable>: ObservableObject {
-    private lazy var renderer = try? MetalBackgroundRenderer()
+    private lazy var renderer = try? MetalBackgroundRenderer(context: SwiftalMetalContext.shared())
     private var last: (Input, CGSize, CGImage)?
 
     func image<Root: SwiftalView>(input: Input, size: CGSize, root: () -> Root) -> CGImage? {
@@ -59,6 +59,7 @@ private struct PanelSurface<Input: Equatable, Live: View, Root: SwiftalView>: Vi
 struct SwiftalMacStageView: View {
     let scene: SwiftalMacSchematic
     let soundEnabled: Bool
+    // Retain the SwiftUI caller’s argument until the main panel migration.
     var sheddingMotion: Bool = false
     let onSelect: (MetricID) -> Void
 
@@ -67,7 +68,7 @@ struct SwiftalMacStageView: View {
     @StateObject private var fanState = FanSpinState()
 
     private var shouldOverlayBlades: Bool {
-        !live && !fixtureRender && !scene.options.reduceMotion && !sheddingMotion && !fanState.lowPower
+        !live && !fixtureRender && !scene.options.reduceMotion && !fanState.lowPower
             && !scene.layout.fans.isEmpty && scene.readings.hasSpinningFan
     }
 
@@ -239,7 +240,7 @@ struct SwiftalMacStageView: View {
 
         func makeCoordinator() -> Coordinator {
             let coordinator = Coordinator(stage.scene)
-            let allowMotion = !stage.scene.options.reduceMotion && !stage.sheddingMotion
+            let allowMotion = !stage.scene.options.reduceMotion
                 && !ProcessInfo.processInfo.isLowPowerModeEnabled
             coordinator.bank.update(fanCount: stage.scene.layout.fans.count,
                                     readings: stage.scene.readings,
@@ -253,7 +254,7 @@ struct SwiftalMacStageView: View {
         func makeNSView(context: Context) -> NSView {
             let signal = context.coordinator.signal
             do {
-                let host = try SwiftalHostView(clearColor: .clear) { signal.value }
+                let host = try SwiftalHostView(clearColor: .clear, context: SwiftalMetalContext.shared()) { signal.value }
                 configure(host, coordinator: context.coordinator)
                 return host
             } catch {
@@ -264,7 +265,7 @@ struct SwiftalMacStageView: View {
 
         func updateNSView(_ view: NSView, context: Context) {
             let coordinator = context.coordinator
-            let allowMotion = !stage.scene.options.reduceMotion && !stage.sheddingMotion
+            let allowMotion = !stage.scene.options.reduceMotion
                 && !ProcessInfo.processInfo.isLowPowerModeEnabled
             coordinator.bank.update(fanCount: stage.scene.layout.fans.count,
                                     readings: stage.scene.readings,
@@ -281,7 +282,7 @@ struct SwiftalMacStageView: View {
         }
 
         private func configure(_ host: SwiftalHostView, coordinator: Coordinator) {
-            let spins = !stage.scene.options.reduceMotion && !stage.sheddingMotion && coordinator.bank.isSpinning
+            let spins = !stage.scene.options.reduceMotion && coordinator.bank.isSpinning
             host.animationSuspended = !spins
             host.frameRatePolicy = spins
                 ? .adaptive(maximum: Int(Motion.quietGutterFPS), lowPower: 0)
@@ -342,7 +343,7 @@ struct SwiftalHistoryChartView: View {
 
         func makeNSView(context: Context) -> NSView {
             do {
-                return try SwiftalHostView(root: context.coordinator.chart, clearColor: .clear)
+                return try SwiftalHostView(root: context.coordinator.chart, clearColor: .clear, context: SwiftalMetalContext.shared())
             } catch {
                 NSLog("Swiftal chart unavailable: %@", String(describing: error))
                 return NSView()

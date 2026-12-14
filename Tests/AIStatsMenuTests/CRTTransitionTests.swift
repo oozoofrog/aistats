@@ -6,6 +6,18 @@ import Testing
 @testable import AIStatsMenu
 
 struct CRTTransitionTests {
+    @Test func overlayGlitchUsesGPUClockAndHonorsReduceMotion() {
+        let launch = CRTScreenEffect.overlay(options: .init(), launching: true, overdrive: false)
+        #expect(launch.clockDriven && launch.glitchIntensity == 1)
+        let steady = CRTScreenEffect.overlay(options: .init(), launching: false, overdrive: true)
+        #expect(steady.clockDriven && steady.glitchIntensity == 0.22)
+        let reduced = CRTScreenEffect.overlay(options: .init(reduceMotion: true), launching: true, overdrive: true)
+        #expect(!reduced.clockDriven && reduced.glitchIntensity == 0)
+        let duration = CRTMath.transition(.powerOn).timeline.duration + CRTMath.transition(.glitch).timeline.duration
+        #expect(duration == Float(CRTMath.launchDuration))
+        #expect(CRTMath.transition(.powerOff).timeline.duration == Float(CRTMath.turnOffDuration))
+    }
+
     @Test func launchLosesSyncThreeTimesThenSettles() {
         let curve = CRTMath.launchGlitch(progress:)
         #expect(curve(0) == 1)
