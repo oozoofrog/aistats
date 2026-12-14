@@ -24,6 +24,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/AIStatsMenu" "$APP/Contents/MacOS/AIStatsMenu"
 cp "$BIN/aistats" "$APP/Contents/MacOS/aistats"
 cp -R "$BIN/AIStats_AIStatsMenu.bundle" "$APP/Contents/Resources/"
+if [ -d "$BIN/Swiftal_SwiftalMetal.bundle" ]; then
+  cp -R "$BIN/Swiftal_SwiftalMetal.bundle" "$APP/Contents/Resources/"
+fi
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
@@ -35,11 +38,17 @@ lipo -archs "$APP/Contents/MacOS/aistats"
 
 echo "=== 3. Inside-Out Developer ID Signing ==="
 codesign --force --timestamp --sign "$IDENTITY" "$APP/Contents/Resources/AIStats_AIStatsMenu.bundle"
+if [ -d "$APP/Contents/Resources/Swiftal_SwiftalMetal.bundle" ]; then
+  codesign --force --timestamp --sign "$IDENTITY" "$APP/Contents/Resources/Swiftal_SwiftalMetal.bundle"
+fi
 codesign --force --options runtime --timestamp --identifier com.oozoofrog.aistats.cli --sign "$IDENTITY" "$APP/Contents/MacOS/aistats"
 codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/MacOS/AIStatsMenu"
 codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 codesign --verify --strict "$APP/Contents/Resources/AIStats_AIStatsMenu.bundle"
+if [ -d "$APP/Contents/Resources/Swiftal_SwiftalMetal.bundle" ]; then
+  codesign --verify --strict "$APP/Contents/Resources/Swiftal_SwiftalMetal.bundle"
+fi
 
 echo "=== 4. Notarize & Staple AIStats.app (so extracted .app carries offline ticket) ==="
 APP_ZIP="$OUT_DIR/AIStats-$VER-app.zip"
