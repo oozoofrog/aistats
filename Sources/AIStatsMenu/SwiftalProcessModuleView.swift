@@ -405,24 +405,33 @@ struct SwiftalProcessModuleView: SwiftalView {
         let title = role + item.title + (fault == .none ? "" : " ▲")
         let ink: Ink = item.section ? .cyan : ProcessHeat.ink(fault, calm: agent ? .green : .text)
         let prefix = String(item.prefix.suffix(narrow ? 6 : 8))
-        let indent = Float(prefix.count) * 6
+        let indent: Float = prefix.isEmpty ? 0 : Float(prefix.count) * 7.5 + 2
+        let disclosureSlot: Float = 20
+        let disclosureGap: Float = 4
+        let leadingUsed = indent + disclosureSlot + disclosureGap
         let hasValues = node != nil && !item.link
         return AnySwiftalView(HStack(spacing: 0) {
-            if indent > 0 { line(prefix, indent, detail) }
+            if indent > 0 {
+                Text(prefix, lineLimit: 1, truncationMode: .none)
+                    .font(FontSpec(family: "JetBrainsMono-Regular", size: 11))
+                    .foregroundColor(detail.rgba)
+                    .frame(width: indent, height: 24, alignment: .leading)
+            }
             if item.expandable {
-                chip("process.disclose." + item.id, expanded ? "▾" : "▸", 22,
+                chip("process.disclose." + item.id, expanded ? "▾" : "▸", disclosureSlot,
                      label: L10n.text(expanded ? "tree.collapse" : "tree.expand") + " " + item.title,
                      role: .button) { controller.activate(item, tree: tree, disclosure: true) }
-            } else { EmptyView().frame(width: 22, height: 22) }
+            } else { EmptyView().frame(width: disclosureSlot, height: 22) }
+            EmptyView().frame(width: disclosureGap, height: 22)
             HStack(spacing: 0) {
-                line(title, width - indent - 22 - (hasValues ? columns : 0), ink, bold: item.section)
+                line(title, max(24, width - leadingUsed - (hasValues ? columns : 0)), ink, bold: item.section)
                 if hasValues, let node {
                     if !narrow { line(item.pids.count > 1 ? "—" : node.own.display(metric), 52, detail) }
                     line(sum.display(metric, total: true), 52, .text, bold: true)
                     heat(sum.value(metric).map { $0 / max(1, relative) }, barWidth,
                          ProcessHeat.ink(fault, calm: .cyan), slots: narrow ? 6 : 8)
                 }
-            }.frame(width: width - indent - 22, height: 24, alignment: .leading)
+            }.frame(width: max(24, width - leadingUsed), height: 24, alignment: .leading)
                 .focusable(id: id, action: { controller.activate(item, tree: tree) })
                 .accessibility(identifier: id, label: name, isSelected: selected)
         }.background(Ink.cyan.rgba.opacity(selected ? 0.18 : 0)))
