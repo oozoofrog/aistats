@@ -26,7 +26,7 @@ final class PanelHost {
     private let traceClose: (String) -> Void
     private var updates: AnyCancellable?
     private var exposure: Exposure?
-    private weak var appliedToken: Exposure?
+    private var pendingScrollOffset: Float?
     private var focusRequest: FocusRequest?
     private var applicationHidden = false
     private var minimizing = false
@@ -67,8 +67,6 @@ final class PanelHost {
         if !shown {
             shown = true
             presentation += 1
-            selection.metric = .cpu
-            selection.showMenuBarOptions = false
             bootEpoch = nil
         }
         crt.playTurnOn()
@@ -155,8 +153,8 @@ final class PanelHost {
         guard let host = swiftalHostView, !theme.options.reduceMotion, isExposed else { return }
         transition = kind
         updateEffect()
-        host.playCRTTransition(CRTMath.transition(kind)) { [weak self] in
-            guard let self, self.transition == kind else { return }
+        host.playCRTTransition(CRTMath.transition(kind)) { [weak self, weak host] in
+            guard let self, self.swiftalHostView === host, self.transition == kind else { return }
             self.transition = nil
             if kind == .powerOn && self.model.crtEffectEnabled {
                 self.play(.glitch)
@@ -225,7 +223,7 @@ final class PanelHost {
         rotors.update(fanCount: MacAnatomyLayout(data.screen.hardware.formFactor).fans.count,
                       readings: state.readings, allowMotion: state.animated)
         state.fanRotors = rotors.rotors
-        if root?.peek().state != state || appliedToken !== exposure {
+        if root?.peek().state != state {
             let view = SwiftalMainPanelView(state: state, actions: actions(for: exposure), streams: streams, processes: processes)
             if let root {
                 root.value = view
@@ -242,12 +240,19 @@ final class PanelHost {
                     controller.view.addSubview(host)
                     swiftalHostView = host
                     root = signal
+                    if let offset = pendingScrollOffset {
+                        Task { @MainActor [weak self] in
+                            await host.engine.waitUntilIdle()
+                            guard let self, self.exposure === exposure else { return }
+                            self.pendingScrollOffset = nil
+                            host.setScrollOffsetY(offset)
+                        }
+                    }
                 } catch {
                     NSLog("Cannot initialize Swiftal panel: %@", error.localizedDescription)
                     return
                 }
             }
-            appliedToken = exposure
         }
         updateEffect()
     }
@@ -286,7 +291,7 @@ final class PanelHost {
         guard selection.showMenuBarOptions, let host = swiftalHostView else { return }
         Task { @MainActor [weak self] in
             await host.engine.waitUntilIdle()
-            if self?.isExposed == true { host.setScrollOffsetY(host.scrollOverflow) }
+            if self?.swiftalHostView === host { host.setScrollOffsetY(host.scrollOverflow) }
         }
     }
 
@@ -314,7 +319,7 @@ final class PanelHost {
         Task { @MainActor [weak self] in
             guard let host = self?.swiftalHostView else { return }
             await host.engine.waitUntilIdle()
-            guard let self, self.appliedFocusRequest == request, let data = self.appliedData,
+            guard let self, self.swiftalHostView === host, self.appliedFocusRequest == request, let data = self.appliedData,
                   let focus = PanelFocus.restored(request.target, in: data.screen) else { return }
             host.setFocus(id: focus.id)
         }
@@ -336,15 +341,30 @@ final class PanelHost {
         exposure?.invalidate()
         exposure = nil
         rotors.freeze(at: GPUMotionClock.now())
-        swiftalHostView?.animationSuspended = true
-        swiftalHostView?.frameRatePolicy = .onDemand
+        if let host = swiftalHostView {
+            if pendingScrollOffset == nil, host.scrollOffsetY > 0 { pendingScrollOffset = host.scrollOffsetY }
+            swiftalHostView = nil
+            host.retire()
+        }
+        root = nil
+        streams = nil
         appliedData = nil
         appliedFocusRequest = nil
         resultEpochs.removeAll()
-        if closing {
-            swiftalHostView?.setFocus(id: nil)
-            swiftalHostView?.setScrollOffsetY(0)
-        }
         if wasExposed { PanelTrace.event("Exposure end", id) }
+    }
+}
+
+extension SwiftalHostView {
+    /// Detach synchronously. GPU completion owns only this retired surface, never its replacement.
+    func retire() {
+        animationSuspended = true
+        frameRatePolicy = .onDemand
+        removeFromSuperview()
+        Task {
+            // Swiftal drains in-flight frames on its render queue and calls
+            // context.purgeUnusedResources() after dropping this renderer's atlas lease.
+            await releaseResources(.allRecreatable)
+        }
     }
 }

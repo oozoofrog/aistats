@@ -36,6 +36,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     let panel: OverlayHUDPanel
     private let model: AppModel
     private(set) var transition: CRTTransitionKind?
+    private var transitionID: UInt64 = 0
     private var pendingLaunch = false
     private var theme: Theme
     private var observers = Set<AnyCancellable>()
@@ -366,8 +367,10 @@ final class OverlayHost: NSObject, NSWindowDelegate {
 
     private func playLaunchStage(_ kind: CRTTransitionKind, on host: SwiftalHostView) {
         transition = kind
-        host.playCRTTransition(CRTMath.transition(kind)) { [weak self] in
-            guard let self, let next = self.presentation, let host = self.hostingView else { return }
+        transitionID &+= 1
+        host.playCRTTransition(CRTMath.transition(kind)) { [weak self, transitionID] in
+            guard let self, self.enabled, self.transitionID == transitionID,
+                  let next = self.presentation, let host = self.hostingView else { return }
             self.transition = nil
             if kind == .powerOn && self.model.crtEffectEnabled && self.allowsMotion {
                 self.playLaunchStage(.glitch, on: host)
@@ -384,18 +387,33 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         transition = .powerOff
         host.animationSuspended = false
         host.frameRatePolicy = .capped(Int(Motion.loopFPS))
-        host.playCRTTransition(CRTMath.transition(.powerOff)) { [weak self] in self?.finishClosing() }
+        transitionID &+= 1
+        host.playCRTTransition(CRTMath.transition(.powerOff)) { [weak self, transitionID] in
+            guard let self, self.transitionID == transitionID else { return }
+            self.finishClosing()
+        }
     }
 
     private func cancelTransition() {
         guard transition != nil else { return }
+        transitionID &+= 1
         hostingView?.stopCRTTransition()
         transition = nil
     }
 
     private func finishClosing() {
+        guard !enabled else { return }
         stopMotion()
+        dragSettle?.cancel()
+        dragSettle = nil
         panel.orderOut(nil)
+        openPanelView?.retire()
+        openPanelView = nil
+        panel.contentView = nil
+        hostingView?.retire()
+        hostingView = nil
+        signal = nil
+        presentation = nil
     }
 
     private func stopMotion() {

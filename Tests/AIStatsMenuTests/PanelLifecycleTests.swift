@@ -240,7 +240,7 @@ private func waitUntil(sourceLocation: SourceLocation = #_sourceLocation, _ cond
     motion.pause(closing: true)
 }
 
-@Test @MainActor func nativeHostsSuspendAndResumeTheirOwnSurface() async throws {
+@Test @MainActor func nativeHostsRetireAndRecreateTheirOwnSurface() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let model = AppModel(directory: directory)
@@ -264,13 +264,17 @@ private func waitUntil(sourceLocation: SourceLocation = #_sourceLocation, _ cond
     #expect(a.animationSuspended && !b.animationSuspended)
     standalone.setMinimizing(true)
     #expect(b.animationSuspended && standalone.appliedData == nil)
+    #expect(popup.swiftalHostView == nil && standalone.swiftalHostView == nil)
+    #expect(a.superview == nil && b.superview == nil)
     popup.setApplicationHidden(false)
     standalone.setMinimizing(false)
     for host in [popup, standalone] { host.attachExposedContent() }
-    #expect(popup.swiftalHostView === a && standalone.swiftalHostView === b)
-    #expect(!a.animationSuspended && !b.animationSuspended)
+    let c = try #require(popup.swiftalHostView)
+    let d = try #require(standalone.swiftalHostView)
+    #expect(c !== a && d !== b)
+    #expect(!c.animationSuspended && !d.animationSuspended)
     popup.close()
-    #expect(a.animationSuspended && !b.animationSuspended)
+    #expect(c.animationSuspended && !d.animationSuspended)
 }
 
 @Test @MainActor func registrationFocusRestoresOnlyForCurrentPresentation() async throws {
@@ -350,4 +354,96 @@ private func waitUntil(sourceLocation: SourceLocation = #_sourceLocation, _ cond
     let orphan = try #require(screen.orphans?.processes.last)
     panel.restoreFocus(.orphan(orphan.pid, orphan.startToken), presentation: panel.presentation)
     try await waitUntil { host.focusedID == orphan.terminationFocusID }
+}
+
+@MainActor
+func waitForPurge(_ view: SwiftalHostView, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    try await waitUntil(sourceLocation: sourceLocation) {
+        let snapshot = view.resourceSnapshot()
+        return snapshot.intermediateTextureBytes == 0 && snapshot.geometryBufferBytes == 0
+            && snapshot.glyphBufferBytes == 0 && snapshot.streamBufferBytes == 0
+    }
+}
+
+@MainActor
+struct PanelLifecycleTests {
+    @Test func rapidReopenRestoresSelectionAndScrollWhileOldRendererDrains() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = AppModel(directory: directory)
+        let panel = PanelHost(id: "window", model: model, theme: Theme(), confirm: { _, _ in })
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.processScreen())
+        func open() throws -> SwiftalHostView {
+            panel.open(on: nil)
+            panel.crt.snapOpen()
+            panel.attachExposedContent(from: source.eraseToAnyPublisher())
+            return try #require(panel.swiftalHostView)
+        }
+        let old = try open()
+        defer { panel.close() }
+        await old.engine.waitUntilIdle()
+        old.setFocus(id: "metric.gpu")
+        try #require(old.engine.activateFocus())
+        func selected(_ view: SwiftalHostView) -> Bool {
+            view.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "metric.gpu" && $0.isSelected } == true
+        }
+        try await waitUntil { selected(old) }
+        old.setScrollOffsetY(80)
+        let offset = old.scrollOffsetY
+        try #require(offset > 0)
+        let scene = try #require(old.engine.latestScene)
+        _ = try old.metalView.renderer.renderOffscreen(scene: scene, screenEffect: .cyberpunkCRT())
+        let live = old.resourceSnapshot()
+        try #require(live.intermediateTextureBytes > 0 && live.geometryBufferBytes > 0 && live.glyphBufferBytes > 0)
+        panel.close()
+        #expect(panel.swiftalHostView == nil && panel.appliedData == nil && old.superview == nil)
+        let current = try open()
+        try await waitForPurge(old)
+        try await waitUntil { selected(current) && current.scrollOffsetY == offset }
+        #expect(current !== old && panel.swiftalHostView === current && panel.isExposed)
+    }
+
+    @Test func hundredCyclesReturnSharedResourcesToBaseline() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sample = try #require(PanelFixtures.screen().sample)
+        let model = AppModel(directory: directory, lanes: .init(fast: { sample }, processes: { _ in .init() }))
+        let panel = PanelHost(id: "cycles", model: model, theme: Theme(), confirm: { _, _ in })
+        defer { panel.close() }
+        var screen = try PanelFixtures.processScreen()
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
+        let context = try SwiftalMetalContext.shared()
+        // Other Swift Testing suites may also be rendering into this singleton.
+        try await waitUntil {
+            let snapshot = context.resourceSnapshot()
+            return snapshot.activeRendererCount == 0 && snapshot.atlasBytes == 0
+        }
+        let baseline = context.resourceSnapshot()
+        var peak = 0
+        for _ in 0..<100 {
+            weak var retired: SwiftalHostView?
+            try autoreleasepool {
+                panel.open(on: nil)
+                panel.crt.snapOpen()
+                panel.attachExposedContent(from: source.eraseToAnyPublisher())
+                let host = try #require(panel.swiftalHostView)
+                retired = host
+                screen.crtEffectEnabled.toggle()
+                source.send(screen)
+                #expect(panel.appliedData?.screen.crtEffectEnabled == screen.crtEffectEnabled)
+                let scene = host.engine.buildSceneSync()
+                _ = try host.metalView.renderer.renderOffscreen(scene: scene,
+                    screenEffect: screen.crtEffectEnabled ? .cyberpunkCRT() : .off)
+                let live = host.resourceSnapshot()
+                try #require(live.geometryBufferBytes > 0 && live.glyphBufferBytes > 0)
+                #expect((live.intermediateTextureBytes > 0) == screen.crtEffectEnabled)
+                peak = max(peak, live.geometryBufferBytes + live.glyphBufferBytes + live.streamBufferBytes
+                    + live.intermediateTextureBytes + live.atlasBytes)
+                panel.close()
+                #expect(panel.swiftalHostView == nil && panel.appliedData == nil)
+            }
+            try await waitUntil { retired == nil && context.resourceSnapshot() == baseline }
+        }
+        print("100 panel cycles, peak recreatable bytes \(peak), each close returned to \(baseline)")
+    }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import AIStatsMenu
 
@@ -95,15 +96,15 @@ struct CyberSoundTests {
     }
 
     @MainActor
-    private func withDefaults(_ test: (UserDefaults) throws -> Void) throws {
+    private func withDefaults(_ test: (UserDefaults) async throws -> Void) async throws {
         let suite = "CyberSoundTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        try test(defaults)
+        try await test(defaults)
     }
 
-    @Test @MainActor func persistenceMuteAndFeedback() throws {
-        try withDefaults { defaults in
+    @Test @MainActor func persistenceMuteAndFeedback() async throws {
+        try await withDefaults { defaults in
             var played: [CyberSoundCue] = []
             var clockReads = 0
             let player = CyberSoundPlayer(defaults: defaults, now: {
@@ -127,31 +128,71 @@ struct CyberSoundTests {
             player.setEnabled(true)
             player.setEnabled(true)
             #expect(player.isEnabled)
+            await player.waitForPlayback()
             #expect(played == [.toggle])
         }
     }
 
-    @Test @MainActor func perCueCooldownAndPlaybackData() throws {
-        try withDefaults { defaults in
+    @Test @MainActor func firstUseSynthesizesOncePerCueOffMainThread() async throws {
+        try await withDefaults { defaults in
+            let counts = OSAllocatedUnfairLock(initialState: [CyberSoundCue: Int]())
             var time = 0.0
             var played: [CyberSoundCue] = []
-            let player = CyberSoundPlayer(defaults: defaults, now: { time }) { cue, data in
-                #expect(data == CyberSynth.wavData(for: cue))
-                played.append(cue)
-            }
+            let player = CyberSoundPlayer(defaults: defaults, now: { time }, synthesize: { cue in
+                #expect(!Thread.isMainThread)
+                counts.withLock { $0[cue, default: 0] += 1 }
+                return CyberSynth.wavData(for: cue)
+            }, playData: { cue, _ in played.append(cue) })
             let cues = CyberSoundCue.allCases
             for cue in cues { player.play(cue) }
+            time = 2
+            for cue in cues { player.play(cue) }
+            #expect(played.isEmpty)
+            await player.waitForPlayback()
+            #expect(played == cues + cues)
+            for cue in cues { #expect(counts.withLock { $0[cue] } == 1) }
+        }
+    }
+
+    @Test @MainActor func muteInvalidatesPendingPlaybackEvenAfterReenable() async throws {
+        try await withDefaults { defaults in
+            var played: [CyberSoundCue] = []
+            let player = CyberSoundPlayer(defaults: defaults, playData: { cue, _ in played.append(cue) })
+            player.play(.select)
+            player.setEnabled(false)
+            player.setEnabled(true, playFeedback: false)
+            player.play(.crtOn)
+            await player.waitForPlayback()
+            #expect(played == [.crtOn])
+        }
+    }
+
+    @Test @MainActor func perCueCooldownAndPlaybackData() async throws {
+        try await withDefaults { defaults in
+            var time = 0.0
+            var played: [CyberSoundCue] = []
+            let player = CyberSoundPlayer(defaults: defaults, now: { time }, playData: { cue, data in
+                #expect(data == CyberSynth.wavData(for: cue))
+                played.append(cue)
+            })
+            let cues = CyberSoundCue.allCases
+            for cue in cues { player.play(cue) }
+            #expect(played.isEmpty)
+            await player.waitForPlayback()
             #expect(played == cues)
             played.removeAll()
             for cue in cues { player.play(cue) }
+            await player.waitForPlayback()
             #expect(played.isEmpty)
             for (deadline, group) in [(0.03, [CyberSoundCue.select, .toggle]), (0.08, [.crtOn, .crtOff]),
                                       (0.15, [.success]), (1.5, [.warning])] {
                 time = deadline - 0.001
                 for cue in group { player.play(cue) }
+                await player.waitForPlayback()
                 #expect(played.isEmpty)
                 time = deadline
                 for cue in group { player.play(cue) }
+                await player.waitForPlayback()
                 #expect(played == group)
                 played.removeAll()
             }

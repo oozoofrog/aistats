@@ -553,10 +553,16 @@ enum CyberSynth {
 private final class CyberSoundEngine {
     private let now: () -> Double
     private let playData: (CyberSoundCue, Data) -> Void
-    private var buffers: [CyberSoundCue: Data] = [:]
+    private let synthesize: @Sendable (CyberSoundCue) -> Data
+    // MainActor serializes admission and cache misses. Only the DSP leaves the actor.
+    private var buffers: [CyberSoundCue: Task<Data, Never>] = [:]
+    private(set) var delivery: Task<Void, Never>?
+    private var muteGeneration: UInt64 = 0
     private var nextAllowed: [CyberSoundCue: Double] = [:]
 
-    init(now: @escaping () -> Double, playData: ((CyberSoundCue, Data) -> Void)?) {
+    init(now: @escaping () -> Double, synthesize: @escaping @Sendable (CyberSoundCue) -> Data,
+         playData: ((CyberSoundCue, Data) -> Void)?) {
+        self.synthesize = synthesize
         self.now = now
         self.playData = playData ?? Self.live
     }
@@ -589,12 +595,21 @@ private final class CyberSoundEngine {
         let time = now()
         if let deadline = nextAllowed[cue], time < deadline { return }
         nextAllowed[cue] = time + cue.cooldown
-        if buffers[cue] == nil {
-            buffers[cue] = CyberSynth.wavData(for: cue)
+        let buffer = buffers[cue] ?? Task.detached(priority: .userInitiated) { [synthesize] in
+            synthesize(cue)
         }
-        if let data = buffers[cue] {
-            playData(cue, data)
+        buffers[cue] = buffer
+        // Different cues finish synthesis at different times. Preserve input order.
+        delivery = Task { [weak self, previous = delivery, muteGeneration] in
+            await previous?.value
+            let data = await buffer.value
+            guard let self, self.muteGeneration == muteGeneration else { return }
+            self.playData(cue, data)
         }
+    }
+
+    func mute() {
+        muteGeneration &+= 1
     }
 }
 
@@ -610,11 +625,12 @@ final class CyberSoundPlayer: ObservableObject {
     init(
         defaults: UserDefaults = .standard,
         now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
+        synthesize: @escaping @Sendable (CyberSoundCue) -> Data = { CyberSynth.wavData(for: $0) },
         playData: ((CyberSoundCue, Data) -> Void)? = nil
     ) {
         self.defaults = defaults
         self.isEnabled = Self.loadEnabled(from: defaults)
-        self.engine = CyberSoundEngine(now: now, playData: playData)
+        self.engine = CyberSoundEngine(now: now, synthesize: synthesize, playData: playData)
     }
 
     nonisolated static func loadEnabled(from defaults: UserDefaults = .standard) -> Bool {
@@ -623,12 +639,15 @@ final class CyberSoundPlayer: ObservableObject {
 
     func setEnabled(_ enabled: Bool, playFeedback: Bool = true) {
         let changed = isEnabled != enabled
+        if !enabled { engine.mute() }
         isEnabled = enabled
         defaults.set(enabled, forKey: Self.defaultsKey)
         if changed && enabled && playFeedback {
             play(.toggle)
         }
     }
+
+    func waitForPlayback() async { await engine.delivery?.value }
 
     func play(_ cue: CyberSoundCue) {
         guard isEnabled else { return }

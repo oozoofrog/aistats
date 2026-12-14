@@ -319,6 +319,8 @@ final class HostMotion {
     private var options = DisplayOptions()
     private var quiet = QuietPeriod()
     private var data: PanelData?
+    private var warningGeneration: UInt64?
+    private var busyGenerations: [AgentTarget: UInt64] = [:]
     private var pendingBoot = false
     private var lastWarningEcho = -Double.infinity
 
@@ -374,6 +376,7 @@ final class HostMotion {
 
     func pause(closing: Bool) {
         exposure = nil
+        data = nil
         if closing { pendingBoot = false }
         clock.deactivate(self)
         pauseLoops()
@@ -405,7 +408,10 @@ final class HostMotion {
         let now = clock.now
         let onset = previous?.warnings.isEmpty != false && !next.warnings.isEmpty
         if let event = next.screen.quietEvent { quiet.input(at: event) }
-        if previous?.screen.warningGeneration != next.screen.warningGeneration { resetLoop(.hazard) }
+        if warningGeneration != next.screen.warningGeneration {
+            warningGeneration = next.screen.warningGeneration
+            resetLoop(.hazard)
+        }
 
         let shouldAnimate = animate && !options.reduceMotion
         if onset, shouldAnimate, !options.increaseContrast, now - lastWarningEcho >= Motion.warningCooldown {
@@ -423,7 +429,8 @@ final class HostMotion {
 
         for target in AgentTarget.allCases {
             let row = next.screen.registrations[target] ?? .init()
-            if row.busyGeneration != (previous?.screen.registrations[target]?.busyGeneration ?? 0) {
+            if row.busyGeneration != busyGenerations[target, default: 0] {
+                busyGenerations[target] = row.busyGeneration
                 resetLoop(.busy(target))
             }
             if row.state == nil || row.busy { nextLoops.insert(.busy(target)) }
