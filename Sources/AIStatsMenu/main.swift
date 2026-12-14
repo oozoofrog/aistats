@@ -5,13 +5,14 @@ import StatsCore
 import Swiftal
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
     private let model = AppModel()
     private let storage = StorageScheduler.live()
     private let lineage = LineageController.live()
     private var closedPanelRecording = UserDefaults.standard.bool(forKey: Lineage.closedPanelKey)
     private var theme = Theme(options: .current)
-    private let popover = NSPopover()
+    private var popoverWindow: MainPanelWindow?
+    private var popoverOutsideClickMonitor: AnyCancellable?
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var statusPresentation: StatusPresentation?
     private var statusReadingsWritten: TimeInterval?
@@ -35,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var appearanceObservation: NSKeyValueObservation?
     private var eventMonitor: Any?
     private lazy var overlayHost = OverlayHost(model: model, theme: theme)
-    private lazy var popupHost = makeHost("popover")
+    private lazy var popupHost = makeHost("popover", bezelless: true)
     private lazy var windowHost = makeHost("window", standalone: true)
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
@@ -72,10 +73,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 Task { @MainActor [weak self] in self?.updateButton() }
             }
         }
-        popover.behavior = .transient
-        popover.animates = false
-        popover.delegate = self
-        popover.contentViewController = popupHost.controller
         model.statusUpdates.sink { [weak self] in self?.updateButton() }.store(in: &observers)
         updateButton()
         overlayHost.onOpenPanel = { [weak self] anchorFrame, corner, screen in
@@ -89,6 +86,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             .sink { [weak self] _ in
                 guard let self, self.popupHost.isExposed || self.windowHost.isExposed else { return }
                 self.model.refreshLaunchAtLogin()
+            }
+            .store(in: &observers)
+        NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
+            .sink { [weak self] _ in
+                guard let self, self.popoverWindow?.isVisible == true, self.dialog == nil else { return }
+                self.closePopoverWithCRT()
             }
             .store(in: &observers)
         NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)
@@ -114,8 +117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if ProcessInfo.processInfo.environment["AISTATS_OPEN_WINDOW"] == "1" { showWindow() }
     }
 
-    private func makeHost(_ id: String, standalone: Bool = false) -> PanelHost {
-        PanelHost(id: id, model: model, theme: theme, standalone: standalone,
+    private func makeHost(_ id: String, standalone: Bool = false, bezelless: Bool = false) -> PanelHost {
+        PanelHost(id: id, model: model, theme: theme, standalone: standalone, bezelless: bezelless,
                   confirm: { [weak self] in self?.confirmReplace(from: $0, target: $1) },
                   terminate: { [weak self] in self?.confirmTermination(from: $0, row: $1) })
     }
@@ -315,10 +318,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             return
         }
         guard dialog == nil, let button = statusItem.button else { return }
-        if popover.isShown {
-            allowImmediatePopoverClose = true
-            popover.performClose(nil)
-            allowImmediatePopoverClose = false
+        if popoverWindow?.isVisible == true {
+            closePopoverImmediately()
         }
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -405,41 +406,99 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     @objc private func togglePopover() {
         guard let button = statusItem.button else { return }
-        if popover.isShown {
+        if let w = popoverWindow, w.isVisible {
             if popupHost.isClosingCRT {
                 popupHost.open(on: button.window?.screen ?? NSScreen.main)
             } else if dialog == nil {
                 closePopoverWithCRT()
             }
-        } else {
-            NSApp.activate(ignoringOtherApps: true)
-            popupHost.open(on: button.window?.screen ?? NSScreen.main)
-            popover.contentSize = popupHost.size
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            attachPopoverWindow()
-            popupHost.window?.makeKey()
+            return
+        }
+        let screen = button.window?.screen ?? NSScreen.main
+        popupHost.open(on: screen)
+        let w = popoverWindow ?? makePopoverWindow()
+        popoverWindow = w
+        w.setContentSize(popupHost.size)
+        let buttonRect = button.window.map { $0.convertToScreen(button.convert(button.bounds, to: nil)) } ?? .zero
+        let visibleFrame = (screen ?? NSScreen.main)?.visibleFrame ?? .zero
+        let origin = OverlayPanelPlacement.menuBarOrigin(for: popupHost.size, under: buttonRect, visibleFrame: visibleFrame)
+        w.setFrameOrigin(origin)
+        popupHost.window = w
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+        popupHost.reconcile()
+        startPopoverOutsideClickMonitor()
+    }
+
+    private func makePopoverWindow() -> MainPanelWindow {
+        let w = MainPanelWindow(contentViewController: popupHost.controller, size: popupHost.size)
+        w.isMovableByWindowBackground = false
+        w.level = .floating
+        w.collectionBehavior = [.transient, .moveToActiveSpace, .ignoresCycle]
+        w.setAccessibilityIdentifier("aistats.popover")
+        w.setAccessibilityLabel(L10n.text("menu.popover"))
+        w.delegate = self
+        return w
+    }
+
+    private func startPopoverOutsideClickMonitor() {
+        stopPopoverOutsideClickMonitor()
+        let events: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let global = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] _ in
+            guard let self, let w = self.popoverWindow, w.isVisible, self.dialog == nil else { return }
+            let point = NSEvent.mouseLocation
+            if w.frame.contains(point) { return }
+            if let button = self.statusItem.button, let bw = button.window,
+               bw.convertToScreen(button.convert(button.bounds, to: nil)).contains(point) { return }
+            self.closePopoverWithCRT()
+        }
+        let local = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+            if let self, let w = self.popoverWindow, w.isVisible, self.dialog == nil,
+               event.window !== w, event.window !== self.statusItem.button?.window {
+                self.closePopoverWithCRT()
+            }
+            return event
+        }
+        popoverOutsideClickMonitor = AnyCancellable {
+            if let global { NSEvent.removeMonitor(global) }
+            if let local { NSEvent.removeMonitor(local) }
         }
     }
 
+    private func stopPopoverOutsideClickMonitor() {
+        popoverOutsideClickMonitor = nil
+    }
+
+    private func closePopoverImmediately() {
+        stopPopoverOutsideClickMonitor()
+        guard let w = popoverWindow else { return }
+        allowImmediatePopoverClose = true
+        w.close()
+        allowImmediatePopoverClose = false
+    }
+
     private func closePopoverWithCRT() {
-        guard !popupHost.isClosingCRT else { return }
-        popupHost.requestClose { [weak self] in
-            guard let self else { return }
+        guard let w = popoverWindow, w.isVisible, !popupHost.isClosingCRT else { return }
+        if theme.options.reduceMotion || !popupHost.shown {
+            closePopoverImmediately()
+            return
+        }
+        popupHost.requestClose { [weak self, weak w] in
+            guard let self, let w else { return }
+            self.stopPopoverOutsideClickMonitor()
             self.allowImmediatePopoverClose = true
-            self.popover.performClose(nil)
+            w.close()
             self.allowImmediatePopoverClose = false
         }
     }
 
-    func popoverShouldClose(_ popover: NSPopover) -> Bool {
-        guard dialog == nil else { return false }
-        if allowImmediatePopoverClose || theme.options.reduceMotion || !popupHost.shown { return true }
-        closePopoverWithCRT()
-        return false
-    }
-
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard dialog == nil else { return false }
+        if sender === popoverWindow {
+            if allowImmediatePopoverClose || theme.options.reduceMotion || !popupHost.shown { return true }
+            closePopoverWithCRT()
+            return false
+        }
         if allowImmediateWindowClose { return true }
         if case .collapsing = standaloneMode { return false }
         if case .hoverExpanded = standaloneMode {
@@ -457,19 +516,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         return false
     }
 
-    private func attachPopoverWindow() {
-        if let window = popupHost.controller.view.window {
-            window.setAccessibilityIdentifier("aistats.popover")
-            window.setAccessibilityLabel(L10n.text("menu.popover"))
-            popupHost.window = window
-            popupHost.reconcile()
-        }
-    }
-
-    func popoverDidShow(_ notification: Notification) { attachPopoverWindow() }
-    func popoverWillClose(_ notification: Notification) { popupHost.close() }
-    func popoverDidClose(_ notification: Notification) { popupHost.window = nil }
-
     func windowDidMove(_ notification: Notification) {
         guard !isPositioningWindow, case .hoverExpanded(_, let initialOrigin, _) = standaloneMode,
               let window, window === notification.object as? NSWindow else { return }
@@ -481,6 +527,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     func windowWillClose(_ notification: Notification) {
+        if let sender = notification.object as? NSWindow, sender === popoverWindow {
+            stopPopoverOutsideClickMonitor()
+            popupHost.close()
+            popupHost.window = nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let w = self.popoverWindow, !w.isVisible, !self.popupHost.shown else { return }
+                w.contentViewController = nil
+                self.popoverWindow = nil
+            }
+            return
+        }
         stopHoverExitMonitoring()
         standaloneMode = .closed
         if overlayHost.suppressedForPanel {
@@ -494,11 +551,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             self.window = nil
         }
     }
-    func windowWillMiniaturize(_ notification: Notification) { windowHost.setMinimizing(true) }
-    func windowDidMiniaturize(_ notification: Notification) { windowHost.setMinimizing(true) }
-    func windowDidDeminiaturize(_ notification: Notification) { windowHost.setMinimizing(false) }
+    func windowWillMiniaturize(_ notification: Notification) {
+        if notification.object as? NSWindow === window { windowHost.setMinimizing(true) }
+    }
+    func windowDidMiniaturize(_ notification: Notification) {
+        if notification.object as? NSWindow === window { windowHost.setMinimizing(true) }
+    }
+    func windowDidDeminiaturize(_ notification: Notification) {
+        if notification.object as? NSWindow === window { windowHost.setMinimizing(false) }
+    }
 
     func windowDidChangeScreen(_ notification: Notification) {
+        if let sender = notification.object as? NSWindow, sender === popoverWindow {
+            popupHost.resize(on: sender.screen)
+            popupHost.reconcile()
+            return
+        }
         windowHost.resize(on: window?.screen)
         windowHost.reconcile()
     }
@@ -520,10 +588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let presentation = host.presentation
         dialog = modal
         overlayHost.setModalSuspended(true)
-        let fromPopover = host === popupHost
-        if fromPopover { popover.behavior = .applicationDefined }
         let confirmed = modal.run()
-        if fromPopover { popover.behavior = .transient }
         dialog = nil
         overlayHost.setModalSuspended(false)
         if confirmed { consent.confirm(model) }

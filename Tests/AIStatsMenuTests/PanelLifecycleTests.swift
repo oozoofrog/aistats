@@ -504,5 +504,35 @@ struct PanelLifecycleTests {
                                                  isARepeat: false, keyCode: 13))
         #expect(window.performKeyEquivalent(with: cmdW))
         #expect(spy.closeRequests == 3)
+
+        // Bezelless menu-bar popup host: rounded/transparent/Esc-closable, no window drag or standalone close button.
+        let menuPopup = PanelHost(id: "popover", model: model, theme: Theme(options: .init(reduceMotion: true)),
+                                  bezelless: true, confirm: { _, _ in })
+        let menuWindow = MainPanelWindow(contentViewController: menuPopup.controller, size: menuPopup.size)
+        menuWindow.isMovableByWindowBackground = false
+        let menuSpy = CloseSpy()
+        menuWindow.delegate = menuSpy
+        menuPopup.window = menuWindow
+        menuPopup.open(on: nil)
+        menuPopup.attachExposedContent()
+        defer { menuPopup.close() }
+        let menuHost = try #require(menuPopup.swiftalHostView)
+        await menuHost.engine.waitUntilIdle()
+        #expect(!menuHost.allowsWindowDrag && menuHost.acceptsFirstMouseClick)
+        #expect(menuHost.layer?.cornerRadius == MainPanelWindow.cornerRadius && menuHost.layer?.masksToBounds == true)
+        #expect(menuHost.engine.latestScene?.clearColor == .clear)
+        #expect(menuHost.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "panel.close" } == false)
+        menuHost.onEscape?()
+        #expect(menuSpy.closeRequests == 1)
+
+        // Menu-bar dropdown origin centers beneath the status item and clamps inside screen bounds.
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 875)
+        let size = CGSize(width: 380, height: 600)
+        let centerButton = CGRect(x: 700, y: 875, width: 40, height: 25)
+        let centerOrigin = OverlayPanelPlacement.menuBarOrigin(for: size, under: centerButton, visibleFrame: screen)
+        #expect(centerOrigin.x == 530 && centerOrigin.y == 875 - 6 - 600)
+        let rightButton = CGRect(x: 1390, y: 875, width: 40, height: 25)
+        let rightOrigin = OverlayPanelPlacement.menuBarOrigin(for: size, under: rightButton, visibleFrame: screen)
+        #expect(rightOrigin.x == 1440 - 380 - 6 && rightOrigin.y == 875 - 6 - 600)
     }
 }

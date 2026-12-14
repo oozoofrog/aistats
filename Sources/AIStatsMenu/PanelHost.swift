@@ -54,6 +54,7 @@ final class PanelHost {
     var isClosingCRT: Bool { crt.isClosing }
     let controller = NSViewController()
     let standalone: Bool
+    let bezelless: Bool
     private(set) var swiftalHostView: SwiftalHostView?
     private let id: String
     private let selection = PanelSelection()
@@ -88,11 +89,13 @@ final class PanelHost {
 
     init(id: String, model: AppModel, theme: Theme,
          standalone: Bool = false,
+         bezelless: Bool = false,
          crt: CRTController? = nil,
          traceClose: @escaping (String) -> Void = { PanelTrace.event("Close start", $0) },
          confirm: @escaping (PanelHost, AgentTarget) -> Void,
          terminate: @escaping (PanelHost, OrphanReport.Row) -> Void = { _, _ in }) {
         self.standalone = standalone
+        self.bezelless = standalone || bezelless
         self.model = model
         let crt = crt ?? CRTController()
         self.crt = crt
@@ -349,7 +352,7 @@ final class PanelHost {
         guard let data = appliedData, let streams, let exposure else { return }
         var state = SwiftalPanelState(data: data, theme: theme, size: dimensions, selectedMetric: selection.metric,
                                       resultEpochs: resultEpochs, showMenuBarOptions: selection.showMenuBarOptions,
-                                      bootEpoch: bootEpoch, standalone: standalone)
+                                      bootEpoch: bootEpoch, standalone: standalone, bezelless: bezelless)
         rotors.update(fanCount: MacAnatomyLayout(data.screen.hardware.formFactor).fans.count,
                       readings: state.readings, allowMotion: state.animated)
         state.fanRotors = rotors.rotors
@@ -360,15 +363,15 @@ final class PanelHost {
             } else {
                 do {
                     let signal = Signal(view)
-                    let host = try SwiftalHostView(clearColor: standalone ? .clear : Ink.ground.rgba,
+                    let host = try SwiftalHostView(clearColor: bezelless ? .clear : Ink.ground.rgba,
                                                    context: SwiftalMetalContext.shared()) {
                         signal.value
                     }
                     host.frame = controller.view.bounds
                     host.autoresizingMask = [.width, .height]
                     host.allowsKeyboardFocus = true
-                    if standalone {
-                        host.allowsWindowDrag = true
+                    if bezelless {
+                        host.allowsWindowDrag = standalone
                         host.acceptsFirstMouseClick = true
                         host.wantsLayer = true
                         host.layer?.cornerRadius = MainPanelWindow.cornerRadius
@@ -379,7 +382,7 @@ final class PanelHost {
                     controller.view.addSubview(host)
                     swiftalHostView = host
                     root = signal
-                    if standalone { window?.invalidateShadow() }
+                    if bezelless { window?.invalidateShadow() }
                     if let offset = pendingScrollOffset {
                         Task { @MainActor [weak self] in
                             await host.engine.waitUntilIdle()

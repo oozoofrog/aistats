@@ -42,8 +42,11 @@ struct SwiftalPanelState: Equatable, Sendable {
     var pinnedBoot: Double?
     var pinnedPhase: Double?
     var standalone = false
+    var bezelless = false
     // Swiftal resolves bodies on its own queue, outside the caller's task-local scope.
     var language = L10n.language
+
+    var hasRoundedFrame: Bool { standalone || bezelless }
 
     var contentWidth: Float { Float(size.width - 2 * S.panelInset) }
     var animated: Bool { !theme.options.reduceMotion && pinnedPhase == nil }
@@ -68,7 +71,7 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.selectedMetric == rhs.selectedMetric && lhs.fanRotors == rhs.fanRotors
             && lhs.showMenuBarOptions == rhs.showMenuBarOptions && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
-            && lhs.standalone == rhs.standalone && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
+            && lhs.standalone == rhs.standalone && lhs.bezelless == rhs.bezelless && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
             && a.screen.launchAtLogin == b.screen.launchAtLogin && a.warnings == b.warnings
             && a.screen.topProcesses == b.screen.topProcesses && a.screen.terminations == b.screen.terminations
             && a.screen.tree?.observedAt == b.screen.tree?.observedAt
@@ -196,7 +199,8 @@ struct SwiftalMainPanelView: SwiftalView {
         .frame(width: Float(state.size.width), height: Float(state.size.height))
         .background {
             Canvas { frame, out in
-                let radius: Float = state.standalone ? 12 : 0
+                let rounded = state.hasRoundedFrame
+                let radius: Float = rounded ? 12 : 0
                 out.roundedRect(frame, fill: Ink.ground.rgba, cornerRadius: radius)
                 if state.theme.options.gutterEffects {
                     out.effect(state.effect(.grid, period: Motion.grid, pitch: Float(S.gridTile), stroke: 1),
@@ -207,7 +211,7 @@ struct SwiftalMainPanelView: SwiftalView {
                                    color: Ink.cyan.rgba.opacity(Float(FX.shimmerAlpha)))
                     }
                 }
-                if state.standalone {
+                if rounded {
                     let rim = Ink.cyan.rgba.opacity(state.theme.options.increaseContrast ? 0.75 : 0.35)
                     out.roundedRect(frame, fill: .clear, cornerRadius: radius,
                                     border: rim, borderWidth: Float(state.theme.boundary))

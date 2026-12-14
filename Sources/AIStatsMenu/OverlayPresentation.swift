@@ -354,4 +354,22 @@ enum OverlayPanelPlacement {
         transform = CATransform3DScale(transform, sx, sy, 1)
         return transform
     }
+
+    /// Places a bezelless menu-bar panel centered directly under the status item button,
+    /// clamped inside `visibleFrame` with a small margin.
+    static func menuBarOrigin(for panelSize: CGSize, under buttonFrame: CGRect,
+                              visibleFrame: CGRect) -> CGPoint {
+        let gap: CGFloat = 6
+        let margin: CGFloat = 6
+        let minX = visibleFrame.minX + margin
+        let maxX = max(minX, visibleFrame.maxX - panelSize.width - margin)
+        let rawX = buttonFrame.isEmpty ? visibleFrame.midX - panelSize.width / 2 : buttonFrame.midX - panelSize.width / 2
+        let x = max(minX, min(rawX, maxX))
+
+        let minY = visibleFrame.minY + margin
+        let maxY = max(minY, visibleFrame.maxY - panelSize.height)
+        let rawY = buttonFrame.isEmpty ? maxY : buttonFrame.minY - gap - panelSize.height
+        let y = max(minY, min(rawY, maxY))
+        return CGPoint(x: x, y: y)
+    }
 }
