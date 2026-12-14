@@ -70,7 +70,10 @@ struct OverlayPresentation: Equatable {
     var diskThroughputActive: Bool { cutaway.diskThroughputActive }
     var activePorts: Int { cutaway.activePorts }
 
-    var telemetry: String {
+    let telemetry: String
+
+    private static func formatTelemetry(systemWatts: Double?, topTempCelsius: Double?, fanRPM: Int?,
+                                        pCorePercent: Double?, eCorePercent: Double?) -> String {
         var items = [systemWatts.map { String(format: "%.0fW", $0) },
                      topTempCelsius.map { String(format: "%.0f°C", $0) },
                      fanRPM.map { $0 < 1000 ? "\($0) RPM" : String(format: "%.1fk RPM", Double($0) / 1000) }]
@@ -98,6 +101,9 @@ struct OverlayPresentation: Equatable {
         style = screen.overlayOptions.style
         formFactor = screen.hardware.formFactor
         cutaway = CutawayReadings(screen, strain: strain, options: options)
+        telemetry = Self.formatTelemetry(systemWatts: cutaway.systemWatts, topTempCelsius: cutaway.topTempCelsius,
+                                         fanRPM: cutaway.fanRPM, pCorePercent: cutaway.pCorePercent,
+                                         eCorePercent: cutaway.eCorePercent)
         agentCount = screen.agents.count
         agentActive = agentActiveRecently
         let selected = screen.menuBarOptions.normalized().metrics

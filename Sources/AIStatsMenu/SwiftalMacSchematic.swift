@@ -38,7 +38,7 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     let selection: MetricID?
     let options: DisplayOptions
     let phase: Double?
-    var fanAngle: Double? = nil
+    var fanRotor: GPURotor? = nil
 
     var body: some SwiftalView {
         Canvas { frame, out in
@@ -276,7 +276,18 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         out.circle(ring(1), fill: color, ringWidth: (1 + Float(speed) * 1.5) * scale)
         out.circle(ring(0.82), fill: color.opacity(0.6), ringWidth: scale)
         out.circle(ring(0.22), fill: .cyan, ringWidth: scale)
-        let spin = fanAngle.map { CGFloat($0) } ?? CGFloat(readings.bladeStep) * .pi / 60
+        if let fanRotor {
+            let center = Point2D(x: Float(box.midX), y: Float(box.midY))
+            out.rotating(about: center, rotor: fanRotor) { out in
+                drawBlades(&out, box: box, r: r, color: color, spin: 0, scale: scale)
+            }
+        } else {
+            drawBlades(&out, box: box, r: r, color: color, spin: CGFloat(readings.bladeStep) * .pi / 60, scale: scale)
+        }
+    }
+
+    private func drawBlades(_ out: inout PrimitiveEmitter, box: CGRect, r: CGFloat,
+                            color: ColorRGBA, spin: CGFloat, scale: Float) {
         for i in 0..<19 {
             let angle = CGFloat(i) * 2 * .pi / 19 + spin
             func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {

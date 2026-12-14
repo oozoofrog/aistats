@@ -13,12 +13,12 @@ extension CRTFrame {
     }
 }
 
-struct SwiftalOverlayState: Sendable {
+struct SwiftalOverlayState: Equatable, Sendable {
     let presentation: OverlayPresentation
     let theme: Theme
     let unlocked: Bool
     var availableWidth: CGFloat?
-    var fanAngle: Double? = nil
+    var fanRotor: GPURotor? = nil
     var sparkPhaseOverride: Double? = nil
 
     var viewport: Size2D {
@@ -63,7 +63,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
                     SwiftalMacSchematic(layout: MacAnatomyLayout(p.formFactor), readings: p.cutaway,
                                         selection: nil, options: options,
                                         phase: state.sparkPhaseOverride ?? p.sparkPhase,
-                                        fanAngle: state.fanAngle)
+                                        fanRotor: state.fanRotor)
                         .draw(&out, size: CGSize(width: 172, height: 156), miniature: true)
                 }
                 metrics(&out)

@@ -30,7 +30,7 @@ struct DisplayOptions: Equatable {
     var gutterEffects: Bool { !increaseContrast && !reduceTransparency }
 }
 
-struct Theme {
+struct Theme: Equatable {
     var options = DisplayOptions()
     var detail: Color { (options.increaseContrast ? Ink.text : Ink.muted).color }
     var boundary: CGFloat { options.increaseContrast ? Size.contrastStroke : Size.baseStroke }

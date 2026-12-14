@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import os
 import StatsCore
 import SwiftUI
 import Swiftal
@@ -443,5 +444,58 @@ struct OverlayHUDTests {
         }
         await host.engine.waitUntilIdle()
         #expect(host.engine.layoutPassCount == passes)
+    }
+
+    @MainActor @Test func overlayMotionShedsUnderCPUSaturation() async throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        defaults.set(false, forKey: CyberSoundPlayer.defaultsKey)
+        OverlayHUDOptions(isEnabled: true, style: .xray).save(to: defaults)
+
+        var calmSample = try #require(try PanelFixtures.screen().sample)
+        calmSample.cpu.usagePercent = 30
+        var saturatedSample = calmSample
+        saturatedSample.cpu.usagePercent = 97
+        let calm = calmSample
+        let saturated = saturatedSample
+        let current = OSAllocatedUnfairLock(initialState: calm)
+        let lanes = AppModel.SamplingLanes(fast: { current.withLock { $0 } }, processes: { _ in .init() })
+        let model = AppModel(directory: directory, defaults: defaults, lanes: lanes,
+                             activityLease: ActivityLease(acquire: { NSObject() }, release: { _ in }))
+        let host = OverlayHost(model: model, theme: Theme(options: DisplayOptions(reduceMotion: false)))
+        for _ in 0..<40 where model.screen.sample == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        host.restore()
+        defer { host.panel.orderOut(nil) }
+
+        await host.hostingView?.engine.waitUntilIdle()
+        #expect(!host.isSheddingMotion)
+        #expect(!host.isSparkTimerRunning, "fan rotation uses zero-layout GPU motion with no Foundation.Timer")
+        #expect(host.hostingView?.metalView.renderer.isAnimating == true)
+
+        current.withLock { $0 = saturated }
+        model.refresh()
+        for _ in 0..<40 where (model.screen.sample?.cpu.usagePercent ?? 0) < 95 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(host.isSheddingMotion)
+        #expect(!host.isMotionRunning)
+        #expect(!host.isSparkTimerRunning)
+
+        current.withLock { $0 = calm }
+        model.refresh()
+        for _ in 0..<40 where (model.screen.sample?.cpu.usagePercent ?? 100) >= 88 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!host.isSheddingMotion)
+        #expect(!host.isSparkTimerRunning)
     }
 }

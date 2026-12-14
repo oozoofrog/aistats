@@ -2,6 +2,8 @@ import AppKit
 @_spi(Fixtures) import StatsCore
 import SwiftUI
 import struct Swiftal.CRTScreenEffect
+import struct Swiftal.GPURotor
+import struct Swiftal.SwiftalPerformanceDelta
 import enum Swiftal.SwiftalSnapshot
 import class Swiftal.SwiftalHostView
 import class Swiftal.Signal
@@ -773,9 +775,35 @@ extension PanelFixtures {
                                 into: &transitions)
             }
         }
+        // Steady-state zero-layout GPU fan animation (1 scene submit + 60 GPU-only frames).
+        var rotorState = states[0]
+        rotorState.fanRotor = GPURotor().rebased(rate: 0.85, at: 0)
+        metal.engine.withBatchedUpdates {
+            if metal.engine.viewport != rotorState.viewport { metal.engine.setViewport(rotorState.viewport, scale: 2) }
+            signal.value = rotorState
+        }
+        await metal.engine.waitUntilIdle()
+        for i in 0..<3 { _ = try metal.metalView.renderer.measureSubmittedFrame(animationClock: Double(i) / 60.0) }
+        let snapBefore = metal.performanceSnapshot()
+        let gpuBeforePasses = metal.engine.layoutPassCount
+        var gpuEncode = 0.0, gpuTime = 0.0
+        for i in 1...60 {
+            let m = try metal.metalView.renderer.measureSubmittedFrame(animationClock: Double(i) / 60.0)
+            guard m.animatedPrimitiveCount > 0, m.glyphCount > 0 else { throw BenchmarkError.emptyMetalFrame }
+            gpuEncode += m.cpuEncodeMS
+            gpuTime += m.gpuMS
+        }
+        let snapAfter = metal.performanceSnapshot()
+        let gpuPasses = metal.engine.layoutPassCount - gpuBeforePasses
+        let gpuDelta = SwiftalPerformanceDelta.between(snapBefore, snapAfter)
+
         print("| Workload | Renderer | Frames | Main ms/frame | BG layout ms/frame | Encode ms/frame | GPU ms/frame | Layout passes |")
         print("|---|---|---:|---:|---:|---:|---:|---:|")
         updates.printRows("HUD")
         transitions.printRows("CRT")
+        let gpuEncodeStr = String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), gpuEncode / 60)
+        let gpuTimeStr = String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), gpuTime / 60)
+        print("| GPU-Motion | Swiftal | 60 | 0.0000 | 0.0000 | \(gpuEncodeStr) | \(gpuTimeStr) | \(gpuPasses) |")
+        print("Swiftal observability: \(gpuDelta.summary)")
     }
 }

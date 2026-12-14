@@ -46,8 +46,12 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     private var positionedFrame: CGRect?
     private var dragSettleTimer: Timer?
     private var motionTimer: Timer?
-    private var lastMotionTick: Double = 0
-    private var fanAngle: Double = 0
+    private var fanRotor = GPURotor()
+    private var saturation = HighLoadPolicy.Saturation()
+    private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    var isMotionRunning: Bool { motionTimer != nil || (hostingView?.isAnimating ?? false) }
+    var isSparkTimerRunning: Bool { motionTimer != nil }
+    var isSheddingMotion: Bool { saturation.isSaturated || lowPower }
 
     deinit {
         dragSettleTimer?.invalidate()
@@ -72,6 +76,13 @@ final class OverlayHost: NSObject, NSWindowDelegate {
             .sink { [weak self] _ in
                 self?.positionedFrame = nil
                 self?.sync(reposition: true)
+            }.store(in: &observers)
+        NotificationCenter.default.publisher(for: NSNotification.Name.NSProcessInfoPowerStateDidChange)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+                self.sync()
             }.store(in: &observers)
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
@@ -120,6 +131,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
 
     // Reconcile visibility before checking occlusion. An ordered-out panel is always occluded.
     private func sync(restoring: Bool = false, reposition: Bool = false) {
+        _ = saturation.update(model.screen.sample)
         let options = model.overlayOptions
         let toggled = enabled != options.isEnabled
         enabled = options.isEnabled
@@ -171,6 +183,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
             position(size)
         }
         if opening { crt.playTurnOn() }
+        updateFanRotor(for: next)
         if opening || presentation != next {
             guard install(next) else { return }
             presentation = next
@@ -195,15 +208,49 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         reconcileMotion(next)
     }
 
+    private func updateFanRotor(for next: OverlayPresentation) {
+        let now = GPUMotionClock.now()
+        let spins = next.style == .xray && (next.fanRPM ?? 0) > 0
+        let allowMotion = !theme.options.reduceMotion && !isSheddingMotion
+        if allowMotion && spins {
+            let speed = 0.45 + (next.fanFraction ?? 0.3) * 1.8
+            fanRotor = fanRotor.rebased(rate: speed, at: now)
+        } else {
+            fanRotor = fanRotor.frozen(at: now)
+        }
+    }
+
     private func reconcileMotion(_ next: OverlayPresentation) {
         let spins = next.style == .xray && (next.fanRPM ?? 0) > 0
         let sparks = next.sparkPhase != nil
-        guard !theme.options.reduceMotion && (spins || sparks) else {
-            stopMotion()
+        let allowMotion = !theme.options.reduceMotion && !isSheddingMotion
+        updateFanRotor(for: next)
+
+        if let host = hostingView {
+            host.animationSuspended = !allowMotion || asleep || inactive
+            if !allowMotion || (!spins && !sparks) {
+                host.frameRatePolicy = .onDemand
+            } else if let override = Self.configuredOverlayFPS {
+                host.frameRatePolicy = .capped(override)
+            } else {
+                host.frameRatePolicy = sparks ? .capped(Int(Motion.loopFPS)) : .adaptive(maximum: Int(Motion.quietGutterFPS), lowPower: 0)
+            }
+        }
+
+        // Push updated rotor state even when `presentation` itself did not change (e.g. saturation/low-power flip).
+        if let signal {
+            let sparkOverride: Double? = (allowMotion && sparks)
+                ? (ProcessInfo.processInfo.systemUptime / Motion.spark).truncatingRemainder(dividingBy: 1) : nil
+            let updated = makeState(next, sparkOverride: sparkOverride)
+            if signal.value != updated { signal.value = updated }
+        }
+
+        // Only fault sparks require a layout-driving timer; fan rotation runs purely on GPU with 0 layout passes.
+        guard allowMotion && sparks else {
+            stopSparkTimer()
             return
         }
         guard motionTimer == nil else { return }
-        lastMotionTick = ProcessInfo.processInfo.systemUptime
         let timer = Timer(timeInterval: 1 / Motion.loopFPS, repeats: true) { [weak self] fired in
             MainActor.assumeIsolated {
                 guard let self, self.motionTimer === fired else { return }
@@ -215,43 +262,55 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         motionTimer = timer
     }
 
+    private static let configuredOverlayFPS: Int? = {
+        guard let raw = ProcessInfo.processInfo.environment["AISTATS_OVERLAY_FPS"],
+              let fps = Int(raw), (1...120).contains(fps) else { return nil }
+        return fps
+    }()
+
     private func stopMotion() {
+        stopSparkTimer()
+        fanRotor = fanRotor.frozen(at: GPUMotionClock.now())
+        hostingView?.animationSuspended = true
+        hostingView?.frameRatePolicy = .onDemand
+    }
+
+    private func stopSparkTimer() {
         motionTimer?.invalidate()
         motionTimer = nil
     }
 
     private func tickMotion() {
         guard enabled, !asleep, !inactive, panel.isVisible, panel.occlusionState.contains(.visible),
-              !theme.options.reduceMotion, let presentation, let signal else {
-            stopMotion()
+              !theme.options.reduceMotion, !isSheddingMotion, let presentation, presentation.sparkPhase != nil,
+              let signal else {
+            stopSparkTimer()
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
-        let dt = min(0.1, max(0, now - lastMotionTick))
-        lastMotionTick = now
-        if presentation.style == .xray, (presentation.fanRPM ?? 0) > 0 {
-            let speed = 0.45 + (presentation.fanFraction ?? 0.3) * 1.8
-            fanAngle = (fanAngle + dt * speed * 2 * .pi).truncatingRemainder(dividingBy: 2 * .pi)
-        }
-        let sparkPhase: Double? = presentation.sparkPhase == nil ? nil : (now / Motion.spark).truncatingRemainder(dividingBy: 1)
-        signal.value = SwiftalOverlayState(presentation: presentation, theme: theme, unlocked: unlocked,
-                                           availableWidth: panel.frame.width,
-                                           fanAngle: theme.options.reduceMotion ? nil : fanAngle,
-                                           sparkPhaseOverride: sparkPhase)
+        let sparkPhase = (now / Motion.spark).truncatingRemainder(dividingBy: 1)
+        let next = makeState(presentation, sparkOverride: sparkPhase)
+        if signal.value != next { signal.value = next }
         screenDriver.spark()
+    }
+
+    private func makeState(_ next: OverlayPresentation, sparkOverride: Double?) -> SwiftalOverlayState {
+        let rotor: GPURotor? = (next.style == .xray && !theme.options.reduceMotion && (next.fanRPM ?? 0) > 0)
+            ? fanRotor : nil
+        return SwiftalOverlayState(presentation: next, theme: theme, unlocked: unlocked,
+                                   availableWidth: panel.frame.width,
+                                   fanRotor: rotor,
+                                   sparkPhaseOverride: sparkOverride)
     }
 
     private func install(_ next: OverlayPresentation) -> Bool {
         let opaque = !theme.options.gutterEffects
         let clear: ColorRGBA = opaque ? Ink.ground.rgba : .clear
-        let sparkOverride: Double? = (!theme.options.reduceMotion && next.sparkPhase != nil)
+        let sparkOverride: Double? = (!theme.options.reduceMotion && !isSheddingMotion && next.sparkPhase != nil)
             ? (ProcessInfo.processInfo.systemUptime / Motion.spark).truncatingRemainder(dividingBy: 1) : nil
-        let state = SwiftalOverlayState(presentation: next, theme: theme, unlocked: unlocked,
-                                        availableWidth: panel.frame.width,
-                                        fanAngle: theme.options.reduceMotion ? nil : fanAngle,
-                                        sparkPhaseOverride: sparkOverride)
+        let state = makeState(next, sparkOverride: sparkOverride)
         if let signal {
-            signal.value = state
+            if signal.value != state { signal.value = state }
         } else {
             _ = PanelFonts.shared
             let signal = Signal(state)
