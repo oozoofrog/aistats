@@ -1,6 +1,6 @@
 import Swiftal
 import Foundation
-import SwiftUI
+import AppKit
 @_spi(Fixtures) @testable import StatsCore
 import Testing
 @testable import AIStatsMenu
@@ -14,14 +14,17 @@ struct ProcessModuleTests {
         }
         let tree = ProcessTree(fixture: processes, sessions: [], at: now)
         try #require(tree.unknown.count == processes.count)
-        for width: CGFloat in [264, 324] {
-            func height(fixture: Bool) -> CGFloat {
-                NSHostingView(rootView: ProcessTreeView(tree: tree, metric: .cpu, narrow: width < 300)
-                    .environment(\.panelCRTActive, true)
-                    .environment(\.fixtureRender, fixture)
-                    .frame(width: width).fixedSize(horizontal: false, vertical: true)).fittingSize.height
+        var screen = try PanelFixtures.processScreen()
+        screen.tree = tree
+        for width: CGFloat in [320, 380] {
+            func height(expanded: Bool) -> Float {
+                var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760))
+                state.processState.tab = .trace
+                state.processState.expanded = expanded ? ["unknown", "other"] : []
+                let panel = SwiftalMainPanelView(state: state, streams: .init(screen))
+                return SwiftalEngine(root: panel, viewport: .init(width: Float(width), height: 760)).buildSceneSync().scrollOverflow
             }
-            #expect(height(fixture: false) > height(fixture: true) + 240)
+            #expect(height(expanded: true) > height(expanded: false) + 240)
         }
     }
 
@@ -145,19 +148,19 @@ struct ProcessModuleTests {
         #expect(tree.sessions.map(\.agentPid) == [400, 500])
         #expect(tree.hosts[300] == [400, 500])
         #expect(tree.nodes[4821]?.owner == 400 && tree.nodes[4821]?.own.cpuPercent == 132.5)
-        #expect(ProcessTreeView.leaders(tree).cpu == 4821 && ProcessTreeView.leaders(tree).memory == 4821)
+        #expect(ProcessTreeRows.leaders(tree).cpu == 4821 && ProcessTreeRows.leaders(tree).memory == 4821)
     }
 
     @Test(KoreanUI()) func revealOpensThePathToAScanRow() throws {
         let tree = try #require(try PanelFixtures.processScreen().tree)
         func id(_ pid: Int32) -> String { try! #require(tree.nodes[pid]).identity }
-        let node = try #require(ProcessTreeView.reveal(4821, in: tree, metric: .cpu))
+        let node = try #require(ProcessTreeRows.reveal(4821, in: tree, metric: .cpu))
         #expect(node.expand == ["agents", id(400)] && node.select == id(4821))
-        let grouped = try #require(ProcessTreeView.reveal(5102, in: tree, metric: .cpu))
+        let grouped = try #require(ProcessTreeRows.reveal(5102, in: tree, metric: .cpu))
         #expect(grouped.expand == ["agents", id(500), id(5100), id(5100) + "/group/swift-frontend"] && grouped.select == id(5102))
-        #expect(try #require(ProcessTreeView.reveal(601, in: tree, metric: .cpu)).expand == ["unknown", id(600)])
-        #expect(try #require(ProcessTreeView.reveal(700, in: tree, metric: .cpu)).expand == ["unknown", "other"])
-        #expect(ProcessTreeView.reveal(88, in: tree, metric: .cpu) == nil, "WindowServer is not in the user's tree")
+        #expect(try #require(ProcessTreeRows.reveal(601, in: tree, metric: .cpu)).expand == ["unknown", id(600)])
+        #expect(try #require(ProcessTreeRows.reveal(700, in: tree, metric: .cpu)).expand == ["unknown", "other"])
+        #expect(ProcessTreeRows.reveal(88, in: tree, metric: .cpu) == nil, "WindowServer is not in the user's tree")
         #expect(originReasonText("walk_limit") == "상위 프로세스 추적 한도 도달" && originReasonText(nil) == "상위 프로세스를 확인할 수 없음")
     }
 }

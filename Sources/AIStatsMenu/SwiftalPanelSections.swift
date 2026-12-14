@@ -1,0 +1,250 @@
+import Foundation
+import StatsCore
+import Swiftal
+
+extension PanelFocus {
+    var id: String {
+        switch self {
+        case .row(let target): "agent.row." + target.rawValue
+        case .action(let target, _): "agent.action." + target.rawValue
+        case .orphan(let pid, let token): "orphan.\(pid).\(token)"
+        case .process(let pid, let token): "process.\(pid).\(token)"
+        case .metric(let metric): "metric." + metric.rawValue
+        case .menuBarToggle: "aistats.menuBarToggle"
+        case .quit: "panel.quit"
+        }
+    }
+}
+
+extension SwiftalMainPanelView {
+    private var screen: ScreenSnapshot { state.data.screen }
+    private var width: Float { state.contentWidth }
+
+    private func control(_ id: String, _ title: String, _ w: Float, label: String? = nil,
+                         value: String? = nil, help: String? = nil, checked: Bool? = nil,
+                         choice: Bool = false, enabled: Bool = true, ink: Ink = .cyan,
+                         action: @escaping @Sendable () -> Void) -> AnySwiftalView {
+        let selected = checked == true
+        let color: Ink = enabled ? ink : .muted
+        let prefix = choice || checked == nil ? "" : selected ? "☑ " : "☐ "
+        let role: AccessibilityRole = choice ? .radioButton : checked == nil ? .button : .checkBox
+        return AnySwiftalView(Canvas { frame, out in
+            out.fitted(prefix + title, Rect2D(x: frame.x + 3, y: frame.y + 5, width: w - 6, height: 16),
+                       FontSpec(size: 11, weight: .semibold), (selected ? Ink.ground : color).rgba, alignment: .center)
+        }.frame(width: w, height: 26)
+            .background((selected ? color : Ink.surface).rgba)
+            .chamfer(5, border: color.rgba, borderWidth: Float(state.theme.boundary))
+            .focusable(id: id, action: enabled ? action : nil).cursor(.pointingHand)
+            .accessibility(identifier: id, label: label ?? title, value: value, help: help, role: role,
+                           isSelected: selected, isEnabled: enabled))
+    }
+
+    private func heading(_ tag: String, _ key: String) -> some SwiftalView {
+        let title = L10n.text(key)
+        return Text("// " + tag + "  " + title).font(FontSpec(size: 12, weight: .bold))
+            .foregroundColor(Ink.magenta.rgba).accessibility(identifier: key, label: title, role: .header)
+    }
+
+    private func message(_ text: String, _ id: String, ink: Ink = .text, help: String? = nil) -> some SwiftalView {
+        Text(text).font(FontSpec(size: 12)).foregroundColor(ink.rgba)
+            .frame(width: width, alignment: .leading)
+            .accessibility(identifier: id, label: text, help: help, role: .staticText)
+    }
+
+    var registrations: some SwiftalView {
+        VStack(alignment: .leading, spacing: 6) {
+            heading("AGENTS", "section.agents")
+            message(screen.agents.isEmpty ? L10n.text("agent.idle") : L10n.text("agent.active", screen.agents.count),
+                    "agent.sessions", ink: .cyan)
+            AgentTarget.allCases.map { target in
+                let item = state.data.agentRows[target]
+                return registration(target, item?.registration ?? .init(), sessions: item?.sessions ?? 0)
+            }
+        }
+    }
+
+    private func registration(_ target: AgentTarget, _ row: AppModel.AgentRow, sessions: Int) -> some SwiftalView {
+        let id = PanelFocus.row(target).id
+        let status = (row.state.map(AppModel.stateLabel) ?? L10n.text("agent.checking"))
+            + (sessions > 0 ? L10n.text("agent.sessions", sessions) : "")
+        let help = [row.state?.detail, row.cliPath.map { L10n.text("agent.command", $0) }].compactMap { $0 }.joined(separator: "\n")
+        let busy = row.busy || row.state == nil
+        let result: Ink = row.messageIsError ? .magenta : .green
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                if busy {
+                    Canvas { frame, out in
+                        out.effect(state.effect(.pulse, period: Motion.busy), in: frame, color: Ink.yellow.rgba)
+                    }.frame(width: 10, height: 10)
+                }
+                Text(target.displayName).font(FontSpec(size: 12, weight: .bold)).foregroundColor(Ink.yellow.rgba)
+                Spacer()
+                if !busy { agentActions(target, row) }
+            }.frame(width: width - 16, height: 26)
+            Text([status, row.operation].compactMap { $0 }.joined(separator: " · "))
+                .font(FontSpec(size: 12)).foregroundColor(Ink.text.rgba)
+                .frame(width: width - 16, alignment: .leading)
+                .focusable(id: id)
+                .accessibility(identifier: id, label: target.displayName, value: row.operation ?? status, help: help, role: .group)
+            if let text = row.message {
+                Text((row.messageIsError ? "× " : "✓ ") + text).font(FontSpec(size: 12))
+                    .foregroundColor(result.rgba).frame(width: width - 16, alignment: .leading)
+                    .accessibility(identifier: id + ".result", label: text, help: row.messageDetail, role: .staticText)
+            }
+        }.padding(horizontal: 8, vertical: 6)
+            .background(Ink.surface.rgba)
+            .chamfer(7, border: (row.message == nil ? Ink.muted : result).rgba, borderWidth: Float(state.theme.boundary))
+            .overlay {
+                if state.animated, let epoch = state.resultEpochs[target] {
+                    Canvas { f, out in
+                        let pulse = GPUEffectDescriptor(kind: .pulse, speed: 4, startTime: epoch,
+                                                        duration: Float(Motion.resultRise + Motion.resultDecay))
+                        out.effect(pulse, in: Rect2D(x: f.x, y: f.y, width: 3, height: f.height), color: result.rgba)
+                    }
+                }
+            }
+    }
+
+    @Swiftal.ViewBuilder private func agentActions(_ target: AgentTarget, _ row: AppModel.AgentRow) -> some SwiftalView {
+        switch row.state {
+        case .notInstalled?:
+            agentButton(target, "agent.connect") { actions.perform(.connect, target) }
+        case .installed?:
+            agentButton(target, "agent.disconnect", ink: .danger) { actions.perform(.disconnect, target) }
+        case .pathUpdateNeeded?:
+            agentButton(target, "agent.reconnect", help: L10n.text("agent.pathHelp")) { actions.perform(.connect, target) }
+            agentButton(target, "agent.disconnect", suffix: ".remove", ink: .danger) { actions.perform(.disconnect, target) }
+        case .checkFailed?:
+            agentButton(target, "agent.retry", action: actions.refreshRegistrations)
+        case .nameConflict?:
+            agentButton(target, "agent.replace", ink: .amber, help: L10n.text("agent.replaceHelp")) { actions.confirm(target) }
+        default: EmptyView()
+        }
+    }
+
+    private func agentButton(_ target: AgentTarget, _ key: String, suffix: String = "", ink: Ink = .cyan,
+                             help: String? = nil, action: @escaping @Sendable () -> Void) -> AnySwiftalView {
+        let title = L10n.text(key)
+        return control(PanelFocus.action(target, title).id + suffix, title, 80,
+                       label: target.displayName + ", " + title, help: help, ink: ink, action: action)
+    }
+
+    var activity: some SwiftalView {
+        let others = screen.otherClients
+        return VStack(alignment: .leading, spacing: 6) {
+            if !others.isEmpty {
+                heading("CLIENTS", "section.clients")
+                others.prefix(4).map { client in
+                    message("◆ " + client.name + " · " + L10n.text("client.sessions", client.count), "client." + client.name)
+                }
+                if others.count > 4 { message(L10n.text("client.more", others.count - 4), "client.more") }
+            }
+            if !screen.recentCalls.isEmpty {
+                heading("CALLS", "section.calls")
+                screen.recentCalls.prefix(AppModel.visibleCallLimit).enumerated().map { index, call in
+                    let time = call.date.formatted(Date.FormatStyle(date: .omitted, time: .standard, locale: L10n.locale))
+                    return message(time + "  " + call.agent + " · " + PanelView.toolLabel(call), "call.\(index)")
+                }
+            }
+            if let error = screen.recordingError { message(L10n.text("calls.error", error), "calls.error", ink: .amber) }
+        }
+    }
+
+    var settings: some SwiftalView {
+        let options = screen.menuBarOptions
+        let expanded = state.showMenuBarOptions
+        let title = L10n.text("settings.menu")
+        let summary = options.summaryText + L10n.text(screen.soundEnabled ? "settings.soundOn" : "settings.soundOff")
+        let login = screen.launchAtLogin
+        return VStack(alignment: .leading, spacing: 6) {
+            control(PanelFocus.menuBarToggle.id, (expanded ? "▴ " : "▾ ") + title + " · " + summary, width,
+                    label: title, value: summary + L10n.text(expanded ? "control.expanded" : "control.collapsed"),
+                    action: actions.onToggleMenuBarOptions)
+            if expanded {
+                HStack(spacing: 3) {
+                    for metric in MenuBarMetric.allCases {
+                        control("aistats.menuBar." + metric.rawValue, metric.tag, (width - 12) / 5,
+                                checked: options.metrics.contains(metric)) { actions.setMenuBarOptions(options.toggling(metric)) }
+                    }
+                }
+                overlaySettings
+                HStack(spacing: 4) {
+                    control("aistats.crtEffect", L10n.text("settings.crt"), (width - 4) / 2, checked: screen.crtEffectEnabled) {
+                        actions.setCRT(!screen.crtEffectEnabled)
+                    }
+                    control("aistats.soundEffects", L10n.text("settings.sound"), (width - 4) / 2, checked: screen.soundEnabled) {
+                        actions.setSound(!screen.soundEnabled)
+                    }
+                }
+                control("aistats.launchAtLogin", L10n.text("settings.login"), width, help: L10n.text("login.help"),
+                        checked: login.isEnabled, enabled: !login.busy) { actions.onSetLaunchAtLogin(!login.isEnabled) }
+                if let text = login.message { message(text, "login.message", ink: login.messageIsError ? .magenta : .amber) }
+                if login.offerSettings {
+                    control("aistats.loginSettings", L10n.text("login.settings"), width, action: actions.openLoginItemsSettings)
+                }
+            }
+        }
+    }
+
+    private var overlaySettings: some SwiftalView {
+        let overlay = screen.overlayOptions
+        let half = (width - 4) / 2
+        return VStack(spacing: 6) {
+            HStack(spacing: 4) {
+                control("aistats.overlayHUD", L10n.text("settings.hud"), overlay.isEnabled ? half : width,
+                        checked: overlay.isEnabled) {
+                    var next = overlay
+                    next.isEnabled.toggle()
+                    actions.setOverlayOptions(next)
+                }
+                if overlay.isEnabled {
+                    control("aistats.overlayMove", L10n.text(screen.overlayUnlocked ? "hud.lock" : "settings.move"),
+                            half, action: actions.toggleOverlayMoveMode)
+                }
+            }
+            if overlay.isEnabled {
+                HStack(spacing: 4) {
+                    for style in OverlayStyle.allCases {
+                        // Minimal uses the existing strip layout and its persisted raw value.
+                        let title = style == .strip ? (state.language == .ko ? "미니멀" : "Minimal") : style.label
+                        control("aistats.overlayStyle." + style.rawValue, title, half,
+                                label: L10n.text("settings.style") + ", " + title,
+                                checked: style == overlay.style, choice: true) {
+                            var next = overlay
+                            next.style = style
+                            actions.setOverlayOptions(next)
+                        }
+                    }
+                }
+                // English corner names need more than a quarter of a narrow panel.
+                let columns = state.language == .en ? 2 : 4
+                let corners = OverlayCorner.allCases
+                stride(from: 0, to: corners.count, by: columns).map { start in
+                    HStack(spacing: 4) {
+                        corners.dropFirst(start).prefix(columns).map { corner in
+                            control("aistats.overlayCorner." + corner.rawValue, corner.label,
+                                    (width + 4) / Float(columns) - 4,
+                                    label: L10n.text("settings.corner") + ", " + corner.fullLabel, help: corner.fullLabel,
+                                    checked: overlay.preset == corner, choice: true) {
+                                actions.setOverlayOptions(overlay.pinned(to: corner))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    var footer: some SwiftalView {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let status = screen.sample == nil ? L10n.text("metric.loading") : state.data.strain.tier.label
+        let title = "AIStats" + (version.map { " v" + $0 } ?? "") + " · " + status
+        return HStack(spacing: 8) {
+            Text(title).font(FontSpec(size: 11)).foregroundColor(Ink.text.rgba)
+                .accessibility(identifier: "panel.status", label: title, role: .staticText)
+            Spacer()
+            control(PanelFocus.quit.id, L10n.text("action.quit") + "  ⌘Q", 82, label: L10n.text("action.quit"),
+                    ink: .danger, action: actions.onQuit)
+        }.frame(width: width, height: Float(S.buttonHeight))
+    }
+}

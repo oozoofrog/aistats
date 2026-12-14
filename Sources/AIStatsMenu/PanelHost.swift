@@ -1,26 +1,32 @@
 import AppKit
 import Combine
 import StatsCore
-import SwiftUI
+import Swiftal
 
 @MainActor
 final class PanelHost {
     let crt: CRTController
     var isClosingCRT: Bool { crt.isClosing }
-    let controller: NSHostingController<HostShell>
+    let controller = NSViewController()
+    private(set) var swiftalHostView: SwiftalHostView?
+    private let id: String
+    private let selection = PanelSelection()
+    private let processes = SwiftalProcessController(defaults: .standard)
+    private var streams: SwiftalPanelChartStreams?
+    private var root: Signal<SwiftalMainPanelView>?
+    private var rotors = FanRotorBank()
+    private var transition: CRTTransitionKind?
+    private var bootEpoch: Double?
+    private var resultEpochs: [AgentTarget: Double] = [:]
     private let model: AppModel
-    private let motion: HostMotion
-    private let screenDriver = CRTScreenDriver()
-    private var pendingLaunch = false
-    private var sparkUpdates: AnyCancellable?
     private var theme: Theme
     private var dimensions: CGSize
     private let confirm: (PanelHost, AgentTarget) -> Void
     private let terminate: (PanelHost, OrphanReport.Row) -> Void
     private let traceClose: (String) -> Void
     private var updates: AnyCancellable?
-    private var content: PanelContent?
     private var exposure: Exposure?
+    private weak var appliedToken: Exposure?
     private var focusRequest: FocusRequest?
     private var applicationHidden = false
     private var minimizing = false
@@ -31,10 +37,10 @@ final class PanelHost {
     private(set) var presentation: UInt64 = 0
     var isExposed: Bool { exposure?.isCurrent == true }
     var size: CGSize { dimensions }
-    var appliedData: PanelData? { content?.data }
-    var appliedFocusRequest: FocusRequest? { content?.focusRequest }
+    private(set) var appliedData: PanelData?
+    private(set) var appliedFocusRequest: FocusRequest?
 
-    init(id: String, model: AppModel, clock: AnimationClock, theme: Theme,
+    init(id: String, model: AppModel, theme: Theme,
          crt: CRTController? = nil,
          traceClose: @escaping (String) -> Void = { PanelTrace.event("Close start", $0) },
          confirm: @escaping (PanelHost, AgentTarget) -> Void,
@@ -47,12 +53,10 @@ final class PanelHost {
         self.confirm = confirm
         self.terminate = terminate
         self.traceClose = traceClose
-        motion = HostMotion(host: id, clock: clock)
-        motion.settings(theme.options)
+        self.id = id
         dimensions = S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: NSScreen.main)
-        controller = NSHostingController(rootView: HostShell(crt: crt, size: dimensions, screenDriver: screenDriver))
-        // The Host owns its explicit content size.
-        controller.sizingOptions = []
+        controller.view = NSView(frame: CGRect(origin: .zero, size: dimensions))
+        controller.preferredContentSize = dimensions
     }
 
     func open(on screen: NSScreen?) {
@@ -63,19 +67,21 @@ final class PanelHost {
         if !shown {
             shown = true
             presentation += 1
-            motion.opened()
+            selection.metric = .cpu
+            selection.showMenuBarOptions = false
+            bootEpoch = nil
         }
         crt.playTurnOn()
-        pendingLaunch = true
-        if let content { updateEffect(content.data) }
+        if isExposed { play(.powerOn) }
         CyberSoundPlayer.shared.play(.crtOn)
     }
 
     func requestClose(completion: @escaping @MainActor () -> Void) {
         guard shown else { completion(); return }
-        if !crt.isClosing { CyberSoundPlayer.shared.play(.crtOff) }
-        pendingLaunch = false
-        screenDriver.stop()
+        if !crt.isClosing {
+            CyberSoundPlayer.shared.play(.crtOff)
+            play(.powerOff)
+        }
         crt.playTurnOff(completion: completion)
     }
 
@@ -110,21 +116,21 @@ final class PanelHost {
         let new = S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: screen)
         guard dimensions != new else { return }
         dimensions = new
-        if let content {
-            content.size = new
-        } else {
-            controller.rootView = HostShell(crt: crt, size: new, screenDriver: screenDriver)
-        }
+        controller.preferredContentSize = new
+        controller.view.frame.size = new
+        render()
         window?.setContentSize(new)
     }
 
     func settings(_ theme: Theme) {
         self.theme = theme
         crt.reduceMotion = theme.options.reduceMotion
-        motion.settings(theme.options)
-        content?.theme = theme
-        if let content { updateEffect(content.data) }
-        PanelTrace.event("Display options applied", motion.host)
+        if theme.options.reduceMotion {
+            cancelTransition()
+            bootEpoch = nil
+        }
+        render()
+        PanelTrace.event("Display options applied", id)
     }
 
     func reconcile() {
@@ -140,84 +146,148 @@ final class PanelHost {
         attachExposedContent()
     }
 
-    private func updateEffect(_ data: PanelData) {
-        screenDriver.configure(enabled: data.screen.crtEffectEnabled, options: theme.options,
-                               overdrive: !crt.isClosing && data.strain.tier == .cyberpsychosis,
-                               launch: pendingLaunch)
-        pendingLaunch = false
+    private func cancelTransition() {
+        transition = nil
+        swiftalHostView?.stopCRTTransition()
     }
 
-    func attachExposedContent() {
+    private func play(_ kind: CRTTransitionKind) {
+        guard let host = swiftalHostView, !theme.options.reduceMotion, isExposed else { return }
+        transition = kind
+        updateEffect()
+        host.playCRTTransition(CRTMath.transition(kind)) { [weak self] in
+            guard let self, self.transition == kind else { return }
+            self.transition = nil
+            if kind == .powerOn && self.model.crtEffectEnabled {
+                self.play(.glitch)
+            } else {
+                self.updateEffect()
+            }
+        }
+    }
+
+    private func updateEffect() {
+        guard let host = swiftalHostView, let data = appliedData else { return }
+        let options = theme.options
+        let enabled = data.screen.crtEffectEnabled
+        if !enabled && transition == .glitch { cancelTransition() }
+        let overdrive = data.strain.tier == .cyberpsychosis
+        host.setScreenEffect(enabled ? .panel(options: options, launching: transition == .powerOn,
+                                              overdrive: overdrive && transition != .powerOff) : .off)
+        host.animationSuspended = options.reduceMotion
+        let fast = transition != nil || !data.strain.faults.isEmpty || overdrive
+        host.frameRatePolicy = options.reduceMotion ? .onDemand : fast ? .capped(60)
+            : .adaptive(maximum: Int(Motion.quietGutterFPS), lowPower: 0)
+    }
+
+    func attachExposedContent(from snapshots: AnyPublisher<ScreenSnapshot, Never>? = nil) {
         guard shown, exposure == nil else { return }
         let token = Exposure()
         exposure = token
-        let decoration = DecorationContext(host: motion.host, exposure: token)
-        let data = PanelData(model.screen)
-        motion.expose(token, data: data)
-        updateEffect(data)
-        sparkUpdates = motion.cells[.spark]?.$frame.sink { [weak self] _ in self?.screenDriver.spark() }
-        let content = PanelContent(data: data, theme: theme, size: dimensions, decoration: decoration, cells: motion.cells,
-                                   perform: { [weak self] action, target in
-                                       guard token.isCurrent else { return }
-                                       self?.model.perform(action, target)
-                                   },
-                                   refreshRegistrations: { [weak self] in
-                                       guard token.isCurrent else { return }
-                                       self?.model.refreshRegistrations()
-                                   },
-                                   confirm: { [weak self] target in
-                                       guard let self, token.isCurrent else { return }
-                                       self.confirm(self, target)
-                                   },
-                                   terminate: { [weak self] row in
-                                       guard let self, token.isCurrent else { return }
-                                       self.terminate(self, row)
-                                   },
-                                   setMenuBarOptions: { [weak self] options in
-                                       guard token.isCurrent else { return }
-                                       self?.model.setMenuBarOptions(options)
-                                   },
-                                   setOverlayOptions: { [weak self] options in
-                                       guard token.isCurrent else { return }
-                                       self?.model.setOverlayOptions(options)
-                                   },
-                                   toggleOverlayMoveMode: { [weak self] in
-                                       guard token.isCurrent else { return }
-                                       self?.model.toggleOverlayMoveMode()
-                                   },
-                                   setCRTEffectEnabled: { [weak self] enabled in
-                                       guard token.isCurrent else { return }
-                                       self?.model.setCRTEffectEnabled(enabled)
-                                   },
-                                   setSoundEnabled: { [weak self] enabled in
-                                       guard token.isCurrent else { return }
-                                       self?.model.setSoundEnabled(enabled)
-                                   },
-                                   setLaunchAtLogin: { [weak self] enabled in
-                                       guard token.isCurrent else { return }
-                                       self?.model.setLaunchAtLogin(enabled)
-                                   },
-                                   openLoginItemsSettings: { [weak self] in
-                                       guard token.isCurrent else { return }
-                                       self?.model.openLoginItemsSettings()
-                                   })
-        content.focusRequest = focusRequest
-        focusRequest = nil
-        self.content = content
-        controller.rootView = HostShell(crt: crt, size: dimensions, panel: content, screenDriver: screenDriver,
-                                        entered: { [weak self] in self?.interact() })
-        updates = model.screenUpdates.sink { [weak self, weak content] snapshot in
-            guard let self, let content, self.exposure === token, token.isCurrent else { return }
-            let data = PanelData(snapshot)
-            self.updateEffect(data)
-            self.motion.update(data)
-            content.data = data
-            PanelTrace.event("Screen update", self.motion.host)
+        if case .turningOn = crt.phase, !theme.options.reduceMotion { bootEpoch = GPUMotionClock.now() }
+        let source = snapshots ?? model.screenUpdates.prepend(model.screen).eraseToAnyPublisher()
+        updates = source.sink { [weak self] snapshot in
+            guard let self, self.exposure === token, token.isCurrent else { return }
+            self.apply(snapshot)
         }
-        PanelTrace.event("Exposure start", motion.host)
-        PanelTrace.event("Screen update", motion.host)
-        let sampled = model.setExposed(motion.host, exposed: true)
+        if case .turningOn = crt.phase { play(.powerOn) }
+        if let request = focusRequest {
+            focusRequest = nil
+            applyFocus(request)
+        } else if let host = swiftalHostView {
+            window?.makeFirstResponder(host.metalView)
+        }
+        PanelTrace.event("Exposure start", id)
+        let sampled = model.setExposed(id, exposed: true)
         requestSampleIfNeeded(alreadyRequested: sampled)
+    }
+
+    private func apply(_ snapshot: ScreenSnapshot) {
+        if let streams { streams.update(snapshot) }
+        else { streams = SwiftalPanelChartStreams(snapshot) }
+        for (target, row) in snapshot.registrations {
+            if row.message == nil { resultEpochs[target] = nil }
+            else if let previous = appliedData, row.resultID != 0,
+                    previous.screen.registrations[target]?.resultID != row.resultID {
+                resultEpochs[target] = GPUMotionClock.now()
+            }
+        }
+        appliedData = PanelData(snapshot)
+        render()
+        PanelTrace.event("Screen update", id)
+    }
+
+    private func render() {
+        guard let data = appliedData, let streams, let exposure else { return }
+        var state = SwiftalPanelState(data: data, theme: theme, size: dimensions, selectedMetric: selection.metric,
+                                      resultEpochs: resultEpochs, showMenuBarOptions: selection.showMenuBarOptions,
+                                      bootEpoch: bootEpoch)
+        rotors.update(fanCount: MacAnatomyLayout(data.screen.hardware.formFactor).fans.count,
+                      readings: state.readings, allowMotion: state.animated)
+        state.fanRotors = rotors.rotors
+        if root?.peek().state != state || appliedToken !== exposure {
+            let view = SwiftalMainPanelView(state: state, actions: actions(for: exposure), streams: streams, processes: processes)
+            if let root {
+                root.value = view
+            } else {
+                do {
+                    let signal = Signal(view)
+                    let host = try SwiftalHostView(clearColor: Ink.ground.rgba, context: SwiftalMetalContext.shared()) {
+                        signal.value
+                    }
+                    host.frame = controller.view.bounds
+                    host.autoresizingMask = [.width, .height]
+                    host.allowsKeyboardFocus = true
+                    processes.attach(to: host) { [weak self] in self?.appliedData?.screen.tree }
+                    controller.view.addSubview(host)
+                    swiftalHostView = host
+                    root = signal
+                } catch {
+                    NSLog("Cannot initialize Swiftal panel: %@", error.localizedDescription)
+                    return
+                }
+            }
+            appliedToken = exposure
+        }
+        updateEffect()
+    }
+
+    private func actions(for token: Exposure) -> SwiftalPanelActions {
+        let run: @Sendable (@escaping @MainActor @Sendable (PanelHost) -> Void) -> Void = { [weak self] action in
+            Task { @MainActor [weak self] in
+                guard let self, self.exposure === token, token.isCurrent else { return }
+                action(self)
+            }
+        }
+        return SwiftalPanelActions(
+            onSelectMetric: { metric in run {
+                $0.selection.metric = metric
+                CyberSoundPlayer.shared.play(.select)
+                $0.render()
+            } },
+            perform: { action, target in run { $0.model.perform(action, target) } },
+            confirm: { target in run { $0.confirm($0, target) } },
+            refreshRegistrations: { run { $0.model.refreshRegistrations() } },
+            setMenuBarOptions: { options in run { $0.model.setMenuBarOptions(options) } },
+            setOverlayOptions: { options in run { $0.model.setOverlayOptions(options) } },
+            toggleOverlayMoveMode: { run { $0.model.toggleOverlayMoveMode() } },
+            setCRT: { enabled in run { $0.model.setCRTEffectEnabled(enabled) } },
+            setSound: { enabled in run { $0.model.setSoundEnabled(enabled) } },
+            openLoginItemsSettings: { run { $0.model.openLoginItemsSettings() } },
+            onQuit: { run { _ in NSApp.terminate(nil) } },
+            onTerminateOrphan: { row in run { $0.terminate($0, row) } },
+            onToggleMenuBarOptions: { run { $0.toggleSettings() } },
+            onSetLaunchAtLogin: { enabled in run { $0.model.setLaunchAtLogin(enabled) } })
+    }
+
+    private func toggleSettings() {
+        selection.showMenuBarOptions.toggle()
+        render()
+        guard selection.showMenuBarOptions, let host = swiftalHostView else { return }
+        Task { @MainActor [weak self] in
+            await host.engine.waitUntilIdle()
+            if self?.isExposed == true { host.setScrollOffsetY(host.scrollOverflow) }
+        }
     }
 
     private func requestSampleIfNeeded(alreadyRequested: Bool = false) {
@@ -227,113 +297,54 @@ final class PanelHost {
     }
 
     func interact() {
-        if isExposed { motion.interact() }
+        guard isExposed, let host = swiftalHostView else { return }
+        if window?.firstResponder !== host.metalView { window?.makeFirstResponder(host.metalView) }
     }
 
     func restoreFocus(_ target: FocusTarget, presentation: UInt64) {
         guard shown, self.presentation == presentation else { return }
         let request = FocusRequest(target: target)
-        if let content, isExposed {
-            window?.makeKey()
-            content.focusRequest = request
-        } else {
-            focusRequest = request
+        if isExposed { applyFocus(request) }
+        else { focusRequest = request }
+    }
+
+    private func applyFocus(_ request: FocusRequest) {
+        appliedFocusRequest = request
+        window?.makeKey()
+        Task { @MainActor [weak self] in
+            guard let host = self?.swiftalHostView else { return }
+            await host.engine.waitUntilIdle()
+            guard let self, self.appliedFocusRequest == request, let data = self.appliedData,
+                  let focus = PanelFocus.restored(request.target, in: data.screen) else { return }
+            host.setFocus(id: focus.id)
         }
     }
 
     private func detach(closing: Bool = false, updateState: () -> Void = {}) {
         let wasExposed = exposure != nil
-        if wasExposed { model.setExposed(motion.host, exposed: false) }
+        if wasExposed { model.setExposed(id, exposed: false) }
         if closing {
-            traceClose(motion.host)
+            traceClose(id)
             shown = false
             focusRequest = nil
             wantsImmediateSample = false
         }
         updateState()
         guard closing || wasExposed else { return }
-        pendingLaunch = false
-        sparkUpdates = nil
-        screenDriver.stop()
-        updates?.cancel()
+        cancelTransition()
         updates = nil
         exposure?.invalidate()
         exposure = nil
-        motion.pause(closing: closing)
-        content = nil
-        if wasExposed {
-            controller.rootView = HostShell(crt: crt, size: dimensions, screenDriver: screenDriver)
-            PanelTrace.event("Exposure end", motion.host)
+        rotors.freeze(at: GPUMotionClock.now())
+        swiftalHostView?.animationSuspended = true
+        swiftalHostView?.frameRatePolicy = .onDemand
+        appliedData = nil
+        appliedFocusRequest = nil
+        resultEpochs.removeAll()
+        if closing {
+            swiftalHostView?.setFocus(id: nil)
+            swiftalHostView?.setScrollOffsetY(0)
         }
-    }
-}
-
-// The AppKit scroll view must surround the shader. Keep the raster stationary
-// and translate only its clipped body by the native scroll distance.
-@Observable final class PanelScroll {
-    var offset: CGFloat = 0
-    var overflow: CGFloat = 0
-}
-
-struct ScrollingCRTPanel<Content: View>: View {
-    let scroll: PanelScroll
-    let content: Content
-
-    var body: some View {
-        ScrollView {
-            content
-                .offset(y: scroll.offset)
-                .padding(.bottom, scroll.overflow)
-                .onGeometryChange(for: CGFloat.self) { -$0.frame(in: .scrollView).minY } action: {
-                    scroll.offset = $0
-                }
-        }
-        .scrollIndicators(.never)
-        .accessibilityIdentifier("panel-body")
-    }
-}
-
-struct HostShell: View {
-    let crt: CRTController
-    let size: CGSize
-    var panel: PanelContent?
-    var screenDriver: CRTScreenDriver
-    var entered: (() -> Void)?
-
-    var body: some View {
-        CRTStage(controller: crt, screenDriver: screenDriver, scroll: panel?.scroll) {
-            if let panel {
-                PanelView(content: panel)
-            } else {
-                Ink.ground.color.frame(width: size.width, height: size.height)
-            }
-        }
-        .frame(width: size.width, height: size.height)
-        .background(PointerEntry(entered: entered))
-    }
-}
-
-private struct PointerEntry: NSViewRepresentable {
-    let entered: (() -> Void)?
-
-    func makeNSView(context: Context) -> TrackingView { TrackingView() }
-    func updateNSView(_ view: TrackingView, context: Context) { view.entered = entered }
-
-    final class TrackingView: NSView {
-        var entered: (() -> Void)?
-        private var tracking: NSTrackingArea?
-
-        override func updateTrackingAreas() {
-            if tracking == nil {
-                let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                          owner: self, userInfo: nil)
-                addTrackingArea(area)
-                tracking = area
-            }
-            super.updateTrackingAreas()
-        }
-
-        override func mouseEntered(with event: NSEvent) { entered?() }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        if wasExposed { PanelTrace.event("Exposure end", id) }
     }
 }

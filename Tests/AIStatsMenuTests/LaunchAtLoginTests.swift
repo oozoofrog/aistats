@@ -1,3 +1,4 @@
+import Swiftal
 import Foundation
 import os
 import StatsCore
@@ -99,17 +100,27 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     let environment = RegistrationEnvironment(home: directory, variables: [:], cliSearchPaths: [], appSearchPaths: [])
     let registrar = AgentRegistrar(binaryPath: "/fixtures/aistats", environment: environment)
     let model = AppModel(directory: directory, registration: .init(registrar), launchAtLogin: operations)
-    let host = PanelHost(id: "window", model: model, clock: AnimationClock(time: { 0 }), theme: Theme()) { _, _ in }
+    let host = PanelHost(id: "window", model: model, theme: Theme()) { _, _ in }
     host.open(on: nil)
     host.attachExposedContent()
     defer { host.close() }
 
-    model.setLaunchAtLogin(true)
+    let view = try #require(host.swiftalHostView)
+    func activate(_ id: String) async {
+        await view.engine.waitUntilIdle()
+        view.setFocus(id: id)
+        #expect(view.focusedID == id)
+        #expect(view.engine.activateFocus())
+        await Task.yield()
+    }
+    await activate("aistats.menuBarToggle")
+    try await waitUntil { view.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "aistats.launchAtLogin" } == true }
+    await activate("aistats.launchAtLogin")
     try await waitUntil { host.appliedData?.screen.launchAtLogin.status == .enabled && host.appliedData?.screen.launchAtLogin.busy == false }
     #expect(calls.withLock { $0 } == [true])
 
     shouldFail.withLock { $0 = true }
-    model.setLaunchAtLogin(false)
+    await activate("aistats.launchAtLogin")
     try await waitUntil { host.appliedData?.screen.launchAtLogin.messageIsError == true && host.appliedData?.screen.launchAtLogin.busy == false }
     #expect(host.appliedData?.screen.launchAtLogin.isEnabled == true)
     #expect(host.appliedData?.screen.launchAtLogin.offerSettings == true)
@@ -120,7 +131,8 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     #expect(host.appliedData?.screen.launchAtLogin.offerSettings == true)
     #expect(host.appliedData?.screen.launchAtLogin.messageIsError == false)
 
-    model.openLoginItemsSettings()
+    await activate("aistats.loginSettings")
+    try await waitUntil { settingsOpened.withLock { $0 } == 1 }
     #expect(settingsOpened.withLock { $0 } == 1)
 
     current.withLock { $0 = .enabled }

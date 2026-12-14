@@ -1,7 +1,7 @@
 import Swiftal
 import AppKit
 import StatsCore
-import SwiftUI
+
 import Testing
 @testable import AIStatsMenu
 
@@ -125,7 +125,7 @@ struct MacAnatomyAndCRTHostTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let crt = CRTController(now: { 0 })
-        let host = PanelHost(id: "test", model: AppModel(directory: directory), clock: AnimationClock(time: { 0 }),
+        let host = PanelHost(id: "test", model: AppModel(directory: directory),
                              theme: Theme(), crt: crt, confirm: { _, _ in })
         var count = 0
         host.open(on: nil)
@@ -163,21 +163,11 @@ struct MacAnatomyAndCRTHostTests {
         #expect(count == 3)
     }
 
-    private struct Stage: View {
-        let data: PanelData
-        @FocusState var focus: PanelFocus?
-        var body: some View {
-            MacAnatomyView(data: data, selection: .constant(.cpu), focus: $focus).frame(width: 348)
-        }
-    }
-
     @MainActor @Test func renderedBlueprintsDifferInsideTheCenterColumn() throws {
         var images = Set<Data>()
         for factor in [MacFormFactor.macMini, .macBookPro, .macStudio, .iMac] {
             let data = PanelData(try PanelFixtures.screen(formFactor: factor))
-            let renderer = ImageRenderer(content: Stage(data: data))
-            renderer.scale = 1
-            let image = try #require(renderer.cgImage)
+            let image = try anatomyImage(data)
             #expect(image.width == 348 && image.height == 196)
             // The strain gauge (26 + 4 pt) shifts the columns: 95 pt slots leave the schematic at x 125..<253.
             #expect(MacAnatomyLayout.columns(for: 348) == (26, 95))
@@ -192,193 +182,38 @@ struct MacAnatomyAndCRTHostTests {
     }
 }
 
-extension MacAnatomyAndCRTHostTests {
-    @MainActor private func metalHost(in view: NSView) -> SwiftalHostView? {
-        if let host = view as? SwiftalHostView { return host }
-        for child in view.subviews {
-            if let host = metalHost(in: child) { return host }
-        }
-        return nil
-    }
-
-    @MainActor @Test func liveMetalStageSelectsEveryPackageAndIgnoresEmptySpace() throws {
-        let size = CGSize(width: 128, height: MacAnatomyLayout.stageHeight)
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
-                              backing: .buffered, defer: false)
-        var selections: [MetricID] = []
-        func view(_ factor: MacFormFactor) throws -> some View {
-            let data = PanelData(try PanelFixtures.screen(formFactor: factor))
-            let scene = SwiftalMacSchematic(layout: MacAnatomyLayout(factor),
-                readings: CutawayReadings(data.screen, strain: data.strain, options: .init()),
-                selection: nil, options: .init(), phase: nil)
-            return SwiftalMacStageView(scene: scene, soundEnabled: false) { selections.append($0) }
-                .frame(width: size.width, height: size.height)
-                .environment(\.swiftalLiveHost, true)
-        }
-        let container = NSHostingView(rootView: try view(.macMini))
-        window.contentView = container
-        container.layoutSubtreeIfNeeded()
-        let host = try #require(metalHost(in: container))
-        for factor in MacFormFactor.allCases {
-            container.rootView = try view(factor)
-            container.layoutSubtreeIfNeeded()
-            #expect(metalHost(in: container) === host)
-            let tap = try #require(host.metalView.onPointerTap)
-            #expect(!tap(Point2D(x: 0, y: 0)))
-            let layout = MacAnatomyLayout(factor)
-            for id in MetricID.allCases {
-                for unit in try #require(layout.components[id]) {
-                    let box = unit.applying(layout.transform(in: size))
-                    selections.removeAll()
-                    #expect(tap(Point2D(x: Float(box.midX), y: Float(box.midY))))
-                    #expect(selections == [id])
-                }
-            }
-        }
-    }
-
-    @MainActor @Test func liveHistoryChangesPixelsWithoutLayoutOrHostReplacement() async throws {
-        let screen = try PanelFixtures.screen()
-        func chart(_ history: [CPUPoint]) -> some View {
-            SwiftalHistoryChartView(history: history).frame(width: 324, height: S.plotHeight)
-                .environment(\.swiftalLiveHost, true)
-        }
-        let container = NSHostingView(rootView: chart(screen.cpuHistory))
-        container.frame.size = CGSize(width: 324, height: S.plotHeight)
-        container.layoutSubtreeIfNeeded()
-        let host = try #require(metalHost(in: container))
-        await host.engine.waitUntilIdle()
-        let passes = host.engine.layoutPassCount
-        let scene = try #require(host.engine.latestScene)
-        #expect(scene.primitives.filter { $0.kind == .sparklineSlot }.count == 1)
-        #expect(scene.primitives.filter { $0.kind == .lineSegment }.count == 3)
-        func pixels() throws -> Data {
-            let image = try host.metalView.renderer.renderOffscreen(scene: scene)
-            return try #require(image.dataProvider?.data) as Data
-        }
-        let cpu = try pixels()
-        container.rootView = chart(screen.gpuHistory)
-        container.layoutSubtreeIfNeeded()
-        await host.engine.waitUntilIdle()
-        #expect(metalHost(in: container) === host)
-        #expect(host.engine.layoutPassCount == passes)
-        #expect(try pixels() != cpu)
-    }
-
-    @MainActor @Test func livePanelStageSpinsFanByRPMAndShowsTemperatureHeatSeparately() async throws {
-        let size = CGSize(width: 128, height: MacAnatomyLayout.stageHeight)
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
-                              backing: .buffered, defer: false)
-        func makeScene(rpm: Double, cpuTemp: Double, gpuTemp: Double, reduced: Bool = false) throws -> SwiftalMacSchematic {
-            var screen = try PanelFixtures.screen(formFactor: .macMini)
-            if var fan = screen.sample?.sensors?.fans.first {
-                fan.rpm = rpm
-                fan.minRPM = 1000
-                fan.maxRPM = 4900
-                screen.sample?.sensors?.fans = [fan]
-            }
-            screen.sample?.cpu.usagePercent = 100
-            screen.sample?.sensors?.cpuTempCelsius = cpuTemp
-            screen.sample?.sensors?.gpuTempCelsius = gpuTemp
-            screen.sample?.thermalState = "nominal"
-            let data = PanelData(screen)
-            return SwiftalMacSchematic(
-                layout: MacAnatomyLayout(.macMini),
-                readings: CutawayReadings(data.screen, strain: data.strain, options: .init(reduceMotion: reduced)),
-                selection: nil, options: .init(reduceMotion: reduced), phase: nil
-            )
-        }
-        func stageView(_ scene: SwiftalMacSchematic) -> some View {
-            SwiftalMacStageView(scene: scene, soundEnabled: false) { _ in }
-                .frame(width: size.width, height: size.height)
-                .environment(\.swiftalLiveHost, true)
-        }
-        func renderPixels(_ host: SwiftalHostView) throws -> Data {
-            let latest = try #require(host.engine.latestScene)
-            let image = try host.metalView.renderer.renderOffscreen(scene: latest)
-            return try #require(image.dataProvider?.data) as Data
-        }
-
-        let spinningCool = try makeScene(rpm: 2400, cpuTemp: 42, gpuTemp: 40)
-        let container = NSHostingView(rootView: stageView(spinningCool))
-        window.contentView = container
-        container.layoutSubtreeIfNeeded()
-        let host = try #require(metalHost(in: container))
-        await host.engine.waitUntilIdle()
-        #expect(host.metalView.renderer.isAnimating)
-        #expect(host.frameRatePolicy == .adaptive(maximum: Int(Motion.quietGutterFPS), lowPower: 0))
-        let coolPixels = try renderPixels(host)
-
-        // Hot temperature with 0 RPM stops the fan while changing thermal heat visuals.
-        let stoppedHot = try makeScene(rpm: 0, cpuTemp: 92, gpuTemp: 86)
-        container.rootView = stageView(stoppedHot)
-        container.layoutSubtreeIfNeeded()
-        await host.engine.waitUntilIdle()
-        #expect(!host.metalView.renderer.isAnimating)
-        #expect(host.frameRatePolicy == .onDemand)
-
-        // Same RPM (0) at cool vs hot must render visibly different thermal heat pixels.
-        let hotPixels = try renderPixels(host)
-        let stoppedCool = try makeScene(rpm: 0, cpuTemp: 42, gpuTemp: 40)
-        container.rootView = stageView(stoppedCool)
-        container.layoutSubtreeIfNeeded()
-        await host.engine.waitUntilIdle()
-        let stoppedCoolPixels = try renderPixels(host)
-        #expect(hotPixels != stoppedCoolPixels)
-        #expect(hotPixels != coolPixels)
-
-        container.rootView = stageView(try makeScene(rpm: 2400, cpuTemp: 42, gpuTemp: 40, reduced: true))
-        container.layoutSubtreeIfNeeded()
-        await host.engine.waitUntilIdle()
-        #expect(!host.metalView.renderer.isAnimating)
-    }
-
-    @MainActor @Test func crtPanelStageAnimatesFanBladesContinuously() async throws {
-        let size = CGSize(width: 128, height: MacAnatomyLayout.stageHeight)
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
-                              backing: .buffered, defer: false)
-        var screen = try PanelFixtures.screen(formFactor: .macMini)
-        if var fan = screen.sample?.sensors?.fans.first {
-            fan.rpm = 2400
-            fan.minRPM = 1000
-            fan.maxRPM = 4900
-            screen.sample?.sensors?.fans = [fan]
-        }
-        let data = PanelData(screen)
-        let scene = SwiftalMacSchematic(
-            layout: MacAnatomyLayout(.macMini),
-            readings: CutawayReadings(data.screen, strain: data.strain, options: .init()),
-            selection: nil, options: .init(), phase: nil
-        )
-        let stage = CRTStageView(frame: .identity, screenEffect: .screen(glitch: 0, time: 0, options: .init())) {
-            SwiftalMacStageView(scene: scene, soundEnabled: false) { _ in }
-                .frame(width: size.width, height: size.height)
-                .environment(\.swiftalLiveHost, false)
-        }
-        let container = NSHostingView(rootView: stage)
-        container.frame = CGRect(origin: .zero, size: size)
-        window.contentView = container
-        window.orderFrontRegardless()
-        defer { window.orderOut(nil) }
-        container.layoutSubtreeIfNeeded()
-
-        func snapshot() throws -> Data {
-            container.layoutSubtreeIfNeeded()
-            let rep = try #require(container.bitmapImageRepForCachingDisplay(in: container.bounds))
-            container.cacheDisplay(in: container.bounds, to: rep)
-            let bytes = try #require(rep.bitmapData)
-            return Data(bytes: bytes, count: rep.bytesPerRow * rep.pixelsHigh)
-        }
-
-        try await Task.sleep(for: .milliseconds(50))
-        let first = try snapshot()
-        try await Task.sleep(for: .milliseconds(160))
-        let second = try snapshot()
-        #expect(first != second, "CRT-composited main panel fan blades must advance across frames")
-    }
+func anatomyImage(_ data: PanelData, options: DisplayOptions = .init(), phase: Double = 0) throws -> CGImage {
+    let state = SwiftalPanelState(data: data, theme: Theme(options: options),
+                                  size: CGSize(width: 380, height: 760), pinnedPhase: phase)
+    let root = SwiftalMainPanelView(state: state, streams: .init(data.screen))
+    let result = try SwiftalSnapshot.render(root: root, viewport: .init(width: 380, height: 760), scale: 1)
+    let gauge = try #require(result.scene.accessibilityNodes.first { $0.identifier == "strain.gauge" })
+    return try #require(result.image.cropping(to: CGRect(x: CGFloat(gauge.frame.x.rounded()),
+                                                        y: CGFloat(gauge.frame.y.rounded()), width: 348, height: 196)))
 }
 
 extension MacAnatomyAndCRTHostTests {
+    @MainActor @Test func crtPanelStageAnimatesFanBladesContinuously() async throws {
+        var sample = try PanelFixtures.screen()
+        sample.sample?.sensors?.fans[0].rpm = 2600
+        let state = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: 380, height: 760))
+        let panel = SwiftalMainPanelView(state: state, streams: .init(sample))
+        let host = try panel.makeHost(context: SwiftalMetalContext.shared())
+        await host.engine.waitUntilIdle()
+        let scene = try #require(host.engine.latestScene)
+        let rotor = try #require(scene.primitives.first { $0.motion.isAnimated })
+        let region = CGRect(x: CGFloat(rotor.motion.pivot.x) - 10, y: CGFloat(rotor.motion.pivot.y) - 10,
+                            width: 20, height: 20)
+        func pixels(_ time: Double) throws -> Data {
+            let image = try host.metalView.renderer.renderOffscreen(scene: scene,
+                screenEffect: .screen(glitch: 0, time: 0, options: .init()), animationClock: time)
+            let crop = try #require(image.cropping(to: region.applying(.init(scaleX: CGFloat(scene.scale), y: CGFloat(scene.scale)))))
+            let bitmap = NSBitmapImageRep(cgImage: crop)
+            return try #require(bitmap.representation(using: .png, properties: [:]))
+        }
+        #expect(try pixels(0) != pixels(0.16))
+    }
+
     @Test func swiftalPanelSnapshotMatrix() throws {
         for locale in ["ko", "en"] {
             try L10n.withLocale(locale) {
@@ -470,7 +305,7 @@ extension MacAnatomyAndCRTHostTests {
                         selected.value = []
                     }
                 }
-                let quit = try #require(children.first { $0.accessibilityIdentifier() == "quit" })
+                let quit = try #require(children.first { $0.accessibilityIdentifier() == "panel.quit" })
                 #expect(quit.accessibilityPerformPress())
                 #expect(quits.value == 1)
             }
@@ -485,9 +320,7 @@ extension MacAnatomyAndCRTHostTests {
             let streams = SwiftalPanelChartStreams(screen)
             let selected = Signal<MetricID?>(nil)
             let root = SwiftalMainPanelView(state: state, actions: .init(onSelectMetric: { selected.value = $0 }),
-                                            streams: streams) {
-                Swiftal.Text("PR 5").frame(width: state.contentWidth, height: 420)
-            }
+                                            streams: streams)
             let host = try SwiftalHostView(root: root, context: context)
             host.frame.size = state.size
             await host.engine.waitUntilIdle()
@@ -523,9 +356,9 @@ extension MacAnatomyAndCRTHostTests {
                 _ = try renderer.measureSubmittedFrame()
             }
             host.stopCRTTransition()
-            let fixed = scene.accessibilityNodes.filter { $0.identifier == "panel.header" || $0.identifier == "quit" }
+            let fixed = scene.accessibilityNodes.filter { $0.identifier == "panel.header" || $0.identifier == "panel.quit" }
             #expect(fixed.count == 2 && fixed.allSatisfy { $0.scrollGroup == 0 })
-            #expect(scene.textRuns.contains { $0.text == "PR 5" && $0.scrollGroup == 1 })
+            #expect(scene.accessibilityNodes.contains { $0.identifier == "aistats.menuBarToggle" && $0.scrollGroup == 1 })
             #expect(host.scrollOverflow > 240)
             let scroll = ScrollTransition(from: 0, to: 140, timeline: GPUTimeline(startTime: 0, duration: 1))
             host.playScrollTransition(scroll)

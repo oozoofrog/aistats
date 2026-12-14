@@ -1,9 +1,10 @@
+import enum Swiftal.SwiftalSnapshot
 import class Swiftal.SwiftalEngine
 import struct Swiftal.Size2D
 import struct Swiftal.GPURotor
 import AppKit
 import StatsCore
-import SwiftUI
+
 import Testing
 @testable import AIStatsMenu
 
@@ -276,16 +277,10 @@ struct CyberStrainTests {
 
     // MARK: Rendered pixels
 
-    private struct Stage: View {
+    private struct Stage {
         let data: PanelData
         var options = DisplayOptions()
         var phase = SparkGeometry.restingPhase
-        @FocusState var focus: PanelFocus?
-        var body: some View {
-            MacAnatomyView(data: data, selection: .constant(.cpu), focus: $focus, staticSparkPhase: phase)
-                .frame(width: 348)
-                .environment(\.panelTheme, Theme(options: options))
-        }
     }
 
     private struct Bitmap {
@@ -293,10 +288,8 @@ struct CyberStrainTests {
         let height: Int
         let bytes: [UInt8]
 
-        @MainActor init(_ view: some View) throws {
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = 1
-            let image = try #require(renderer.cgImage)
+        @MainActor init(_ view: Stage) throws {
+            let image = try anatomyImage(view.data, options: view.options, phase: view.phase)
             width = image.width
             height = image.height
             let (w, h) = (image.width, image.height)

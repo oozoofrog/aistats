@@ -1,3 +1,4 @@
+import Swiftal
 import Foundation
 import StatsCore
 import Testing
@@ -374,5 +375,85 @@ func toolLabelsMatchBaseline(input: (tool: String, detail: String?, label: Strin
             let ratio = (luminance(foreground) + 0.05) / (luminance(background) + 0.05)
             #expect(ratio >= 4.5, "\(foreground) on \(background)")
         }
+    }
+}
+
+@Test @MainActor func registrationActionsRespectConflictsAndBusyRows() async throws {
+    var screen = try PanelFixtures.screen()
+    let actions = Signal<[AppModel.Action]>([])
+    let confirmations = Signal<[AgentTarget]>([])
+    let retries = Signal(0)
+    let callbacks = SwiftalPanelActions(
+        perform: { action, _ in actions.update { $0.append(action) } },
+        confirm: { target in confirmations.update { $0.append(target) } },
+        refreshRegistrations: { retries.value += 1 })
+    let panel = try await ProcessHarness(screen, actions: callbacks)
+    for target in AgentTarget.allCases {
+        let key = PanelFocus.row(target).id
+        panel.host.setFocus(id: key)
+        #expect(panel.host.focusedID == key)
+        try await panel.press("agent.action." + target.rawValue)
+    }
+    try await panel.tap("agent.action." + AgentTarget.codex.rawValue + ".remove")
+    #expect(actions.value.filter { $0 == .connect }.count == 2)
+    #expect(actions.value.filter { $0 == .disconnect }.count == 2)
+    #expect(actions.value.count == 4)
+    #expect(confirmations.value == [.claudeDesktop])
+    #expect(retries.value == 1)
+
+    screen.registrations[.codex]?.operation = "Checking"
+    screen.registrations[.cursor]?.state = nil
+    screen.recentCalls = Array(repeating: screen.recentCalls[0], count: 12)
+    let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: 600))
+    let root = SwiftalMainPanelView(state: state, streams: .init(screen))
+    let scene = SwiftalEngine(root: root, viewport: .init(width: 320, height: 600)).buildSceneSync()
+    let ids = scene.accessibilityNodes.compactMap(\.identifier)
+    #expect(!ids.contains("agent.action.codex") && !ids.contains("agent.action.cursor"))
+    #expect(scene.primitives.filter { $0.effect?.kind == .pulse && ($0.effect?.speed ?? 0) > 0 }.count >= 2)
+    #expect(ids.filter { $0.hasPrefix("call.") }.count == AppModel.visibleCallLimit)
+    #expect(ids.contains("agent.row.cursor.result"))
+    #expect(!ids.contains("aistats.crtEffect"))
+}
+
+@Test @MainActor func expandedPanelSettingsExposeActionsAtBothWidths() async throws {
+    var screen = try PanelFixtures.screen()
+    screen.overlayOptions.isEnabled = true
+    for width: CGFloat in [320, 380] {
+        let menu = Signal<MenuBarOptions?>(nil)
+        let overlay = Signal<OverlayHUDOptions?>(nil)
+        let move = Signal(false)
+        let crt = Signal<Bool?>(nil)
+        let sound = Signal<Bool?>(nil)
+        let actions = SwiftalPanelActions(setMenuBarOptions: { menu.value = $0 }, setOverlayOptions: { overlay.value = $0 },
+                                          toggleOverlayMoveMode: { move.value = true }, setCRT: { crt.value = $0 },
+                                          setSound: { sound.value = $0 })
+        let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 600),
+                                      showMenuBarOptions: true, pinnedPhase: 0)
+        let panel = SwiftalMainPanelView(state: state, actions: actions, streams: .init(screen))
+        let host = try panel.makeHost(context: SwiftalMetalContext.shared())
+        await host.engine.waitUntilIdle()
+        func press(_ id: String) {
+            host.setFocus(id: "aistats." + id)
+            #expect(host.focusedID == "aistats." + id)
+            #expect(host.engine.activateFocus())
+        }
+        for metric in MenuBarMetric.allCases {
+            press("menuBar." + metric.rawValue)
+            #expect(menu.value == screen.menuBarOptions.toggling(metric))
+        }
+        press("overlayHUD")
+        #expect(overlay.value?.isEnabled == false)
+        for style in OverlayStyle.allCases {
+            press("overlayStyle." + style.rawValue)
+            #expect(overlay.value?.style == style)
+        }
+        for corner in OverlayCorner.allCases {
+            press("overlayCorner." + corner.rawValue)
+            #expect(overlay.value?.preset == corner)
+        }
+        press("overlayMove")
+        press("crtEffect")
+        press("soundEffects")
+        #expect(move.value && crt.value == !screen.crtEffectEnabled && sound.value == !screen.soundEnabled)
     }
 }

@@ -33,11 +33,13 @@ struct SwiftalPanelState: Equatable, Sendable {
     var theme = Theme()
     var size: CGSize
     var selectedMetric: MetricID = .cpu
+    var resultEpochs: [AgentTarget: Double] = [:]
     var fanRotors: [GPURotor] = []
     var showMenuBarOptions = false
     var processState = SwiftalProcessPanelState()
     var focusedID: String?
     var bootEpoch: Double?
+    var pinnedBoot: Double?
     var pinnedPhase: Double?
     // Swiftal resolves bodies on its own queue, outside the caller's task-local scope.
     var language = L10n.language
@@ -45,14 +47,23 @@ struct SwiftalPanelState: Equatable, Sendable {
     var contentWidth: Float { Float(size.width - 2 * S.panelInset) }
     var animated: Bool { !theme.options.reduceMotion && pinnedPhase == nil }
     var readings: CutawayReadings {
-        CutawayReadings(data.screen, strain: data.strain, options: theme.options, metrics: data.metrics)
+        // The overlay's static fallback derives a blade step from revision. Panel fans
+        // always have RPM rotors, so history writes must not change the cutaway.
+        var screen = data.screen
+        screen.revision = 0
+        return CutawayReadings(screen, strain: data.strain, options: theme.options, metrics: data.metrics)
     }
 
-    // The screen revision covers process/settings changes. Also compare the visible
-    // telemetry projection for fixtures, which can share the same revision.
+    // A revision that only changes chart history goes directly to the GPU streams.
     static func == (lhs: Self, rhs: Self) -> Bool {
         let a = lhs.data, b = rhs.data
-        return a.screen.revision == b.screen.revision && lhs.theme == rhs.theme && lhs.size == rhs.size
+        return lhs.resultEpochs == rhs.resultEpochs && lhs.pinnedBoot == rhs.pinnedBoot
+            && a.screen.registrations == b.screen.registrations && a.screen.agents == b.screen.agents
+            && a.screen.recentCalls == b.screen.recentCalls && a.screen.recordingError == b.screen.recordingError
+            && a.screen.menuBarOptions == b.screen.menuBarOptions && a.screen.overlayOptions == b.screen.overlayOptions
+            && a.screen.overlayUnlocked == b.screen.overlayUnlocked && a.screen.soundEnabled == b.screen.soundEnabled
+            && a.screen.crtEffectEnabled == b.screen.crtEffectEnabled && a.metrics == b.metrics
+            && lhs.theme == rhs.theme && lhs.size == rhs.size
             && lhs.selectedMetric == rhs.selectedMetric && lhs.fanRotors == rhs.fanRotors
             && lhs.showMenuBarOptions == rhs.showMenuBarOptions && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
@@ -75,6 +86,15 @@ struct SwiftalPanelState: Equatable, Sendable {
 
 struct SwiftalPanelActions: Sendable {
     var onSelectMetric: @Sendable (MetricID) -> Void = { _ in }
+    var perform: @Sendable (AppModel.Action, AgentTarget) -> Void = { _, _ in }
+    var confirm: @Sendable (AgentTarget) -> Void = { _ in }
+    var refreshRegistrations: @Sendable () -> Void = {}
+    var setMenuBarOptions: @Sendable (MenuBarOptions) -> Void = { _ in }
+    var setOverlayOptions: @Sendable (OverlayHUDOptions) -> Void = { _ in }
+    var toggleOverlayMoveMode: @Sendable () -> Void = {}
+    var setCRT: @Sendable (Bool) -> Void = { _ in }
+    var setSound: @Sendable (Bool) -> Void = { _ in }
+    var openLoginItemsSettings: @Sendable () -> Void = {}
     var onQuit: @Sendable () -> Void = {}
     var onProcessChange: @Sendable (SwiftalProcessPanelState) -> Void = { _ in }
     var onTerminateOrphan: @Sendable (OrphanReport.Row) -> Void = { _ in }
@@ -106,26 +126,30 @@ struct SwiftalMainPanelView: SwiftalView {
     let actions: SwiftalPanelActions
     let streams: SwiftalPanelChartStreams
     let processes: SwiftalProcessController
-    private let extraBody: AnySwiftalView
     private let bootTime: Signal<Double>?
+    private static let wordmark = "AISTATS"
 
     init(state: SwiftalPanelState, actions: SwiftalPanelActions = .init(), streams: SwiftalPanelChartStreams,
-         processes: SwiftalProcessController? = nil,
-         @Swiftal.ViewBuilder extraBody: () -> some SwiftalView = { EmptyView() }) {
+         processes: SwiftalProcessController? = nil) {
         self.state = state
         self.actions = actions
         self.processes = processes ?? SwiftalProcessController(state.processState, changed: actions.onProcessChange)
         self.streams = streams
-        self.extraBody = AnySwiftalView(extraBody())
         // Only the finite glyph substitutions change text. No recurring animation timer.
         guard state.animated, let epoch = state.bootEpoch else {
             bootTime = nil
             return
         }
         let start = max(0, GPUMotionClock.now() - epoch)
+        let deadline = min(Motion.decode, Double(Self.wordmark.count) * Motion.letterDeadline)
+        guard start < deadline else {
+            bootTime = nil
+            return
+        }
         let elapsed = Signal(start)
         bootTime = elapsed
-        for tick in stride(from: Motion.glyphInterval, through: Motion.decode, by: Motion.glyphInterval) where tick > start {
+        let ticks = Array(stride(from: Motion.glyphInterval, to: deadline, by: Motion.glyphInterval)) + [deadline]
+        for tick in ticks where tick > start {
             DispatchQueue.global().asyncAfter(deadline: .now() + tick - start) { [weak elapsed] in
                 elapsed?.update { $0 = max($0, tick) }
             }
@@ -133,7 +157,8 @@ struct SwiftalMainPanelView: SwiftalView {
     }
 
     @MainActor func makeHost(context: SwiftalMetalContext) throws -> SwiftalHostView {
-        let host = try SwiftalHostView(root: self, context: context)
+        let host = try SwiftalHostView(root: self, clearColor: Ink.ground.rgba, context: context)
+        host.allowsKeyboardFocus = true
         host.frame.size = state.size
         processes.attach(to: host) { state.data.screen.tree }
         return host
@@ -157,7 +182,9 @@ struct SwiftalMainPanelView: SwiftalView {
                     if ProcessModule.isShown(state.data.screen) {
                         SwiftalProcessModuleView(panel: state, controller: processes, terminate: actions.onTerminateOrphan)
                     }
-                    extraBody
+                    registrations
+                    activity
+                    settings
                 }
                 .padding(horizontal: Float(S.panelInset), vertical: Float(S.xs))
             }
@@ -186,11 +213,10 @@ struct SwiftalMainPanelView: SwiftalView {
         let chip = hardware.chipName.replacingOccurrences(of: "Apple ", with: "").uppercased()
         let badge = chip.isEmpty ? model : model + " · " + chip
         let title = L10n.text("section.system")
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let health = state.data.screen.sample == nil ? L10n.text("metric.loading") : state.data.strain.tier.label
-        let status = health + " · ↻ \(Int(AppModel.refreshInterval))s" + (version.map { " · v" + $0 } ?? "")
-        let elapsed = bootTime?.value ?? Motion.decode
-        let wordmark = String("AISTATS".enumerated().map { MotionMath.decode($0.element, letter: $0.offset + 1, elapsed: elapsed) })
+        let status = health + " · ↻ \(Int(AppModel.refreshInterval))s"
+        let elapsed = bootTime?.value ?? state.pinnedBoot ?? Motion.decode
+        let wordmark = String(Self.wordmark.enumerated().map { MotionMath.decode($0.element, letter: $0.offset + 1, elapsed: elapsed) })
         return Canvas { frame, out in
             let x = frame.x, y = frame.y, w = frame.width
             out.chamferRect(Rect2D(x: x, y: y, width: w, height: 42), cut: 12, fill: Ink.yellow.rgba)
@@ -232,30 +258,5 @@ struct SwiftalMainPanelView: SwiftalView {
         }
         .accessibility(identifier: "panel.warnings", label: ([L10n.text("fault.warning")] + messages).joined(separator: ", "),
                        role: .group)
-    }
-
-    private var footer: some SwiftalView {
-        let login = state.data.screen.launchAtLogin
-        return HStack(spacing: 8) {
-            control("settings.menu", "menuBarToggle", state.showMenuBarOptions ? "▴ " : "▾ ", actions.onToggleMenuBarOptions)
-            control("settings.login", "login", login.isEnabled ? "☑ " : "☐ ", {
-                actions.onSetLaunchAtLogin(!login.isEnabled)
-            }, enabled: !login.busy, checked: login.isEnabled)
-            Spacer()
-            control("action.quit", "quit", "", actions.onQuit)
-        }.frame(width: state.contentWidth, height: Float(S.buttonHeight))
-    }
-
-    private func control(_ key: String, _ id: String, _ prefix: String, _ action: @escaping @Sendable () -> Void,
-                         enabled: Bool = true, checked: Bool? = nil) -> some SwiftalView {
-        let title = L10n.text(key)
-        let ink: Ink = id == "quit" ? .danger : .cyan
-        return Text(prefix + title, lineLimit: 1).font(FontSpec(size: 11, weight: .semibold))
-            .foregroundColor(ink.rgba).padding(horizontal: 6, vertical: 6)
-            .background(Ink.surface.rgba).chamfer(5, border: state.focusedID == id ? Ink.focus.rgba : ink.rgba,
-                                                   borderWidth: state.focusedID == id ? 2 : 1)
-            .focusable(id: id, action: action).cursor(.pointingHand)
-            .accessibility(identifier: id, label: title, role: checked == nil ? .button : .checkBox,
-                           isSelected: checked ?? false, isEnabled: enabled)
     }
 }

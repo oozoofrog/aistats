@@ -1,3 +1,4 @@
+import Swiftal
 import AppKit
 import Combine
 import os
@@ -12,12 +13,12 @@ private func temporaryDirectory() throws -> URL {
 }
 
 @MainActor
-private func waitUntil(_ condition: () -> Bool) async throws {
+private func waitUntil(sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(3)
     while !condition(), ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(10))
     }
-    try #require(condition())
+    try #require(condition(), sourceLocation: sourceLocation)
 }
 
 @Test(KoreanUI()) @MainActor func firstExposureAppliesRegistrationResultsToHostRows() async throws {
@@ -31,7 +32,7 @@ private func waitUntil(_ condition: () -> Bool) async throws {
         return registrar.status($0)
     }, perform: { _, target in registrar.uninstall(target) })
     let model = AppModel(directory: directory, registration: operations)
-    let host = PanelHost(id: "window", model: model, clock: AnimationClock(time: { 0 }), theme: Theme()) { _, _ in }
+    let host = PanelHost(id: "window", model: model, theme: Theme()) { _, _ in }
     host.open(on: nil)
     host.attachExposedContent()
     defer { host.close() }
@@ -102,7 +103,7 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     let enumerated = OSAllocatedUnfairLock(initialState: false)
     weak var closingHost: PanelHost?
     var closeTraces = 0
-    let host = PanelHost(id: "window", model: model, clock: AnimationClock(time: { 0 }), theme: Theme(),
+    let host = PanelHost(id: "window", model: model, theme: Theme(),
                          traceClose: { _ in
                              closeTraces += 1
                              #expect(closingHost?.shown == true)
@@ -239,180 +240,114 @@ private func waitUntil(_ condition: () -> Bool) async throws {
     motion.pause(closing: true)
 }
 
-private func bitmap(width: Int = 64, height: Int = 16) throws -> CGContext {
-    try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-}
-
-@Test func chartDrawsTheSurvivingDotBeforeTheFirstEdgeAppears() throws {
-    let first = PlotPoint.settled([.init(id: 1, value: 50)])
-    let second = PlotPoint.settled([.init(id: 1, value: 50), .init(id: 2, value: 90)])
-    let context = try bitmap()
-    let frame = PlotFrame.transition(PlotTransition(from: first, to: second), 0)
-    Artwork.chart.draw(context, CGSize(width: 64, height: 16), frame: .plot(frame), options: DisplayOptions())
-    let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
-    let offset = 7 * context.bytesPerRow + 63 * 4
-    #expect(pixels[offset + 3] > 0)
-}
-
-@Test @MainActor func bootStartsAtFirstExposedDrawAfterDeferredMount() throws {
-    var time = 10.0
-    let motion = HostMotion(host: "window", clock: AnimationClock(time: { time }))
-    let data = PanelData(ScreenSnapshot())
-    let undrawn = Exposure()
-    motion.opened()
-    motion.expose(undrawn, data: data)
-    undrawn.invalidate()
-    motion.pause(closing: false)
-
-    let token = Exposure()
-    motion.expose(token, data: data)
-    defer {
-        token.invalidate()
-        motion.pause(closing: true)
+@Test @MainActor func nativeHostsSuspendAndResumeTheirOwnSurface() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = AppModel(directory: directory)
+    let popup = PanelHost(id: "popover", model: model, theme: Theme(), confirm: { _, _ in })
+    let standalone = PanelHost(id: "window", model: model, theme: Theme(), confirm: { _, _ in })
+    let popover = NSPopover()
+    popover.contentViewController = popup.controller
+    let window = NSWindow(contentViewController: standalone.controller)
+    standalone.window = window
+    for host in [popup, standalone] {
+        host.open(on: nil)
+        host.attachExposedContent()
     }
-    let cell = try #require(motion.cells[.boot])
-    time += 1
-    motion.tick(time)
-    #expect(cell.frame.elapsed == 0)
-    #expect(motion.nextDeadline(at: time) == nil)
-
-    let surface = FrameSurface.Surface(frame: CGRect(x: 0, y: 0, width: 64, height: 16))
-    surface.configure(FrameSurface(cell: cell, artwork: .bootScan(.left),
-                                   decoration: DecorationContext(host: "window", exposure: token), options: .init()))
-    time += 1
-    motion.tick(time)
-    let previous = NSGraphicsContext.current
-    NSGraphicsContext.current = NSGraphicsContext(cgContext: try bitmap(), flipped: true)
-    defer { NSGraphicsContext.current = previous }
-    surface.draw(surface.bounds)
-    #expect(cell.lastDrawn?.elapsed == 0)
-    #expect(motion.nextDeadline(at: time) == time + 1 / Motion.oneShotFPS)
-    motion.tick(time + 0.1)
-    #expect(abs((cell.frame.elapsed ?? -1) - 0.1) < 0.000_001)
-    motion.tick(time + Motion.boot + 0.001)
-    #expect(cell.frame == .none)
+    defer { popup.close(); standalone.close() }
+    let a = try #require(popup.swiftalHostView)
+    let b = try #require(standalone.swiftalHostView)
+    #expect(a !== b && a.metalView.renderer.context === b.metalView.renderer.context)
+    #expect(window.contentView === standalone.controller.view)
+    #expect(popover.contentViewController?.view.subviews.first === a)
+    popup.setApplicationHidden(true)
+    #expect(a.animationSuspended && !b.animationSuspended)
+    standalone.setMinimizing(true)
+    #expect(b.animationSuspended && standalone.appliedData == nil)
+    popup.setApplicationHidden(false)
+    standalone.setMinimizing(false)
+    for host in [popup, standalone] { host.attachExposedContent() }
+    #expect(popup.swiftalHostView === a && standalone.swiftalHostView === b)
+    #expect(!a.animationSuspended && !b.animationSuspended)
+    popup.close()
+    #expect(a.animationSuspended && !b.animationSuspended)
 }
 
-@Test @MainActor func hazardHoldsInitialAndResumedPhasesUntilDraw() throws {
-    var time = 10.0
-    let motion = HostMotion(host: "window", clock: AnimationClock(time: { time }))
-    let token = Exposure()
-    motion.expose(token, data: PanelData(try PanelFixtures.screen()))
-    motion.tick(time)
-    time += 0.02
-    var warning = try PanelFixtures.screen(warning: true)
-    warning.warningGeneration = 1
-    motion.update(PanelData(warning))
-    let cell = try #require(motion.cells[.hazard])
-    time += 0.2
-    motion.tick(time)
-    #expect(cell.frame == .phase(0))
-
-    let surface = FrameSurface.Surface(frame: CGRect(x: 0, y: 0, width: 64, height: 4))
-    surface.configure(FrameSurface(cell: cell, artwork: .hazard,
-                                   decoration: DecorationContext(host: "window", exposure: token), options: .init()))
-    time += 0.2
-    motion.tick(time)
-    let previous = NSGraphicsContext.current
-    NSGraphicsContext.current = NSGraphicsContext(cgContext: try bitmap(), flipped: true)
-    defer { NSGraphicsContext.current = previous }
-    var draws = 0
-    var pendingPaint = false
-    let frames = cell.$frame.sink { _ in pendingPaint = true }
-    defer { frames.cancel() }
-    func drawIfNeeded() {
-        guard pendingPaint else { return }
-        surface.draw(surface.bounds)
-        pendingPaint = false
-        draws += 1
-    }
-    drawIfNeeded()
-    #expect(draws == 1)
-    #expect(cell.lastDrawn == .phase(0))
-    motion.tick(time + 0.5 / Motion.loopFPS)
-    drawIfNeeded()
-    #expect(draws == 1)
-    time += 1 / Motion.loopFPS
-    motion.tick(time)
-    drawIfNeeded()
-    #expect(draws == 2)
-    let phase = try #require(cell.lastDrawn?.phase)
-    #expect(phase > 0)
-    time += 0.2
-    motion.tick(time)
-    #expect(cell.frame.phase != phase)
-    token.invalidate()
-    motion.pause(closing: false)
-
-    let restored = Exposure()
-    motion.expose(restored, data: PanelData(warning))
-    let resumed = try #require(motion.cells[.hazard])
-    time += 0.2
-    motion.tick(time)
-    surface.configure(FrameSurface(cell: resumed, artwork: .hazard,
-                                   decoration: DecorationContext(host: "window", exposure: restored), options: .init()))
-    surface.draw(surface.bounds)
-    #expect(resumed.lastDrawn == .phase(phase))
-    motion.tick(time + 1 / Motion.loopFPS)
-    #expect((resumed.frame.phase ?? 0) > phase)
-    restored.invalidate()
-    motion.pause(closing: true)
+@Test @MainActor func registrationFocusRestoresOnlyForCurrentPresentation() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let model = AppModel(directory: directory)
+    let panel = PanelHost(id: "window", model: model, theme: Theme(), confirm: { _, _ in })
+    panel.open(on: nil)
+    let original = panel.presentation
+    panel.close()
+    panel.open(on: nil)
+    panel.attachExposedContent()
+    defer { panel.close() }
+    let host = try #require(panel.swiftalHostView)
+    await host.engine.waitUntilIdle()
+    panel.restoreFocus(.agent(.codex), presentation: original)
+    #expect(panel.appliedFocusRequest == nil)
+    panel.restoreFocus(.agent(.codex), presentation: panel.presentation)
+    try await waitUntil { host.focusedID == PanelFocus.restored(.agent(.codex), in: model.screen)?.id }
+    let scene = try #require(host.engine.latestScene)
+    let node = try #require(scene.accessibilityNodes.first { $0.focusID == host.focusedID })
+    #expect(node.frame.minY - host.scrollOffsetY >= scene.scrollViewport.minY)
+    #expect(node.frame.maxY - host.scrollOffsetY <= scene.scrollViewport.maxY)
 }
 
-@Test @MainActor func sharedGridDrawsItsSeedOnALateSecondLayer() throws {
-    var time = 10.0
-    let motion = HostMotion(host: "window", clock: AnimationClock(time: { time }))
-    let token = Exposure()
-    motion.expose(token, data: PanelData(ScreenSnapshot()))
-    defer {
-        token.invalidate()
-        motion.pause(closing: true)
+@Test @MainActor func exposedHostStreamsHistoryAndRestoresConfirmationFocus() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var screen = try PanelFixtures.processScreen()
+    let sample = try #require(screen.sample)
+    let environment = RegistrationEnvironment(home: directory, variables: [:], cliSearchPaths: [], appSearchPaths: [])
+    let registrar = AgentRegistrar(binaryPath: "/fixtures/aistats", environment: environment)
+    let model = AppModel(directory: directory, registration: .init(registrar),
+                         lanes: .init(fast: { sample }, processes: { _ in .init() }))
+    var confirmed: AgentTarget?
+    let panel = PanelHost(id: "popover", model: model, theme: Theme(),
+                          confirm: { host, target in
+                              confirmed = target
+                              host.restoreFocus(.agent(target), presentation: host.presentation)
+                          })
+    // Feed only the two chart snapshots under measurement. The live sampling lanes
+    // can independently publish registration, login and process changes.
+    let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
+    panel.open(on: nil)
+    panel.crt.snapOpen()
+    panel.attachExposedContent(from: source.eraseToAnyPublisher())
+    defer { panel.close() }
+    let host = try #require(panel.swiftalHostView)
+    await host.engine.waitUntilIdle()
+    let passes = host.engine.layoutPassCount
+    let scene = try #require(host.engine.latestScene)
+    let slot = try #require(scene.primitives.first { $0.kind == .sparklineSlot })
+    func pixels() throws -> Data {
+        let image = try host.metalView.renderer.renderOffscreen(scene: scene, animationClock: 1)
+        return try #require(image.dataProvider?.data) as Data
     }
-    let cell = try #require(motion.cells[.grid])
-    let rect = CGRect(x: 0, y: 0, width: 64, height: 16)
-    let decoration = DecorationContext(host: "window", exposure: token)
-    let previous = NSGraphicsContext.current
-    defer { NSGraphicsContext.current = previous }
+    let original = try pixels()
+    let before = SwiftalPanelState(data: PanelData(screen), size: panel.size)
+    screen.revision += 1
+    screen.cpuHistory = screen.gpuHistory
+    #expect(SwiftalPanelState(data: PanelData(screen), size: panel.size) == before)
+    source.send(screen)
+    await host.engine.waitUntilIdle()
+    #expect(host.engine.layoutPassCount == passes)
+    #expect(host.engine.latestScene?.primitives.first { $0.kind == .sparklineSlot }?.streamID == slot.streamID)
+    #expect(try pixels() != original)
 
-    func draw(_ side: GutterSide) throws -> Data {
-        let surface = FrameSurface.Surface(frame: rect)
-        surface.configure(FrameSurface(cell: cell, artwork: .grid(side), decoration: decoration, options: .init()))
-        let context = try bitmap()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        surface.draw(rect)
-        let pixels = try #require(context.data)
-        return Data(bytes: pixels, count: context.bytesPerRow * context.height)
-    }
-
-    let initial = try draw(.left)
-    time += Motion.grid / 2
-    motion.tick(time)
-    #expect(cell.frame == .phase(0.5))
-    #expect(try draw(.right) == initial)
-}
-
-@Test @MainActor func ambientTickOnlyChangesTheEligibleFrameCells() throws {
-    let motion = HostMotion(host: "window", clock: AnimationClock(time: { 10 }))
-    let token = Exposure()
-    let data = PanelData(try PanelFixtures.screen())
-    motion.expose(token, data: data)
-    let decoration = DecorationContext(host: "window", exposure: token)
-    let content = PanelContent(data: data, theme: Theme(), size: CGSize(width: S.panelWidth, height: S.panelHeight),
-                               decoration: decoration, cells: motion.cells, perform: { _, _ in },
-                               refreshRegistrations: {}, confirm: { _ in })
-    var panelChanges = 0
-    let panel = content.objectWillChange.sink { _ in panelChanges += 1 }
-    let chart = try #require(content.cells[.chartChange])
-    let originalChart = chart.frame
-    let scan = try #require(content.cells[.chartScan])
-    scan.recordDraw(scan.frame)
-
-    motion.tick(10.11)
-    #expect(scan.frame.phase ?? 0 > 0)
-    #expect(chart.frame == originalChart)
-    #expect(panelChanges == 0)
-    panel.cancel()
-    token.invalidate()
-    motion.pause(closing: true)
+    let replace = PanelFocus.action(.claudeDesktop, L10n.text("agent.replace")).id
+    host.setFocus(id: replace)
+    #expect(host.engine.activateFocus())
+    host.setFocus(id: nil)
+    try await waitUntil { confirmed == .claudeDesktop && host.focusedID == replace }
+    screen.registrations[.claudeDesktop]?.operation = L10n.text("agent.replacing")
+    source.send(screen)
+    panel.restoreFocus(.agent(.claudeDesktop), presentation: panel.presentation)
+    try await waitUntil { host.focusedID == PanelFocus.row(.claudeDesktop).id }
+    let orphan = try #require(screen.orphans?.processes.last)
+    panel.restoreFocus(.orphan(orphan.pid, orphan.startToken), presentation: panel.presentation)
+    try await waitUntil { host.focusedID == orphan.terminationFocusID }
 }

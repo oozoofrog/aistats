@@ -246,7 +246,7 @@ enum PanelFixtures {
             "processes-narrow-orphans": .init(tab: .orphan),
         ]
         let offsets: [String: CGFloat] = [
-            "narrow-actions": 540,
+            "narrow-actions": 800,
             "processes-scan": processOffset, "processes-trace": processOffset,
             "processes-orphans": processOffset, "processes-narrow-accessible": processOffset,
             "processes-narrow-orphans": processOffset,
@@ -287,28 +287,6 @@ enum PanelFixtures {
                 snapshot.overlayOptions.isEnabled = true
             }
             let data = PanelData(snapshot)
-            let exposure = Exposure()
-            let clock = AnimationClock(time: { 0 })
-            let host = HostMotion(host: "fixture", clock: clock)
-            host.settings(fixture.options)
-            if fixture.frame != nil { host.opened() }
-            host.expose(exposure, data: data)
-            if let time = fixture.frame {
-                // Timed snapshots advance from a simulated first draw at fixture time zero.
-                for cell in host.cells.values { cell.recordDraw(cell.frame) }
-                if time >= 4 { host.tick(3.94) }
-                host.tick(time)
-            }
-            if fixture.name == "warning" || fixture.name == "cyberpsychosis" {
-                // The seeded loop starts at phase 0; pin a mid-period frame with visible arcs.
-                host.cells[.spark]?.set(.phase(sparkPhase))
-            }
-            let spy = RegistrationSpy()
-            let content = PanelContent(data: data, theme: Theme(options: fixture.options),
-                                       size: CGSize(width: width, height: S.panelHeight),
-                                       decoration: DecorationContext(host: "fixture", exposure: exposure, usesCanvas: true), cells: host.cells,
-                                       perform: spy.perform, refreshRegistrations: spy.refresh, confirm: spy.confirm)
-            let offset = offsets[fixture.name] ?? 0
             let phase: CRTPhase
             switch fixture.name {
             case "crt-on-mid": phase = .turningOn(progress: 0.42)
@@ -328,24 +306,37 @@ enum PanelFixtures {
             let effect: CRTScreenEffect = snapshot.crtEffectEnabled ? .screen(
                 glitch: CRTMath.launchGlitch(progress: progress), time: Float(progress * CRTMath.launchDuration),
                 options: fixture.options) : .off
-            let renderer = ImageRenderer(content: CRTStageView(frame: CRTMath.frame(for: phase), screenEffect: effect) {
-                PanelView(content: content, fixtureScrollOffset: offset,
-                          initialSelectedMetric: selected,
-                          showMenuBarOptions: expanded, processPin: pins[fixture.name] ?? .init(tab: .scan))
+            var state = SwiftalPanelState(data: data, theme: Theme(options: fixture.options),
+                                          size: CGSize(width: width, height: S.panelHeight), selectedMetric: selected,
+                                          showMenuBarOptions: expanded, pinnedBoot: fixture.frame, pinnedPhase: sparkPhase)
+            if let pin = pins[fixture.name] {
+                state.processState.tab = pin.tab
+                state.processState.metric = pin.metric
+                state.processState.alerts = pin.alerts ?? false
+                if let pid = pin.tracePid {
+                    state.processState.reveal(pid, token: snapshot.tree?.nodes[pid]?.startToken, in: snapshot.tree)
+                }
             }
-                .environment(\.locale, L10n.locale))
-            renderer.scale = 2
-            guard let image = renderer.cgImage,
-                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            if let time = fixture.frame { state.pinnedPhase = time.truncatingRemainder(dividingBy: Motion.chart) / Motion.chart }
+            let offset = expanded ? Float.greatestFiniteMagnitude : Float(offsets[fixture.name] ?? 0)
+            let image = try renderPanel(state, phase: phase, effect: effect, offset: offset)
+            guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
                 throw CocoaError(.fileWriteUnknown)
             }
             let file = directory.appendingPathComponent(fixture.name + suffix + ".png")
             try png.write(to: file, options: .atomic)
             print(file.path)
-            precondition(spy.calls == 0)
-            exposure.invalidate()
-            host.pause(closing: true)
         }
+    }
+
+    static func renderPanel(_ state: SwiftalPanelState, phase: CRTPhase = .on, effect: CRTScreenEffect = .off,
+                            offset: Float = 0) throws -> CGImage {
+        let streams = SwiftalPanelChartStreams(state.data.screen)
+        let root = SwiftalMainPanelView(state: state, streams: streams)
+        return try SwiftalSnapshot.render(root: root, viewport: .init(width: Float(state.size.width), height: Float(state.size.height)),
+                                          clearColor: Ink.ground.rgba, streams: [streams.cpu, streams.gpu],
+                                          crtEnvelope: CRTMath.frame(for: phase).envelope, screenEffect: effect,
+                                          scrollOffsetY: offset).image
     }
 
     @MainActor
@@ -539,23 +530,9 @@ enum PanelFixtures {
         // 167..182: Cascade 3 (+MEM), 183..198: Cascade 4 (+DISK),
         // 199..220: Cascade 5 (+NET all 5 sparking),
         // 221..232: CRT off, 233..239: dark
-        struct DemoScene {
-            let host: HostMotion
-            let view: AnyView
-        }
-
-        func makeScene(_ snapshot: ScreenSnapshot, metric: MetricID) -> DemoScene {
-            let data = PanelData(snapshot)
-            let exposure = Exposure()
-            let host = HostMotion(host: "demo", clock: AnimationClock(time: { 0 }))
-            host.expose(exposure, data: data)
-            let content = PanelContent(data: data, theme: Theme(), size: CGSize(width: S.panelWidth, height: S.panelHeight),
-                                       decoration: DecorationContext(host: "demo", exposure: exposure, usesCanvas: true),
-                                       cells: host.cells, perform: { _, _ in }, refreshRegistrations: {}, confirm: { _ in })
-            let view = AnyView(PanelView(content: content, fixtureScrollOffset: 0, initialSelectedMetric: metric,
-                                         processPin: .init(tab: .scan))
-                .environment(\.locale, L10n.locale))
-            return DemoScene(host: host, view: view)
+        func makeScene(_ snapshot: ScreenSnapshot, metric: MetricID) -> SwiftalPanelState {
+            SwiftalPanelState(data: PanelData(snapshot), size: CGSize(width: S.panelWidth, height: S.panelHeight),
+                              selectedMetric: metric)
         }
 
         let baseSpecs: [(form: MacFormFactor, chip: String, id: String, metric: MetricID, battery: Bool)] = [
@@ -564,7 +541,7 @@ enum PanelFixtures {
             (.macBookPro, "Apple M4 Pro", "Mac16,7", .cpu, true),
             (.macStudio, "Apple M4 Max", "Mac16,9", .gpu, false),
         ]
-        var scenes: [DemoScene] = try baseSpecs.map { spec in
+        var scenes: [SwiftalPanelState] = try baseSpecs.map { spec in
             var snap = try screen(formFactor: spec.form, chipName: spec.chip, modelIdentifier: spec.id)
             if !spec.battery { snap.sample?.battery = nil }
             return makeScene(snap, metric: spec.metric)
@@ -627,7 +604,7 @@ enum PanelFixtures {
             }
             if sceneIndex >= 4 {
                 let sparkPhase = (Double(i - 135) / 24.0).truncatingRemainder(dividingBy: 1.0)
-                scenes[sceneIndex].host.cells[.spark]?.set(.phase(sparkPhase))
+                scenes[sceneIndex].pinnedPhase = sparkPhase
             }
             let t = Float(i) / 30.0
             let glitch: Float
@@ -641,11 +618,8 @@ enum PanelFixtures {
                 glitch = 0
             }
             let screenEffect = CRTScreenEffect.screen(glitch: glitch, time: t, options: .init())
-            let renderer = ImageRenderer(content: CRTStageView(frame: CRTMath.frame(for: phase),
-                                                               screenEffect: screenEffect) { scenes[sceneIndex].view })
-            renderer.scale = 2
-            guard let cg = renderer.cgImage,
-                  let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
+            let cg = try renderPanel(scenes[sceneIndex], phase: phase, effect: screenEffect)
+            guard let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
                 throw CocoaError(.fileWriteUnknown)
             }
             let name = String(format: "frame_%04d.png", i)
@@ -653,17 +627,21 @@ enum PanelFixtures {
         }
     }
 
-    private final class RegistrationSpy {
-        private(set) var calls = 0
-        func perform(_ action: AppModel.Action, _ target: AgentTarget) { calls += 1 }
-        func refresh() { calls += 1 }
-        func confirm(_ target: AgentTarget) { calls += 1 }
-    }
 }
 
 // Count actual AppKit layout calls, independently of the 2x image renders.
 @MainActor
-private final class BenchmarkHostingView: NSHostingView<CRTStage<OverlayHUDView>> {
+private struct OverlayBenchmarkStage: View {
+    @ObservedObject var controller: CRTController
+    let hud: OverlayHUDView
+
+    var body: some View {
+        CRTStageView(frame: controller.frame, backdrop: nil) { hud }
+    }
+}
+
+@MainActor
+private final class BenchmarkHostingView: NSHostingView<OverlayBenchmarkStage> {
     private(set) var passes = 0
     override func layout() {
         passes += 1
@@ -696,11 +674,10 @@ extension PanelFixtures {
         let metal = try SwiftalHostView(clearColor: .clear, context: SwiftalMetalContext.shared()) { SwiftalOverlayHUDView(state: signal.value) }
         enum BenchmarkError: Error { case invalidLayout(Int), emptyMetalFrame, invalidSwiftUIImage }
         let controller = CRTController(now: { 0 })
-        func stage(_ state: SwiftalOverlayState) -> CRTStage<OverlayHUDView> {
-            CRTStage(controller: controller, backdrop: nil) {
-                OverlayHUDView(presentation: state.presentation, theme: state.theme,
-                               isUnlocked: false, fixtureBackdrop: false, onLock: {})
-            }
+        func stage(_ state: SwiftalOverlayState) -> OverlayBenchmarkStage {
+            let hud = OverlayHUDView(presentation: state.presentation, theme: state.theme,
+                                     isUnlocked: false, fixtureBackdrop: false, onLock: {})
+            return OverlayBenchmarkStage(controller: controller, hud: hud)
         }
         let host = BenchmarkHostingView(rootView: stage(states[0]))
         host.sizingOptions = []
@@ -807,5 +784,327 @@ extension PanelFixtures {
         let gpuTimeStr = String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), gpuTime / 60)
         print("| GPU-Motion | Swiftal | 60 | 0.0000 | 0.0000 | \(gpuEncodeStr) | \(gpuTimeStr) | \(gpuPasses) |")
         print("Swiftal observability: \(gpuDelta.summary)")
+    }
+}
+
+// Used only by the SwiftUI overlay comparison fixtures and benchmark.
+extension OverlayHUDView {
+    struct MacSchematicCanvas: View {
+        let layout: MacAnatomyLayout
+        let readings: CutawayReadings
+        let selection: MetricID?
+        var miniature: Bool = false
+        let options: DisplayOptions
+
+        var body: some View {
+            Canvas { context, size in
+                let board = layout.board(in: size)
+                let transform = layout.transform(in: size)
+                chassis(&context, board)
+                if readings.swapActive { swapBus(&context, transform) }
+                for fan in layout.fans { blower(&context, fan.applying(transform)) }
+                for id in MetricID.allCases {
+                    guard let metric = readings.components[id], let bank = layout.components[id] else { continue }
+                    for (index, rect) in bank.enumerated() {
+                        package(&context, rect.applying(transform), id, metric, stencil: index == 0)
+                    }
+                }
+                guard !miniature else { return }
+                for id in MetricID.left + MetricID.right {
+                    guard let metric = readings.components[id] else { continue }
+                    var points = layout.leader(id, in: size)
+                    // A critical component shorts its trace: the kink is static, its spark node animates.
+                    if readings.faults[id] == .critical, let kinked = SparkGeometry.kink(points) { points = kinked.points }
+                    leader(&context, points, ink: id.ink(metric, readings.faults[id] ?? .none), active: selection == id)
+                }
+            }
+        }
+
+        private func chassis(_ context: inout GraphicsContext, _ board: CGRect) {
+            let edge = options.increaseContrast ? Ink.text.color : Ink.blue.color
+            let wire = edge.opacity(0.52)
+            let radius: CGFloat = [.macMini, .macStudio].contains(layout.factor) ? board.width * 0.15 : 4
+            let shell = Path(roundedRect: board, cornerRadius: radius)
+            context.fill(shell, with: .color(Ink.surface.color.opacity(miniature && options.gutterEffects ? 0.52 : 1)))
+            context.stroke(shell, with: .color(edge), lineWidth: options.increaseContrast ? 2 : 1)
+            context.stroke(Path(roundedRect: board.insetBy(dx: 3, dy: 3), cornerRadius: max(1, radius - 2)),
+                           with: .color(wire), lineWidth: 0.6)
+            func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+                CGRect(x: board.minX + x * board.width, y: board.minY + y * board.height,
+                       width: w * board.width, height: h * board.height)
+            }
+            var traces = Path()
+            for i in 0..<5 {
+                let d = CGFloat(i) * 0.025
+                traces.move(to: rect(0.09 + d, 0.17, 0, 0).origin)
+                traces.addLine(to: rect(0.09 + d, 0.38 - d, 0, 0).origin)
+                traces.addLine(to: rect(0.42 + d, 0.71 - d, 0, 0).origin)
+                traces.addLine(to: rect(0.88, 0.71 - d, 0, 0).origin)
+                traces.addRect(rect(0.78, 0.09 + d, 0.09, 0.01))
+            }
+            for x in [0.08, 0.92] {
+                for y in [0.08, 0.92] {
+                    traces.addEllipse(in: rect(x, y, 0, 0).insetBy(dx: -1.5, dy: -1.5))
+                }
+            }
+            context.stroke(traces, with: .color(wire), lineWidth: 0.65)
+            switch layout.factor {
+            case .macBookAir, .macBookPro:
+                context.fill(Path(rect(0.15, -0.04, 0.7, 0.04)), with: .color(edge))
+                if layout.factor == .macBookAir {
+                    context.fill(Path(rect(0.18, 0.06, 0.75, 0.30)), with: .color(Ink.track.color))
+                } else {
+                    let pipe = Path(roundedRect: rect(0.13, 0.07, 0.74, 0.18), cornerRadius: 5)
+                    context.stroke(pipe, with: .color(Ink.amber.color), lineWidth: 2)
+                }
+            case .iMac:
+                let display = Path(rect(0.04, 0.04, 0.92, 0.49))
+                context.fill(display, with: .color(Ink.ground.color))
+                context.stroke(display, with: .color(wire))
+                context.stroke(Path(rect(0.4, 1, 0.2, 0.12)), with: .color(edge))
+                context.fill(Path(rect(0.32, 1.12, 0.36, 0.02)), with: .color(edge))
+            case .macPro:
+                for x in [0.09, 0.76] {
+                    context.stroke(Path(rect(x, -0.05, 0.15, 0.05)), with: .color(edge), lineWidth: 2)
+                    context.fill(Path(rect(x, 1, 0.15, 0.04)), with: .color(edge))
+                }
+                for index in 0..<5 {
+                    context.stroke(Path(rect(0.43, 0.56 + CGFloat(index) * 0.045, 0.42, 0.02)), with: .color(wire))
+                }
+            default: break
+            }
+            let soc = layout.components[.cpu]![0].union(layout.components[.gpu]![0])
+            let frame = rect(soc.minX, soc.minY, soc.width, soc.height).insetBy(dx: -1.5, dy: -1.5)
+            context.stroke(Path(frame), with: .color(Ink.text.color.opacity(0.8)), lineWidth: 0.6)
+        }
+
+        private func swapBus(_ context: inout GraphicsContext, _ transform: CGAffineTransform) {
+            let mem = layout.components[.memory]![0].applying(transform)
+            let disk = layout.components[.disk]![0].applying(transform)
+            let start = CGPoint(x: mem.midX, y: mem.midY)
+            let end = CGPoint(x: disk.midX, y: disk.midY)
+            let bend = disk.minY > mem.maxY ? max(mem.maxY + 3, disk.minY - 4) : min(mem.minY, disk.minY) - 4
+            var bus = Path()
+            bus.addLines([start, CGPoint(x: start.x, y: bend), CGPoint(x: end.x, y: bend), end])
+            let light = GraphicsContext.Shading.linearGradient(Gradient(colors: [Ink.magenta.color, Ink.amber.color]),
+                                                               startPoint: start, endPoint: end)
+            if options.gutterEffects {
+                var glow = context
+                glow.addFilter(.blur(radius: 2))
+                glow.stroke(bus, with: light, lineWidth: 5)
+            }
+            context.stroke(bus, with: light, lineWidth: 2)
+        }
+
+        private func blower(_ context: inout GraphicsContext, _ box: CGRect) {
+            var fan = context
+            fan.translateBy(x: box.midX, y: box.midY)
+            let r = min(box.width, box.height) / 2
+            func ring(_ radius: CGFloat) -> Path {
+                Path(ellipseIn: CGRect(x: -radius, y: -radius, width: radius * 2, height: radius * 2))
+            }
+            fan.fill(ring(r), with: .color(Ink.ground.color))
+            let speed = readings.fanFraction ?? 0
+            let heat: Ink
+            switch readings.thermalState {
+            case "critical": heat = .danger
+            case "serious", "fair": heat = .amber
+            default: heat = .cyan
+            }
+            let light = Ink.muted.rgb.toward(heat.rgb, by: 0.3 + speed * 0.7).color
+            if speed > 0 && options.gutterEffects {
+                fan.addFilter(.shadow(color: heat.color.opacity(speed), radius: 2))
+            }
+            fan.stroke(ring(r), with: .color(light), lineWidth: 1 + speed * 1.5)
+            fan.stroke(ring(r * 0.82), with: .color(light.opacity(0.6)))
+            fan.stroke(ring(r * 0.22), with: .color(Ink.cyan.color))
+            var vane = Path()
+            vane.move(to: CGPoint(x: r * 0.28, y: 0))
+            vane.addQuadCurve(to: CGPoint(x: r * 0.74, y: r * 0.42),
+                              control: CGPoint(x: r * 0.68, y: 0))
+            fan.rotate(by: .degrees(Double(readings.bladeStep) * 3))
+            for _ in 0..<19 {
+                fan.stroke(vane, with: .color(light), lineWidth: miniature ? 1.3 : 0.85)
+                fan.rotate(by: .degrees(360 / 19))
+            }
+        }
+
+        private func package(_ context: inout GraphicsContext, _ rect: CGRect, _ id: MetricID,
+                             _ metric: MetricDisplay, stencil: Bool) {
+            let active = id == selection
+            let fault = readings.faults[id] ?? .none
+            let ink = id.ink(metric, fault).color
+            let outline = options.increaseContrast && metric.available && fault != .critical ? Ink.text.color : ink
+            let shape = Path(roundedRect: rect, cornerRadius: 1)
+            let level = max(0, min(1, metric.fraction ?? 0))
+            context.fill(shape, with: .color(Ink.ground.color))
+            let busy = id == .disk && readings.diskThroughputActive
+            if (active || busy || (miniature && level > 0)) && options.gutterEffects {
+                var glow = context
+                glow.addFilter(.blur(radius: 3))
+                glow.stroke(shape, with: .color(ink), lineWidth: 3)
+            }
+            context.fill(shape, with: .color(ink.opacity(0.09 + level * (miniature ? 0.48 : 0.21))))
+            context.stroke(shape, with: .color(outline),
+                           style: StrokeStyle(lineWidth: active || options.increaseContrast || miniature || fault == .critical ? 2 : 1,
+                                              dash: metric.available ? [] : [2, 2]))
+            if active {
+                var ticks = Path()
+                for x: CGFloat in [-1, 1] {
+                    for y: CGFloat in [-1, 1] {
+                        let p = CGPoint(x: rect.midX + x * (rect.width / 2 + 2), y: rect.midY + y * (rect.height / 2 + 2))
+                        ticks.move(to: CGPoint(x: p.x - x * 3, y: p.y))
+                        ticks.addLine(to: p)
+                        ticks.addLine(to: CGPoint(x: p.x, y: p.y - y * 3))
+                    }
+                }
+                context.stroke(ticks, with: .color(Ink.text.color), lineWidth: 1.3)
+            }
+            guard stencil else {
+                let cap = CGRect(x: rect.minX + 2, y: rect.minY + 2, width: max(1, rect.width - 4), height: 2)
+                context.fill(Path(cap), with: .color(ink.opacity(0.65)))
+                return
+            }
+            switch id {
+            case .cpu:
+                if let p = readings.pCorePercent, let e = readings.eCorePercent {
+                    let split = rect.divided(atDistance: rect.width * 0.58, from: .minXEdge)
+                    for (box, value, tag, color) in [(split.slice, p, "P", ink), (split.remainder, e, "E", Ink.cyan.color)] {
+                        let die = box.insetBy(dx: 0.8, dy: 0.8)
+                        context.fill(Path(die), with: .color(Ink.ground.color))
+                        let intensity = 0.2 + min(1, value / 100) * 0.65
+                        context.fill(Path(die), with: .color(color.opacity(intensity)))
+                        stencilText(&context, tag, die, dark: value >= 60 && options.gutterEffects)
+                    }
+                } else {
+                    stencilText(&context, "CPU", rect)
+                }
+            case .gpu:
+                let (ane, gpu) = rect.divided(atDistance: rect.width * 0.36, from: .maxXEdge)
+                let block = Path(ane.insetBy(dx: 0.7, dy: 0.7))
+                var neural = context
+                if readings.aneActive && options.gutterEffects {
+                    neural.addFilter(.shadow(color: Ink.magenta.color, radius: 3))
+                }
+                neural.fill(block, with: .color(readings.aneActive ? Ink.magenta.color : Ink.track.color))
+                neural.stroke(block, with: .color(readings.aneActive ? .white : Ink.muted.color), lineWidth: 0.8)
+                stencilText(&context, "ANE", ane, dark: readings.aneActive)
+                stencilText(&context, "GPU", gpu)
+            case .network:
+                let horizontal = rect.width > rect.height
+                let count = min(6, max(1, Int(max(rect.width, rect.height) / 5)))
+                var leds = context
+                if options.gutterEffects { leds.addFilter(.shadow(color: ink, radius: 1.5)) }
+                for i in 0..<count {
+                    let t = (CGFloat(i) + 0.5) / CGFloat(count)
+                    let point = CGPoint(x: horizontal ? rect.minX + t * rect.width : rect.midX,
+                                        y: horizontal ? rect.midY : rect.minY + t * rect.height)
+                    let dot = CGRect(origin: point, size: .zero).insetBy(dx: -1.6, dy: -1.6)
+                    leds.fill(Path(ellipseIn: dot), with: .color(i < readings.activePorts ? ink : Ink.track.color))
+                }
+            case .disk: stencilText(&context, "SSD", rect)
+            case .memory: stencilText(&context, "MEM", rect)
+            case .battery: stencilText(&context, readings.hasBattery ? "BAT" : "PWR", rect)
+            }
+        }
+
+        private func stencilText(_ context: inout GraphicsContext, _ tag: String, _ rect: CGRect, dark: Bool = false) {
+            guard !miniature else { return }
+            var lettering = context
+            lettering.translateBy(x: rect.midX, y: rect.midY)
+            if tag.count > 1 && rect.height > rect.width { lettering.rotate(by: .degrees(-90)) }
+            let size = min(7, min(rect.width, rect.height) - 1, (max(rect.width, rect.height) - 1) / (0.64 * CGFloat(tag.count)))
+            guard size >= 4.5 else { return }
+            let text = Text(verbatim: tag).font(.system(size: size, weight: .bold, design: .monospaced))
+                .foregroundColor(dark ? Ink.ground.color : Ink.text.color)
+            lettering.draw(text, at: .zero)
+        }
+
+        private func leader(_ context: inout GraphicsContext, _ points: [CGPoint], ink: Ink, active: Bool) {
+            guard let end = points.last else { return }
+            var path = Path()
+            path.addLines(points)
+            context.stroke(path, with: .color(Ink.ground.color), lineWidth: 3)
+            context.stroke(path, with: .color(ink.color), lineWidth: active ? 2 : 1)
+            let dot = Path(ellipseIn: CGRect(origin: end, size: .zero).insetBy(dx: -2, dy: -2))
+            context.fill(dot, with: .color(ink.color))
+            context.stroke(dot, with: .color(Ink.ground.color))
+        }
+    }
+
+    /// Electric arcs, hot particles, chromatic ghosts and short-circuit nodes over stressed components.
+    struct SparkCanvas: View {
+        let layout: MacAnatomyLayout
+        let readings: CutawayReadings
+        var miniature: Bool = false
+        let phase: Double
+        let options: DisplayOptions
+
+        var body: some View {
+            Canvas { context, size in
+                let transform = layout.transform(in: size)
+                let step = SparkGeometry.step(phase)
+                for id in MetricID.allCases {
+                    guard let fault = readings.faults[id], let bank = layout.components[id] else { continue }
+                    for (index, unit) in bank.enumerated() {
+                        let rect = unit.applying(transform)
+                        if !options.reduceMotion, !options.increaseContrast {
+                            let offset = FX.chromaticOffset * ((step + index) % 2 == 0 ? 1 : -1)
+                            let outline = Path(roundedRect: rect, cornerRadius: 1)
+                            context.stroke(outline.offsetBy(dx: offset, dy: 0), with: .color(Ink.cyan.color.opacity(0.6)), lineWidth: 0.8)
+                            context.stroke(outline.offsetBy(dx: -offset, dy: 0), with: .color(Ink.danger.color.opacity(0.6)), lineWidth: 0.8)
+                        }
+                        let sparks = SparkGeometry(rect: rect, fault: fault, phase: phase, seed: id.seed * 16 + index)
+                        for (k, arc) in sparks.arcs.enumerated() { bolt(&context, arc, fault: fault, index: k) }
+                        for (j, dash) in sparks.dashes.enumerated() {
+                            var path = Path()
+                            path.move(to: dash.from)
+                            path.addLine(to: dash.to)
+                            let ink: Ink = options.increaseContrast ? .text
+                                : fault == .warning ? .yellow : [Ink.text, .danger, .cyan][j % 3]
+                            context.stroke(path, with: .color(ink.color), lineWidth: FX.sparkDash)
+                        }
+                    }
+                    if !miniature, fault == .critical, let kink = SparkGeometry.kink(layout.leader(id, in: size)) {
+                        node(&context, kink.node, rays: SparkGeometry.node(at: kink.node, phase: phase, seed: id.seed))
+                    }
+                }
+            }
+        }
+
+        private func bolt(_ context: inout GraphicsContext, _ points: [CGPoint], fault: ComponentFault, index: Int) {
+            var path = Path()
+            path.addLines(points)
+            let style = StrokeStyle(lineWidth: FX.sparkStroke, lineCap: .round, lineJoin: .miter)
+            if options.increaseContrast {
+                context.stroke(path, with: .color(Ink.text.color), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                return
+            }
+            let ink: Ink = fault == .warning ? .amber : [Ink.cyan, .danger, .text][index % 3]
+            if options.gutterEffects {
+                var glow = context
+                glow.addFilter(.blur(radius: FX.sparkGlowRadius))
+                glow.stroke(path, with: .color(ink.color.opacity(0.9)), lineWidth: FX.sparkGlowStroke)
+            }
+            context.stroke(path, with: .color(ink.color), style: style)
+            context.stroke(path, with: .color(.white.opacity(0.95)), lineWidth: FX.sparkCore)
+        }
+
+        private func node(_ context: inout GraphicsContext, _ center: CGPoint, rays: [SparkGeometry.Dash]) {
+            let dot = Path(ellipseIn: CGRect(x: center.x - 1.6, y: center.y - 1.6, width: 3.2, height: 3.2))
+            if options.gutterEffects {
+                var glow = context
+                glow.addFilter(.blur(radius: FX.sparkGlowRadius))
+                glow.fill(Path(ellipseIn: CGRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7)),
+                          with: .color(Ink.danger.color))
+            }
+            var lines = Path()
+            for ray in rays {
+                lines.move(to: ray.from)
+                lines.addLine(to: ray.to)
+            }
+            context.stroke(lines, with: .color(Ink.text.color), lineWidth: 1)
+            context.fill(dot, with: .color(Ink.text.color))
+        }
     }
 }

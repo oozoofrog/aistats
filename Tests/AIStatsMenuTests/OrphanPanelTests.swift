@@ -142,7 +142,7 @@ private func row(endedAt: Date?, endedAfter: Date?) -> OrphanReport.Row {
     let consent = TerminationConsent(row: candidate)
     #expect(consent.focus == .orphan(4321, "77"))
     let model = AppModel(directory: directory)
-    let host = PanelHost(id: "window", model: model, clock: AnimationClock(time: { 0 }), theme: Theme()) { _, _ in }
+    let host = PanelHost(id: "window", model: model, theme: Theme()) { _, _ in }
     host.open(on: nil)
     host.restoreFocus(consent.focus, presentation: host.presentation)
     host.attachExposedContent()

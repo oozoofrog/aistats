@@ -1,6 +1,6 @@
-import SwiftUI
+import AppKit
 import Testing
-import enum Swiftal.SwiftalSnapshot
+import Swiftal
 @testable import AIStatsMenu
 
 struct KoreanUI: TestTrait, TestScoping {
@@ -80,38 +80,21 @@ struct LocalizationTests {
         }
     }
 
-    @available(macOS 15, *)
-    private struct CheckTruncation: TextRenderer {
-        func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-            #expect(!layout.isTruncated)
-            for line in layout { context.draw(line) }
-        }
-    }
-
     @MainActor @Test(arguments: [CGFloat(380), 320])
     func englishPanelAndHUD(width: CGFloat) throws {
         try L10n.withLocale("en") {
             var screen = try PanelFixtures.screen()
             screen.sample?.battery = nil
             let data = PanelData(screen)
-            let exposure = Exposure()
-            let host = HostMotion(host: "fixture", clock: AnimationClock(time: { 0 }))
-            host.expose(exposure, data: data)
-            defer {
-                exposure.invalidate()
-                host.pause(closing: true)
+            let state = SwiftalPanelState(data: data, size: CGSize(width: width, height: S.panelHeight),
+                                          showMenuBarOptions: true, pinnedPhase: 0)
+            let root = SwiftalMainPanelView(state: state, streams: .init(screen))
+            let result = try SwiftalSnapshot.render(root: root, viewport: .init(width: Float(width), height: Float(S.panelHeight)))
+            let image = result.image
+            for run in result.scene.textRuns {
+                expectEnglish(run.text)
+                #expect(run.frame.x >= 0 && run.frame.maxX <= Float(width), "\(run.text)")
             }
-            let content = PanelContent(data: data, theme: Theme(), size: CGSize(width: width, height: S.panelHeight),
-                decoration: DecorationContext(host: "fixture", exposure: exposure, usesCanvas: true), cells: host.cells,
-                perform: { _, _ in }, refreshRegistrations: {}, confirm: { _ in })
-            let panel = PanelView(content: content, fixtureScrollOffset: 0, processPin: .init(tab: .scan))
-                .environment(\.locale, L10n.locale)
-            let renderer = ImageRenderer(content: Group {
-                if #available(macOS 15, *) { panel.textRenderer(CheckTruncation()) }
-                else { panel }
-            })
-            renderer.scale = 2
-            let image = try #require(renderer.cgImage)
             #expect(image.width == Int(width * 2))
             #expect(image.height == Int(S.panelHeight * 2))
 
@@ -130,6 +113,37 @@ struct LocalizationTests {
                     #expect(run.frame.x >= 0 && run.frame.maxX <= viewport.width, "\(run.text)")
                     #expect(run.frame.y >= 0 && run.frame.maxY <= viewport.height, "\(run.text)")
                 }
+            }
+        }
+    }
+}
+
+extension LocalizationTests {
+    @Test(arguments: ["ko", "en"], [CGFloat(320), 380])
+    func expandedControlsFitInPanel(language: String, width: CGFloat) throws {
+        try L10n.withLocale(language) {
+            var screen = try PanelFixtures.screen()
+            screen.menuBarOptions.metrics = MenuBarMetric.allCases
+            screen.overlayOptions.isEnabled = true
+            screen.overlayUnlocked = true
+            screen.launchAtLogin.offerSettings = true
+            let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760),
+                                          showMenuBarOptions: true, pinnedPhase: 0)
+            let root = SwiftalMainPanelView(state: state, streams: .init(screen))
+            let scene = SwiftalEngine(root: root, viewport: .init(width: Float(width), height: 760)).buildSceneSync()
+            let nodes = scene.accessibilityNodes.filter {
+                $0.focusID?.hasPrefix("aistats.") == true || $0.focusID?.hasPrefix("agent.action.") == true
+            }
+            #expect(nodes.contains { $0.label == L10n.text("settings.login") })
+            #expect(nodes.contains { $0.label == L10n.text("login.settings") })
+            #expect(nodes.contains { $0.label == L10n.text("hud.lock") })
+            #expect(scene.textRuns.contains { $0.text == (language == "ko" ? "미니멀" : "Minimal") })
+            for node in nodes {
+                #expect(node.frame.x >= 0 && node.frame.maxX <= Float(width))
+                let run = try #require(scene.textRuns.first { $0.frame.midY == node.frame.midY && $0.frame.x >= node.frame.x
+                    && $0.frame.maxX <= node.frame.maxX })
+                let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font)
+                #expect(measured.width <= run.frame.width + 1, "\(run.text) at \(width)")
             }
         }
     }

@@ -1,5 +1,4 @@
 import Combine
-import Metal
 import struct Swiftal.CRTScreenEffect
 import struct Swiftal.CRTTransition
 import enum Swiftal.CRTTransitionKind
@@ -118,42 +117,20 @@ enum CRTMath {
     }
 }
 
-enum CRTPanelShader {
-    static let curvature: Float = 0.028
-    static let library: ShaderLibrary? = {
-        var bundle = PanelFonts.shared.bundle
-        #if SWIFT_PACKAGE
-        // SwiftPM's test runner locates resources via its module override.
-        // Avoid Bundle.module's fatal error in an app missing its resource bundle.
-        if bundle == nil, Bundle(for: CRTScreenDriver.self).bundleURL.pathExtension == "xctest" {
-            bundle = Bundle.module
-        }
-        #endif
-        guard let url = bundle?.url(forResource: "CRTPanel", withExtension: "metallib", subdirectory: "Fonts"),
-              let device = MTLCreateSystemDefaultDevice(),
-              let metal = try? device.makeLibrary(URL: url),
-              metal.functionNames.contains("crtPanel") else { return nil }
-        return ShaderLibrary(url: url)
-    }()
-
-    static func shader(library: ShaderLibrary, size: CGSize, effect: CRTScreenEffect) -> Shader {
-        library.crtPanel(.float2(size), .float(effect.curvature),
-            .float(effect.scanlineIntensity), .float(effect.grilleIntensity),
-            .float(effect.chromaticAberration), .float(effect.vignette), .float(effect.bloom),
-            .float(effect.glitchIntensity), .float(effect.time))
-    }
-}
-
 extension CRTScreenEffect {
     static func overlay(options: DisplayOptions, launching: Bool, overdrive: Bool) -> Self {
+        panel(options: options, launching: launching, overdrive: overdrive, curvature: 0)
+    }
+
+    static func panel(options: DisplayOptions, launching: Bool, overdrive: Bool, curvature: Float = 0.028) -> Self {
         let glitch: Float = options.reduceMotion ? 0 : launching ? 1 : overdrive ? 0.22 : 0
-        var effect = screen(glitch: glitch, time: 0, options: options, curvature: 0)
+        var effect = screen(glitch: glitch, time: 0, options: options, curvature: curvature)
         effect.clockDriven = glitch > 0
         return effect
     }
 
     static func screen(glitch: Float, time: Float, options: DisplayOptions,
-                       curvature: Float = CRTPanelShader.curvature) -> Self {
+                       curvature: Float = 0.028) -> Self {
         var effect = cyberpunkCRT(glitch: glitch, time: time, reduceMotion: options.reduceMotion,
                                   highContrast: options.increaseContrast)
         effect.curvature = curvature * (options.increaseContrast ? 0.5 : 1)
@@ -161,73 +138,16 @@ extension CRTScreenEffect {
     }
 }
 
-/// One burst per visible window. Only the compositing stage observes the launch clock.
+// SwiftUI overlay comparison fixtures still need a flat, static screen effect.
 @MainActor
-final class CRTScreenDriver: ObservableObject {
+final class CRTScreenDriver {
     private let curvature: Float
+    private(set) var effect = CRTScreenEffect.off
 
-    init(curvature: Float = CRTPanelShader.curvature) {
-        self.curvature = curvature
-    }
+    init(curvature: Float) { self.curvature = curvature }
 
-    private let epoch = ProcessInfo.processInfo.systemUptime
-    private var timer: Timer?
-    private var start = 0.0
-    private var enabled = false
-    private var options = DisplayOptions()
-    private var overdrive = false
-    @Published private(set) var effect = CRTScreenEffect.off
-    var isLaunching: Bool { timer != nil }
-
-    deinit { timer?.invalidate() }
-
-    func configure(enabled: Bool, options: DisplayOptions, overdrive: Bool, launch: Bool = false) {
-        self.enabled = enabled
-        self.options = options
-        self.overdrive = overdrive
-        if !enabled || options.reduceMotion {
-            stop()
-            return
-        }
-        if launch {
-            timer?.invalidate()
-            start = ProcessInfo.processInfo.systemUptime - epoch
-            let timer = Timer(timeInterval: 1 / CRTMath.fps, repeats: true) { [weak self] fired in
-                MainActor.assumeIsolated {
-                    guard let self, self.timer === fired else { return }
-                    self.tick()
-                }
-            }
-            self.timer = timer
-            RunLoop.main.add(timer, forMode: .common)
-        }
-        tick()
-    }
-
-    func stop() {
-        timer?.invalidate()
-        timer = nil
-        overdrive = false
-        tick()
-    }
-
-    func spark() {
-        if overdrive && !isLaunching { tick() }
-    }
-
-    private func tick() {
-        let time = ProcessInfo.processInfo.systemUptime - epoch
-        let progress = (time - start) / CRTMath.launchDuration
-        if isLaunching && progress >= 1 {
-            timer?.invalidate()
-            timer = nil
-        }
-        let glitch = max(isLaunching ? CRTMath.launchGlitch(progress: progress) : 0, overdrive ? 0.22 : 0)
-        let next: CRTScreenEffect = enabled
-            ? .screen(glitch: glitch, time: glitch > 0 ? Float(time) : 0, options: options, curvature: curvature)
-            : .off
-        guard effect != next else { return }
-        effect = next
+    func configure(enabled: Bool, options: DisplayOptions, overdrive: Bool) {
+        effect = enabled ? .panel(options: options, launching: false, overdrive: overdrive, curvature: curvature) : .off
     }
 }
 
@@ -310,10 +230,12 @@ final class CRTController: ObservableObject {
         started = now()
         phase = next
         guard automaticallySchedules else { return }
-        let timer = Timer(timeInterval: 1 / CRTMath.fps, repeats: true) { [weak self] fired in
+        // The renderer owns intermediate frames. Only the lifecycle deadline needs a callback.
+        let duration = isClosing ? CRTMath.turnOffDuration : CRTMath.turnOnDuration
+        let timer = Timer(timeInterval: duration, repeats: false) { [weak self] fired in
             MainActor.assumeIsolated {
                 guard let self, self.timer === fired else { return }
-                self.tick(self.now())
+                self.tick(self.started + duration)
             }
         }
         self.timer = timer
@@ -326,27 +248,14 @@ final class CRTController: ObservableObject {
     }
 }
 
-struct CRTStage<Content: View>: View {
-    @ObservedObject var controller: CRTController
-    @ObservedObject var screenDriver = CRTScreenDriver()
-    var scroll: PanelScroll? = nil
-    var backdrop: Color? = Ink.ground.color
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        CRTStageView(frame: controller.frame, screenEffect: screenDriver.effect, scroll: scroll, backdrop: backdrop) { content }
-    }
-}
-
+/// SwiftUI baseline used exclusively for overlay comparisons.
 struct CRTStageView<Content: View>: View {
     let frame: CRTFrame
-    var screenEffect = CRTScreenEffect.off
-    var scroll: PanelScroll? = nil
     var backdrop: Color? = Ink.ground.color
     @ViewBuilder let content: Content
 
     var body: some View {
-        let raster = content
+        content
             .scaleEffect(x: frame.scaleX, y: frame.scaleY, anchor: .center)
             .opacity(frame.contentOpacity)
             .background {
@@ -362,23 +271,6 @@ struct CRTStageView<Content: View>: View {
                 }
             }
             .clipped()
-        // Even a disabled layerEffect can exclude AppKit views from the hierarchy.
-        if screenEffect.enabled, let library = CRTPanelShader.library {
-            let screen = raster
-                .environment(\.panelCRTActive, true)
-                .compositingGroup()
-                .visualEffect { view, proxy in
-                    view.layerEffect(CRTPanelShader.shader(library: library, size: proxy.size, effect: screenEffect),
-                                     maxSampleOffset: CGSize(width: 28, height: 14))
-                }
-            if let scroll {
-                ScrollingCRTPanel(scroll: scroll, content: screen)
-            } else {
-                screen
-            }
-        } else {
-            raster
-        }
     }
 }
 

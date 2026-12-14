@@ -1,6 +1,6 @@
 import Foundation
 import StatsCore
-import SwiftUI
+
 
 /// Runs the Lineage Recorder only during Active Recording (ADR 0009), on its own queue and 1 s interval.
 /// All state lives on the timeline's queue.
@@ -209,17 +209,6 @@ enum OrphanCoverage {
         return nil
     }
 
-    static func line(_ r: OrphanReport, theme: Theme) -> some View {
-        let tone = tone(r)
-        return HStack(alignment: .top, spacing: S.iconGap) {
-            if let tone { Glyph(symbol: tone.symbol, color: tone.ink).padding(.top, S.xxs) }
-            Text(text(r))
-                .foregroundStyle(tone?.ink == .magenta ? Ink.magenta.color : theme.detail)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .font(Theme.TypeRole.body.font)
-        .accessibilityElement(children: .combine)
-    }
 }
 
 extension OrphanReport.Row {
@@ -235,14 +224,7 @@ extension OrphanReport.Row {
 
 /// The danger card under the process module. It never hides behind a tab: it shows whenever an orphan is
 /// matched, and also, without the danger chrome, while a termination result is still on screen.
-struct OrphanDangerCard: View {
-    let report: OrphanReport
-    let results: [AppModel.TerminationResult]
-    let terminate: (OrphanReport.Row) -> Void
-    let content: PanelContent
-    @FocusState.Binding var focus: PanelFocus?
-    @Environment(\.panelTheme) private var theme
-
+enum OrphanDangerCard {
     static func isShown(_ report: OrphanReport?, results: [AppModel.TerminationResult]) -> Bool {
         isDanger(report) || (report != nil && !results.isEmpty)
     }
@@ -260,133 +242,5 @@ struct OrphanDangerCard: View {
             else if !unmatched.contains(where: { $0.key == result.key }) { unmatched.append(result) }
         }
         return (byRow, unmatched)
-    }
-
-    var body: some View {
-        let danger = Self.isDanger(report)
-        let split = Self.partition(rows: report.processes, results: results)
-        VStack(alignment: .leading, spacing: S.rowGap) {
-            if danger {
-                StaticArtwork(artwork: .hazard, decoration: content.decoration).equatable()
-                    .frame(height: S.hazardHeight)
-            }
-            HStack(alignment: .center, spacing: S.sm) {
-                Glyph(symbol: danger ? "exclamationmark.triangle.fill" : "checkmark.square", color: danger ? .danger : .green,
-                      size: S.warningGlyph)
-                content.instrument("// ORPHANS", color: danger ? .danger : .muted)
-                if danger {
-                    Text(verbatim: "\(report.matched)")
-                        .font(Theme.TypeRole.data.font.bold()).monospacedDigit()
-                        .foregroundStyle(Ink.ground.color)
-                        .padding(.horizontal, S.xs)
-                        .background(Chamfer(cut: S.xs).fill(Ink.danger.color))
-                        .accessibilityLabel(L10n.text("orphan.badge", report.matched))
-                }
-                Spacer(minLength: 0)
-            }
-            Text(danger ? L10n.text("orphan.title") : L10n.text("orphan.none"))
-                .font(Theme.TypeRole.heading.font)
-                .accessibilityAddTraits(.isHeader)
-            ForEach(report.processes, id: \.startToken) { row in
-                rowView(row, result: split.byRow["\(row.pid)/\(row.name)"])
-            }
-            if report.truncated {
-                Text(L10n.text("orphan.more", max(0, report.matched - report.processes.count))).font(Theme.TypeRole.body.font).foregroundStyle(theme.detail)
-            }
-            ForEach(split.unmatched, id: \.key) { outcome($0) }
-            OrphanCoverage.line(report, theme: theme)
-        }
-        .padding(S.cardInset)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { CardSurface(outline: danger ? .danger : .muted, opacity: danger ? 1 : FX.neutralOutline) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(danger ? L10n.text("orphan.count", report.matched) : L10n.text("termination.result"))
-    }
-
-    private func rowView(_ row: OrphanReport.Row, result: AppModel.TerminationResult?) -> some View {
-        let id = PanelFocus.orphan(row.pid, row.startToken)
-        let shape = Chamfer(cut: S.smallChamfer)
-        return VStack(alignment: .leading, spacing: S.xs) {
-            HStack(alignment: .center, spacing: S.sm) {
-                VStack(alignment: .leading, spacing: S.xxs) {
-                    HStack(spacing: S.xs) {
-                        Text(verbatim: "▲").font(.system(size: 9, weight: .bold)).foregroundStyle(Ink.danger.color)
-                            .accessibilityHidden(true)
-                        Text(row.name).font(Theme.TypeRole.heading.font).lineLimit(1).truncationMode(.middle)
-                        Text(verbatim: "PID \(row.pid)").font(Theme.TypeRole.data.font).monospacedDigit()
-                            .foregroundStyle(theme.detail).fixedSize()
-                    }
-                    Text(row.summary(at: report.observedAt))
-                        .font(Theme.TypeRole.data.font).monospacedDigit()
-                        .foregroundStyle(theme.detail)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .help(row.endedAt == nil ? L10n.text("orphan.estimate") : "")
-                }
-                .accessibilityElement(children: .combine)
-                Spacer(minLength: S.xs)
-                Button { terminate(row) } label: {
-                    HStack(spacing: S.xs) {
-                        Image(systemName: "xmark.octagon").foregroundStyle(Ink.danger.color)
-                        Text(L10n.text("termination.action"))
-                    }
-                }
-                .buttonStyle(PanelButtonStyle(kind: .secondary, focused: focus == id, outline: .danger))
-                .focusable().focusEffectDisabled().focused($focus, equals: id)
-                .onKeyPress(keys: [.space, .return]) { _ in terminate(row); return .handled }
-                .accessibilityLabel(L10n.text("termination.label", row.name, row.pid))
-                .fixedSize()
-            }
-            if let result { outcome(result) }
-        }
-        .padding(S.sm)
-        .background {
-            shape.fill(Ink.ground.color.opacity(0.6))
-                .overlay { shape.strokeBorder(theme.options.increaseContrast ? Ink.focus.color : Ink.danger.color.opacity(FX.neutralOutline),
-                                              lineWidth: theme.boundary) }
-                .accessibilityHidden(true)
-        }
-    }
-
-    /// One termination outcome: a busy hexagon while pending, a check when it exited, a magenta mark on an error.
-    private func outcome(_ result: AppModel.TerminationResult) -> some View {
-        let symbol = result.isPending ? "hexagon" : result.isError ? "xmark.square" : "checkmark"
-        let ink: Ink = result.isPending ? .cyan : result.isError ? .magenta : .green
-        return HStack(alignment: .top, spacing: S.iconGap) {
-            Glyph(symbol: symbol, color: ink).padding(.top, S.xxs)
-            Text(verbatim: "\(result.name) (PID \(result.pid)): \(result.message)")
-                .foregroundStyle(result.isError ? Ink.magenta.color : Ink.text.color)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .font(Theme.TypeRole.body.font)
-        .padding(.horizontal, S.xs)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// The ORPHAN tab: coverage status and the lineage recording setting, apart from the danger card.
-struct OrphanConfigTab: View {
-    let report: OrphanReport?
-    @AppStorage(Lineage.closedPanelKey) private var closedPanel = false
-    @Environment(\.panelTheme) private var theme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: S.rowGap) {
-            if let report {
-                OrphanCoverage.line(report, theme: theme)
-                if report.matched > 0 {
-                    HStack(spacing: S.iconGap) {
-                        Glyph(symbol: "arrow.down", color: .danger)
-                        Text(L10n.text("orphan.hint"))
-                            .foregroundStyle(theme.detail)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(Theme.TypeRole.body.font)
-                }
-            } else {
-                Text(L10n.text("orphan.loading")).font(Theme.TypeRole.body.font).foregroundStyle(theme.detail)
-            }
-            KeyToggle(title: L10n.text("orphan.record"), isOn: $closedPanel)
-                .font(Theme.TypeRole.body.font)
-        }
     }
 }

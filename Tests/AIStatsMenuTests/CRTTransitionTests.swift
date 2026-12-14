@@ -1,7 +1,6 @@
 import AppKit
-import SwiftUI
-import class Swiftal.SwiftalHostView
-import struct Swiftal.CRTScreenEffect
+
+import Swiftal
 import Testing
 @testable import AIStatsMenu
 
@@ -28,84 +27,42 @@ struct CRTTransitionTests {
         #expect(curve(1) == 0 && curve(2) == 0)
     }
 
-    @MainActor @Test func burstStopsOnDisableCloseAndReduceMotion() {
-        let driver = CRTScreenDriver()
-        driver.configure(enabled: true, options: .init(), overdrive: true, launch: true)
-        #expect(driver.isLaunching && driver.effect.glitchIntensity > 0.9)
-        driver.configure(enabled: true, options: .init(reduceMotion: true), overdrive: true, launch: true)
-        #expect(!driver.isLaunching && driver.effect.glitchIntensity == 0)
-        #expect(driver.effect.enabled)
-        driver.configure(enabled: true, options: .init(), overdrive: true)
-        #expect(!driver.isLaunching && driver.effect.glitchIntensity == 0.22)
-        driver.stop()
-        #expect(!driver.isLaunching && driver.effect.glitchIntensity == 0)
-        driver.configure(enabled: true, options: .init(), overdrive: false, launch: true)
-        driver.configure(enabled: false, options: .init(), overdrive: true, launch: true)
-        #expect(!driver.isLaunching && !driver.effect.enabled)
+    @Test func panelBurstUsesTheGPUClockOnlyWhileNeeded() {
+        let launch = CRTScreenEffect.panel(options: .init(), launching: true, overdrive: false)
+        #expect(launch.clockDriven && launch.glitchIntensity == 1 && launch.curvature > 0)
+        let reduced = CRTScreenEffect.panel(options: .init(reduceMotion: true), launching: true, overdrive: true)
+        #expect(reduced.enabled && !reduced.clockDriven && reduced.glitchIntensity == 0)
+        let steady = CRTScreenEffect.panel(options: .init(), launching: false, overdrive: false)
+        #expect(!steady.clockDriven && steady.glitchIntensity == 0)
+        let overdrive = CRTScreenEffect.panel(options: .init(), launching: false, overdrive: true)
+        #expect(overdrive.clockDriven && overdrive.glitchIntensity == 0.22)
     }
 
-    @MainActor @Test func panelBurstCompositesBothWidgetsOnceAndRestoresLiveHosts() async throws {
-        let driver = CRTScreenDriver()
-        let data = PanelData(try PanelFixtures.screen())
-        let exposure = Exposure()
-        let motion = HostMotion(host: "shader-test", clock: AnimationClock(time: { 0 }))
-        motion.expose(exposure, data: data)
-        defer {
-            exposure.invalidate()
-            motion.pause(closing: true)
-        }
-        let content = PanelContent(data: data, theme: Theme(), size: CGSize(width: S.panelWidth, height: S.panelHeight),
-            decoration: DecorationContext(host: motion.host, exposure: exposure),
-            cells: motion.cells, perform: { _, _ in }, refreshRegistrations: {}, confirm: { _ in })
-        let container = NSHostingView(rootView: HostShell(crt: CRTController(), size: content.size,
-                                                         panel: content, screenDriver: driver))
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: content.size),
-                              styleMask: .borderless, backing: .buffered, defer: false)
-        window.contentView = container
-        func hostCount(_ view: NSView) -> Int {
-            if view is SwiftalHostView { return 1 }
-            return view.subviews.reduce(0) { $0 + hostCount($1) }
-        }
-        container.layoutSubtreeIfNeeded()
-        #expect(hostCount(container) == 2)
-        driver.configure(enabled: true, options: .init(), overdrive: false, launch: true)
-        container.layoutSubtreeIfNeeded()
-        #expect(hostCount(container) == 0)
-        let deadline = ContinuousClock.now + .seconds(3)
-        while driver.isLaunching && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(!driver.isLaunching)
-        #expect(driver.effect.enabled && driver.effect.glitchIntensity == 0)
-        #expect(driver.effect.curvature == 0.028)
-        #expect(content.scroll.overflow > 0)
-        driver.configure(enabled: true, options: .init(increaseContrast: true), overdrive: false)
-        #expect(driver.effect.curvature == 0.014
-            && driver.effect.scanlineIntensity == CRTScreenEffect.cyberpunkCRT(highContrast: true).scanlineIntensity)
-        driver.configure(enabled: false, options: .init(), overdrive: false)
-        container.layoutSubtreeIfNeeded()
-        #expect(hostCount(container) == 2)
+    @MainActor @Test func panelBurstKeepsOneMetalHost() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = AppModel(directory: directory)
+        let panel = PanelHost(id: "window", model: model, theme: Theme(), confirm: { _, _ in })
+        panel.open(on: nil)
+        panel.attachExposedContent()
+        defer { panel.close() }
+        let host = try #require(panel.swiftalHostView)
+        await host.engine.waitUntilIdle()
+        #expect(panel.controller.view.subviews == [host])
+        #expect(host.metalView.renderer.context === (try SwiftalMetalContext.shared()))
+        #expect(host.allowsKeyboardFocus)
+        panel.requestClose { Issue.record("stale close after reopen") }
+        panel.open(on: nil)
+        panel.settings(Theme(options: .init(reduceMotion: true)))
+        #expect(panel.swiftalHostView === host && host.animationSuspended)
+        #expect(panel.crt.phase == .on)
     }
 
     @MainActor @Test func fullPanelShaderChangesHeaderBodyAndFooter() throws {
-        try #require(CRTPanelShader.library != nil)
-        let data = PanelData(try PanelFixtures.screen())
-        let exposure = Exposure()
-        let motion = HostMotion(host: "shader-test", clock: AnimationClock(time: { 0 }))
-        motion.expose(exposure, data: data)
-        defer {
-            exposure.invalidate()
-            motion.pause(closing: true)
-        }
-        let content = PanelContent(data: data, theme: Theme(), size: CGSize(width: S.panelWidth, height: S.panelHeight),
-            decoration: DecorationContext(host: motion.host, exposure: exposure, usesCanvas: true),
-            cells: motion.cells, perform: { _, _ in }, refreshRegistrations: {}, confirm: { _ in })
+        let state = SwiftalPanelState(data: PanelData(try PanelFixtures.screen()),
+                                      size: CGSize(width: S.panelWidth, height: S.panelHeight), pinnedPhase: 0)
         func render(_ effect: CRTScreenEffect) throws -> NSBitmapImageRep {
-            let renderer = ImageRenderer(content: CRTStageView(frame: .identity, screenEffect: effect) {
-                PanelView(content: content, fixtureScrollOffset: 0)
-            })
-            renderer.scale = 2
-            return NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+            NSBitmapImageRep(cgImage: try PanelFixtures.renderPanel(state, effect: effect))
         }
         let plain = try render(.off)
         let steady = try render(.screen(glitch: 0, time: 0, options: .init()))
@@ -340,10 +297,9 @@ struct CRTTransitionTests {
     @Test @MainActor func controllerStageRendersIsolatedDotBeforeGoingDark() throws {
         let controller = CRTController(now: { 0 })
         func sample(_ x: Int) throws -> NSColor {
-            let stage = CRTStage(controller: controller) {
-                Ink.yellow.color.frame(width: 100, height: 80)
-            }
-            let image = try #require(ImageRenderer(content: stage).cgImage)
+            let root = Swiftal.Canvas { f, out in out.roundedRect(f, fill: Ink.yellow.rgba) }.frame(width: 100, height: 80)
+            let image = try SwiftalSnapshot.render(root: root, viewport: .init(width: 100, height: 80), scale: 1,
+                                                  clearColor: Ink.ground.rgba, crtEnvelope: controller.frame.envelope).image
             let pixels = NSBitmapImageRep(cgImage: image)
             return try #require(pixels.colorAt(x: x, y: 40)?.usingColorSpace(.sRGB))
         }
@@ -363,10 +319,9 @@ struct CRTTransitionTests {
 
     @Test @MainActor func staticFramesRenderBeamAndTransformedContent() throws {
         for phase in [CRTPhase.turningOn(progress: 0.4), .turningOff(progress: 0.6)] {
-            let stage = CRTStageView(frame: CRTMath.frame(for: phase)) {
-                Ink.magenta.color.frame(width: 160, height: 120)
-            }
-            let image = try #require(ImageRenderer(content: stage).cgImage)
+            let root = Swiftal.Canvas { f, out in out.roundedRect(f, fill: Ink.magenta.rgba) }.frame(width: 160, height: 120)
+            let image = try SwiftalSnapshot.render(root: root, viewport: .init(width: 160, height: 120), scale: 1,
+                                                  clearColor: Ink.ground.rgba, crtEnvelope: CRTMath.frame(for: phase).envelope).image
             #expect(image.width == 160)
             #expect(image.height == 120)
             let pixels = NSBitmapImageRep(cgImage: image)
@@ -375,15 +330,20 @@ struct CRTTransitionTests {
             }
             let housing = try sample(4, 4)
             let beam = try sample(50, 60)
-            let raster = try sample(4, 44)
+            let raster = try sample(80, 44)
+            // Compare at the same position under identical phosphor bloom and scanlines.
+            let blank = Swiftal.Canvas { f, out in out.roundedRect(f, fill: Ink.ground.rgba) }.frame(width: 160, height: 120)
+            let reference = try SwiftalSnapshot.render(root: blank, viewport: .init(width: 160, height: 120), scale: 1,
+                                                       clearColor: Ink.ground.rgba, crtEnvelope: CRTMath.frame(for: phase).envelope)
+            let background = try #require(NSBitmapImageRep(cgImage: reference.image).colorAt(x: 80, y: 44)?.usingColorSpace(.sRGB))
             #expect(housing.alphaComponent > 0.99)
             #expect(housing.blueComponent < 0.15)
             #expect(beam.greenComponent > 0.6)
             #expect(beam.blueComponent > 0.7)
             if case .turningOn = phase {
-                #expect(raster.redComponent > raster.greenComponent + 0.15)
+                #expect(raster.redComponent > background.redComponent + 0.15)
             } else {
-                #expect(raster == housing)
+                #expect(raster == background)
             }
         }
     }

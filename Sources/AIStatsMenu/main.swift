@@ -2,8 +2,7 @@ import AppKit
 import Combine
 import UserNotifications
 import StatsCore
-import SwiftUI
-import class Swiftal.SwiftalHostView
+import Swiftal
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
@@ -11,7 +10,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private let storage = StorageScheduler.live()
     private let lineage = LineageController.live()
     private var closedPanelRecording = UserDefaults.standard.bool(forKey: Lineage.closedPanelKey)
-    private let clock = AnimationClock()
     private var theme = Theme(options: .current)
     private let popover = NSPopover()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -96,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     private func makeHost(_ id: String) -> PanelHost {
-        PanelHost(id: id, model: model, clock: clock, theme: theme,
+        PanelHost(id: id, model: model, theme: theme,
                   confirm: { [weak self] in self?.confirmReplace(from: $0, target: $1) },
                   terminate: { [weak self] in self?.confirmTermination(from: $0, row: $1) })
     }
@@ -424,123 +422,67 @@ MainActor.assumeIsolated {
     app.run()
 }
 
-/// Exercise the two changing panel regions at the 380 pt layout. Like --bench-overlay,
-/// complete each frame offscreen so display-link coalescing cannot skip any updates.
+/// Submit the full scene offscreen so the display link cannot coalesce benchmark frames.
 @MainActor
 private enum PanelBenchmark {
-    enum Failure: Error { case missingSurface, invalidUpdate, emptyFrame }
-
-    struct Frame: View {
-        let scene: SwiftalMacSchematic
-        let history: [CPUPoint]
-        let metal: Bool
-
-        var body: some View {
-            VStack(spacing: 0) {
-                Group {
-                    if metal {
-                        SwiftalMacStageView(scene: scene, soundEnabled: false) { _ in }
-                    } else {
-                        MacSchematicCanvas(layout: scene.layout, readings: scene.readings,
-                                           selection: scene.selection, options: scene.options)
-                            .overlay {
-                                SparkCanvas(layout: scene.layout, readings: scene.readings,
-                                            phase: scene.phase ?? SparkGeometry.restingPhase, options: scene.options)
-                            }
-                    }
-                }
-                .frame(width: 128, height: MacAnatomyLayout.stageHeight)
-                Group {
-                    if metal {
-                        SwiftalHistoryChartView(history: history)
-                    } else {
-                        StaticArtwork(artwork: .chart, decoration: nil,
-                                      frame: .plot(.settled(PlotPoint.settled(history))))
-                    }
-                }
-                .frame(width: 324, height: S.plotHeight)
-            }
-            .environment(\.swiftalLiveHost, metal)
-        }
-    }
+    enum Failure: Error { case invalidUpdate, emptyFrame }
 
     static func run() async throws {
         _ = PanelFonts.shared
         var sample = try PanelFixtures.cyberpsychosisScreen()
-        func frame(_ i: Int, metal: Bool) -> Frame {
-            let scene = SwiftalMacSchematic(layout: MacAnatomyLayout(sample.hardware.formFactor),
-                readings: CutawayReadings(sample, strain: SystemStrain(sample.sample), options: .init()),
-                selection: .cpu, options: .init(), phase: Double(i % 15) / 15)
-            return Frame(scene: scene, history: sample.cpuHistory, metal: metal)
-        }
-        func container(_ metal: Bool) -> NSHostingView<Frame> {
-            let view = NSHostingView(rootView: frame(0, metal: metal))
-            view.sizingOptions = []
-            view.frame.size = CGSize(width: 324, height: MacAnatomyLayout.stageHeight + S.plotHeight)
-            view.layoutSubtreeIfNeeded()
-            return view
-        }
-        func surfaces(_ view: NSView) -> [SwiftalHostView] {
-            if let host = view as? SwiftalHostView { return [host] }
-            return view.subviews.flatMap { surfaces($0) }
-        }
-        let live = container(true), baseline = container(false)
-        let hosts = surfaces(live)
-        guard hosts.count == 2, let chart = hosts.first(where: { $0.bounds.height == S.plotHeight }) else {
-            throw Failure.missingSurface
-        }
-        for host in hosts {
-            host.engine.setViewport(host.engine.viewport, scale: 2)
-            await host.engine.waitUntilIdle()
-        }
-        guard let stage = hosts.first(where: { $0 !== chart }) else { throw Failure.missingSurface }
-        let chartPasses = chart.engine.layoutPassCount
-        let stagePasses = stage.engine.layoutPassCount
-        var main = 0.0, layout = 0.0, encode = 0.0, gpu = 0.0, canvas = 0.0, elapsed = 0.0
+        let streams = SwiftalPanelChartStreams(sample)
+        let state = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: S.panelWidth, height: S.panelHeight),
+                                      showMenuBarOptions: true)
+        let root = SwiftalMainPanelView(state: state, streams: streams)
+        let host = try root.makeHost(context: SwiftalMetalContext.shared())
+        host.engine.setViewport(host.engine.viewport, scale: 2)
+        await host.engine.waitUntilIdle()
+        guard let scene = host.engine.latestScene, scene.scale == 2,
+              scene.primitives.contains(where: { $0.streamID == streams.cpu.id }),
+              scene.accessibilityNodes.contains(where: { $0.identifier == "panel.quit" }) else { throw Failure.invalidUpdate }
+        var effect = CRTScreenEffect.screen(glitch: 0.22, time: 0, options: .init())
+        effect.clockDriven = true
+        host.setScreenEffect(effect)
         let count = 60
-        for i in 1...(count + 8) {
-            sample.revision = UInt64(i)
-            if sample.cpuHistory.count >= AppModel.sparklineLength { sample.cpuHistory.removeFirst() }
-            sample.cpuHistory.append(CPUPoint(id: UInt64(100 + i), value: Double(i * 13 % 100)))
-            let next = frame(i, metal: true), legacy = frame(i, metal: false)
-            let start = CACurrentMediaTime()
-            live.rootView = next
-            live.layoutSubtreeIfNeeded()
-            let submitted = CACurrentMediaTime()
-            for host in hosts {
-                await host.engine.waitUntilIdle()
-                guard let scene = host.engine.latestScene, scene.scale == 2 else { throw Failure.invalidUpdate }
-                let metrics = try host.metalView.renderer.measureSubmittedFrame()
-                guard metrics.primitiveCount > 0 else { throw Failure.emptyFrame }
-                if i > 8 {
-                    if host !== chart { layout += scene.layoutDurationUs / 1000 }
-                    encode += metrics.cpuEncodeMS
-                    gpu += metrics.gpuMS
-                }
-            }
-            let end = CACurrentMediaTime()
-            guard chart.engine.layoutPassCount == chartPasses, stage.engine.layoutPassCount == stagePasses + i,
-                  surfaces(live) == hosts else { throw Failure.invalidUpdate }
-            let begin = CACurrentMediaTime()
-            try autoreleasepool {
-                baseline.rootView = legacy
-                baseline.layoutSubtreeIfNeeded()
-                let renderer = ImageRenderer(content: baseline.rootView)
-                renderer.scale = 2
-                guard let image = renderer.cgImage, image.width == 648, image.height == 488 else { throw Failure.emptyFrame }
-            }
-            if i > 8 {
-                canvas += (CACurrentMediaTime() - begin) * 1000
-                main += (submitted - start) * 1000
-                elapsed += (end - start) * 1000
-            }
-        }
         func mean(_ total: Double) -> String {
             String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), total / Double(count))
         }
-        print("| Panel widgets | Frames | Main ms/frame | BG layout ms/frame | Encode ms/frame | GPU ms/frame | Wall ms/frame | Chart layout passes |")
+        print("| Main Panel | Frames | Main ms/frame | BG layout ms/frame | Encode ms/frame | GPU ms/frame | Wall ms/frame | Layout passes |")
         print("|---|---:|---:|---:|---:|---:|---:|---:|")
-        print("| Swiftal | \(count) | \(mean(main)) | \(mean(layout)) | \(mean(encode)) | \(mean(gpu)) | \(mean(elapsed)) | \(chart.engine.layoutPassCount - chartPasses) |")
-        print("| SwiftUI Canvas | \(count) | \(mean(canvas)) | — | — | — | \(mean(canvas)) | — |")
+        for burst in [false, true] {
+            var main = 0.0, layout = 0.0, encode = 0.0, gpu = 0.0, elapsed = 0.0
+            let initial = host.engine.layoutPassCount
+            // Offscreen measurement defaults to time zero. Advance a deterministic 60 Hz clock
+            // and restart the GPU glitch on its own timeline throughout the burst sample.
+            let origin = GPUMotionClock.now()
+            for i in 1...(count + 8) {
+                let time = origin + Double(i - 1) / 60
+                if burst && i % 16 == 1 {
+                    var transition = CRTMath.transition(.glitch)
+                    transition.timeline.startTime = time
+                    host.playCRTTransition(transition)
+                }
+                let before = host.engine.layoutPassCount
+                let start = CACurrentMediaTime()
+                let point = CPUPoint(id: UInt64(100 + i), value: Double(i * 13 % 100))
+                sample.cpuHistory = Array((sample.cpuHistory + [point]).suffix(AppModel.sparklineLength))
+                sample.gpuHistory = Array((sample.gpuHistory + [point]).suffix(AppModel.sparklineLength))
+                streams.update(sample)
+                let submitted = CACurrentMediaTime()
+                await host.engine.waitUntilIdle()
+                let metrics = try host.metalView.renderer.measureSubmittedFrame(animationClock: time)
+                guard metrics.primitiveCount > 0 else { throw Failure.emptyFrame }
+                if i > 8 {
+                    if host.engine.layoutPassCount != before { layout += (host.engine.latestScene?.layoutDurationUs ?? 0) / 1000 }
+                    main += (submitted - start) * 1000
+                    encode += metrics.cpuEncodeMS
+                    gpu += metrics.gpuMS
+                    elapsed += (CACurrentMediaTime() - start) * 1000
+                }
+            }
+            let passes = host.engine.layoutPassCount - initial
+            print("| \(burst ? "CRT burst" : "Ambient") | \(count) | \(mean(main)) | \(mean(layout)) | \(mean(encode)) | \(mean(gpu)) | \(mean(elapsed)) | \(passes) |")
+            guard passes == 0 else { throw Failure.invalidUpdate }
+        }
     }
 }
