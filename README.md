@@ -4,7 +4,7 @@
 
 Free · MIT License · **100% local** (zero network calls, zero telemetry, zero cloud accounts) · Apple Silicon & Intel Universal (`macOS 14+`)
 
-> **Language note:** The CLI and MCP server (`aistats`) are 100% English. The menu bar app UI is currently Korean in `v0.5.2`; English and multilingual UI support is planned for an upcoming release.
+> **Language note:** The CLI and MCP server (`aistats`) are 100% English. The menu bar app UI is currently Korean in `v0.5.3`; English and multilingual UI support is planned for an upcoming release.
 
 <p align="center">
   <img src="docs/assets/aistats-demo.gif" alt="AIStats CRT power on/off, Mac internal hardware anatomy, and sequential CPU, GPU, MEM, DISK, and NET spark cascade" width="380">
@@ -21,7 +21,7 @@ aistats install claude-code   # or codex, antigravity, claude-desktop, cursor, a
 ```
 
 Or download the Apple-notarized Universal DMG directly:
-- **[Download AIStats-0.5.2-universal.dmg](https://github.com/oozoofrog/aistats/releases/download/v0.5.2/AIStats-0.5.2-universal.dmg)** (Developer ID signed + notarized + stapled)
+- **[Download AIStats-0.5.3-universal.dmg](https://github.com/oozoofrog/aistats/releases/download/v0.5.3/AIStats-0.5.3-universal.dmg)** (Developer ID signed + notarized + stapled)
 - **[Landing Page](https://oozoofrog.dev/aistats/)**
 
 ## What makes AIStats different
