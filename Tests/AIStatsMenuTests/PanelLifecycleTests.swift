@@ -330,7 +330,7 @@ private func bitmap(width: Int = 64, height: Int = 16) throws -> CGContext {
     drawIfNeeded()
     #expect(draws == 1)
     #expect(cell.lastDrawn == .phase(0))
-    motion.tick(time + 0.04)
+    motion.tick(time + 0.5 / Motion.loopFPS)
     drawIfNeeded()
     #expect(draws == 1)
     time += 1 / Motion.loopFPS

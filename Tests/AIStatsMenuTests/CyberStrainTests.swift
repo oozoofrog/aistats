@@ -219,8 +219,8 @@ struct CyberStrainTests {
 
     @Test func sparkEffectTiming() {
         #expect(EffectID.spark.period == Motion.spark && Motion.spark == 1.2)
-        #expect(EffectID.spark.fps(quiet: false) == 15)
-        #expect(EffectID.spark.fps(quiet: true) == 12)
+        #expect(EffectID.spark.fps(quiet: false) == 60)
+        #expect(EffectID.spark.fps(quiet: true) == 45)
         #expect(EffectID.spark.traceName == "spark")
     }
 

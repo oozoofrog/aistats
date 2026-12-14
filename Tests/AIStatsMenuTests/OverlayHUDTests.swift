@@ -2,10 +2,35 @@ import AppKit
 import Combine
 import StatsCore
 import SwiftUI
+import Swiftal
 import Testing
 @testable import AIStatsMenu
 
 struct OverlayHUDTests {
+    @MainActor @Test func crtPreferencePersistsAndPublishesToHUD() throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let model = AppModel(directory: directory, defaults: defaults)
+        #expect(model.crtEffectEnabled && model.screen.crtEffectEnabled)
+        #expect(try !PanelFixtures.screen().crtEffectEnabled)
+        var changes = 0
+        let token = model.statusUpdates.sink { changes += 1 }
+        model.setCRTEffectEnabled(false)
+        model.setCRTEffectEnabled(false)
+        #expect(changes == 1)
+        #expect(defaults.object(forKey: "crtEffectEnabled") as? Bool == false)
+        let restored = AppModel(directory: directory, defaults: defaults)
+        #expect(!restored.crtEffectEnabled && !restored.screen.crtEffectEnabled)
+        restored.setCRTEffectEnabled(true)
+        #expect(defaults.bool(forKey: "crtEffectEnabled"))
+        token.cancel()
+    }
+
     @Test func preferencesDefaultToDisabledAndRoundTrip() throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -218,7 +243,7 @@ struct OverlayHUDTests {
 
     @MainActor @Test func transparentCRTStageLeavesAllRoundedCornersClear() throws {
         let stage = CRTStageView(frame: CRTMath.frame(for: .on), backdrop: nil) {
-            RoundedRectangle(cornerRadius: 14).fill(Ink.ground.color).frame(width: 250, height: 48)
+            SwiftUI.RoundedRectangle(cornerRadius: 14).fill(Ink.ground.color).frame(width: 250, height: 48)
         }
         let image = try #require(ImageRenderer(content: stage).cgImage)
         let pixels = NSBitmapImageRep(cgImage: image)
@@ -230,7 +255,7 @@ struct OverlayHUDTests {
         #expect(pixels.colorAt(x: image.width / 2, y: image.height / 2)?.alphaComponent == 1)
     }
 
-    @MainActor @Test func statusOnlyHostNeverAcquiresActivityOrOpensProcessGate() throws {
+    @MainActor @Test func statusOnlyHostNeverAcquiresActivityOrOpensProcessGate() async throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -259,12 +284,18 @@ struct OverlayHUDTests {
                              lanes: lanes, activityLease: lease)
         let host = OverlayHost(model: model, theme: Theme(options: DisplayOptions(reduceMotion: true)))
         host.restore()
+        let metal = try #require(host.hostingView)
+        #expect(metal.allowsWindowDrag && metal.acceptsFirstMouseClick)
+        #expect(metal.metalView.acceptsFirstMouse(for: nil))
         defer { host.panel.orderOut(nil) }
         if #available(macOS 26.0, *) {
             let glass = try #require(host.panel.contentView as? NSGlassEffectView)
-            #expect(glass.contentView != nil)
+            #expect(glass.contentView === metal)
+            #expect(glass.layer?.masksToBounds == true)
+            #expect(metal.layer?.masksToBounds == true)
+            #expect(metal.layer?.cornerRadius == 16)
             #expect(glass.cornerRadius == 16)
-            #expect(glass.style == .regular)
+            #expect(glass.style == .clear)
             #expect(glass.tintColor?.alphaComponent == 0.56)
         } else {
             let blur = try #require(host.panel.contentView as? NSVisualEffectView)
@@ -291,6 +322,7 @@ struct OverlayHUDTests {
         strip.style = .strip
         model.setOverlayOptions(strip)
         #expect(project(model.screen).style == .strip)
+        #expect(metal.layer?.cornerRadius == 14)
         if #available(macOS 26.0, *) {
             #expect((host.panel.contentView as? NSGlassEffectView)?.cornerRadius == 14)
         }
@@ -314,8 +346,102 @@ struct OverlayHUDTests {
         host.settings(Theme(options: .init(reduceMotion: true, reduceTransparency: true)))
         model.setOverlayOptions(saved)
         #expect(host.panel.ignoresMouseEvents)
-        #expect(host.panel.contentView is NSHostingView<CRTStage<OverlayHUDView>>)
+        #expect(host.panel.contentView is SwiftalHostView)
+        #expect(host.panel.contentView === metal)
+        #expect(metal.engine.buildSceneSync().clearColor == Ink.ground.rgba)
+        host.settings(Theme(options: .init(reduceMotion: true)))
+        model.setOverlayOptions(strip)
+        #expect(host.hostingView === metal)
+        #expect(metal.engine.buildSceneSync().clearColor == .clear)
+        host.toggleMoveMode()
+        await metal.engine.waitUntilIdle()
+        let button = try #require(metal.engine.latestScene?.hitRegions.first?.frame)
+        let view = metal.metalView
+        let point = NSPoint(x: CGFloat(button.midX), y: view.bounds.maxY - CGFloat(button.midY))
+        let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: view.convert(point, to: nil),
+            modifierFlags: [], timestamp: 0, windowNumber: host.panel.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        #expect(view.acceptsFirstMouse(for: click))
+        view.mouseDown(with: click)
+        await Task.yield()
+        #expect(!model.screen.overlayUnlocked)
+        #expect(host.panel.ignoresMouseEvents)
         #expect(gate.ticket() == nil)
         #expect(acquisitions == 0)
+    }
+
+    @MainActor @Test func swiftalHUDUsesBundledFontsClearCornersAndLockHitRegion() throws {
+        // SwiftPM runs tests from an xctest bundle beside the app resource bundle.
+        if PanelFonts.shared.bundle == nil {
+            let directory = Bundle(for: OverlayHost.self).bundleURL.deletingLastPathComponent()
+            let bundle = try #require(Bundle(url: directory.appendingPathComponent("AIStats_AIStatsMenu.bundle")))
+            _ = PanelFonts(bundle: bundle)
+        }
+        for style in OverlayStyle.allCases {
+            var screen = try PanelFixtures.screen()
+            screen.overlayOptions.style = style
+            let p = OverlayPresentation(screen: screen, agentActiveRecently: true, options: .init())
+            let state = SwiftalOverlayState(presentation: p, theme: Theme(), unlocked: true)
+            let taps = Signal(0)
+            let view = SwiftalOverlayHUDView(state: state) { taps.value += 1 }
+            let result = try SwiftalSnapshot.render(root: view, viewport: state.viewport, clearColor: .clear)
+            #expect(result.metrics.glyphCount > 0)
+            let pixels = NSBitmapImageRep(cgImage: result.image)
+            for x in [0, result.image.width - 1] {
+                for y in [0, result.image.height - 1] {
+                    #expect(pixels.colorAt(x: x, y: y)?.alphaComponent == 0)
+                }
+            }
+            let driver = CRTScreenDriver(curvature: 0)
+            driver.configure(enabled: true, options: .init(), overdrive: false)
+            let flat = try SwiftalSnapshot.render(root: view, viewport: state.viewport, clearColor: .clear,
+                                                  screenEffect: driver.effect).image
+            let capsule = NSBitmapImageRep(cgImage: flat)
+            for x in [1, flat.width - 2] {
+                #expect((capsule.colorAt(x: x, y: flat.height / 2)?.alphaComponent ?? 0) > 0.7)
+                #expect(capsule.colorAt(x: x, y: 1)?.alphaComponent == 0)
+            }
+            let fonts = result.scene.textRuns.map { $0.font }
+            #expect(fonts.contains { $0.family == "Orbitron-Bold" && $0.size == 9 && $0.tracking == 0.7 })
+            #expect(fonts.contains { $0.family == "JetBrainsMono-Bold" && $0.size == 14 })
+            for name in ["Orbitron-Bold", "JetBrainsMono-Bold"] {
+                #expect(NSFont(name: name, size: 10)?.fontName == name)
+            }
+            let engine = SwiftalEngine(root: view, viewport: state.viewport)
+            let scene = engine.buildSceneSync()
+            let button = try #require(scene.hitRegions.first?.frame)
+            #expect(button.width == 40 && button.height == 26)
+            #expect(button.midY == (style == .xray ? 63 : 24))
+            #expect(!engine.handleTap(at: Point2D(x: 10, y: 10)))
+            #expect(engine.handleTap(at: Point2D(x: button.midX, y: button.midY)))
+            #expect(taps.value == 1)
+        }
+    }
+
+    @MainActor @Test func swiftalCRTChangesGPUFramesWithoutLayout() async throws {
+        let p = OverlayPresentation(screen: try PanelFixtures.cyberpsychosisScreen(),
+                                    agentActiveRecently: true, options: .init())
+        let state = SwiftalOverlayState(presentation: p, theme: Theme(), unlocked: false)
+        let host = try SwiftalHostView(root: SwiftalOverlayHUDView(state: state), clearColor: .clear)
+        host.frame.size = p.estimatedSize(unlocked: false)
+        await host.engine.waitUntilIdle()
+        let passes = host.engine.layoutPassCount
+        let renderer = host.metalView.renderer
+        let baseline = try renderer.measureSubmittedFrame()
+        for i in 0..<30 {
+            let progress = Double(i) / 30
+            host.setScreenEffect(.cyberpunkCRT(glitch: CRTMath.launchGlitch(progress: progress),
+                                               time: Float(progress * CRTMath.launchDuration)))
+            let metrics = try renderer.measureSubmittedFrame()
+            #expect(metrics.drawCallCount == baseline.drawCallCount + 1)
+        }
+        host.setScreenEffect(.off)
+        for i in 0..<30 {
+            host.setCRTEnvelope(CRTMath.frame(for: .turningOff(progress: Double(i + 1) / 31)).envelope)
+            let metrics = try renderer.measureSubmittedFrame()
+            #expect(metrics.drawCallCount == baseline.drawCallCount + 1)
+        }
+        await host.engine.waitUntilIdle()
+        #expect(host.engine.layoutPassCount == passes)
     }
 }

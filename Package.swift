@@ -8,10 +8,17 @@ let package = Package(
         .executable(name: "aistats", targets: ["aistats"]),
         .executable(name: "AIStatsMenu", targets: ["AIStatsMenu"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/oozoofrog/Swiftal.git", from: "0.4.1"),
+    ],
     targets: [
         .target(name: "StatsCore"),
         .executableTarget(name: "aistats", dependencies: ["StatsCore"]),
-        .executableTarget(name: "AIStatsMenu", dependencies: ["StatsCore"], resources: [.copy("Fonts")]),
+        .executableTarget(
+            name: "AIStatsMenu",
+            dependencies: ["StatsCore", .product(name: "Swiftal", package: "Swiftal")],
+            resources: [.copy("Fonts")]
+        ),
         .testTarget(name: "AIStatsMenuTests", dependencies: ["AIStatsMenu"]),
         .testTarget(name: "StatsCoreTests", dependencies: ["StatsCore"]),
     ],

@@ -221,11 +221,11 @@ struct Theme {
         static let resultRise = 0.060
         static let resultDecay = 0.180
         static let quietPeriod = 12.0
-        static let oneShotFPS = 30.0
-        static let loopFPS = 15.0
-        static let quietGutterFPS = 8.0
-        static let quietChartFPS = 10.0
-        static let quietSparkFPS = 12.0
+        static let oneShotFPS = 120.0
+        static let loopFPS = 60.0
+        static let quietGutterFPS = 30.0
+        static let quietChartFPS = 30.0
+        static let quietSparkFPS = 45.0
         static let easeOut = (0.20, 0.80, 0.20, 1.0)
     }
 }

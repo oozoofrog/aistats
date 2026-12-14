@@ -10,6 +10,9 @@ final class PanelHost {
     let controller: NSHostingController<HostShell>
     private let model: AppModel
     private let motion: HostMotion
+    private let screenDriver = CRTScreenDriver()
+    private var pendingLaunch = false
+    private var sparkUpdates: AnyCancellable?
     private var theme: Theme
     private var dimensions: CGSize
     private let confirm: (PanelHost, AgentTarget) -> Void
@@ -47,7 +50,7 @@ final class PanelHost {
         motion = HostMotion(host: id, clock: clock)
         motion.settings(theme.options)
         dimensions = S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: NSScreen.main)
-        controller = NSHostingController(rootView: HostShell(crt: crt, size: dimensions))
+        controller = NSHostingController(rootView: HostShell(crt: crt, size: dimensions, screenDriver: screenDriver))
         // The Host owns its explicit content size.
         controller.sizingOptions = []
     }
@@ -63,12 +66,16 @@ final class PanelHost {
             motion.opened()
         }
         crt.playTurnOn()
+        pendingLaunch = true
+        if let content { updateEffect(content.data) }
         CyberSoundPlayer.shared.play(.crtOn)
     }
 
     func requestClose(completion: @escaping @MainActor () -> Void) {
         guard shown else { completion(); return }
         if !crt.isClosing { CyberSoundPlayer.shared.play(.crtOff) }
+        pendingLaunch = false
+        screenDriver.stop()
         crt.playTurnOff(completion: completion)
     }
 
@@ -106,7 +113,7 @@ final class PanelHost {
         if let content {
             content.size = new
         } else {
-            controller.rootView = HostShell(crt: crt, size: new)
+            controller.rootView = HostShell(crt: crt, size: new, screenDriver: screenDriver)
         }
         window?.setContentSize(new)
     }
@@ -116,6 +123,7 @@ final class PanelHost {
         crt.reduceMotion = theme.options.reduceMotion
         motion.settings(theme.options)
         content?.theme = theme
+        if let content { updateEffect(content.data) }
         PanelTrace.event("Display options applied", motion.host)
     }
 
@@ -132,6 +140,13 @@ final class PanelHost {
         attachExposedContent()
     }
 
+    private func updateEffect(_ data: PanelData) {
+        screenDriver.configure(enabled: data.screen.crtEffectEnabled, options: theme.options,
+                               overdrive: !crt.isClosing && data.strain.tier == .cyberpsychosis,
+                               launch: pendingLaunch)
+        pendingLaunch = false
+    }
+
     func attachExposedContent() {
         guard shown, exposure == nil else { return }
         let token = Exposure()
@@ -139,6 +154,8 @@ final class PanelHost {
         let decoration = DecorationContext(host: motion.host, exposure: token)
         let data = PanelData(model.screen)
         motion.expose(token, data: data)
+        updateEffect(data)
+        sparkUpdates = motion.cells[.spark]?.$frame.sink { [weak self] _ in self?.screenDriver.spark() }
         let content = PanelContent(data: data, theme: theme, size: dimensions, decoration: decoration, cells: motion.cells,
                                    perform: { [weak self] action, target in
                                        guard token.isCurrent else { return }
@@ -168,6 +185,10 @@ final class PanelHost {
                                        guard token.isCurrent else { return }
                                        self?.model.toggleOverlayMoveMode()
                                    },
+                                   setCRTEffectEnabled: { [weak self] enabled in
+                                       guard token.isCurrent else { return }
+                                       self?.model.setCRTEffectEnabled(enabled)
+                                   },
                                    setSoundEnabled: { [weak self] enabled in
                                        guard token.isCurrent else { return }
                                        self?.model.setSoundEnabled(enabled)
@@ -183,10 +204,12 @@ final class PanelHost {
         content.focusRequest = focusRequest
         focusRequest = nil
         self.content = content
-        controller.rootView = HostShell(crt: crt, size: dimensions, panel: content, entered: { [weak self] in self?.interact() })
+        controller.rootView = HostShell(crt: crt, size: dimensions, panel: content, screenDriver: screenDriver,
+                                        entered: { [weak self] in self?.interact() })
         updates = model.screenUpdates.sink { [weak self, weak content] snapshot in
             guard let self, let content, self.exposure === token, token.isCurrent else { return }
             let data = PanelData(snapshot)
+            self.updateEffect(data)
             self.motion.update(data)
             content.data = data
             PanelTrace.event("Screen update", self.motion.host)
@@ -229,6 +252,9 @@ final class PanelHost {
         }
         updateState()
         guard closing || wasExposed else { return }
+        pendingLaunch = false
+        sparkUpdates = nil
+        screenDriver.stop()
         updates?.cancel()
         updates = nil
         exposure?.invalidate()
@@ -236,9 +262,34 @@ final class PanelHost {
         motion.pause(closing: closing)
         content = nil
         if wasExposed {
-            controller.rootView = HostShell(crt: crt, size: dimensions)
+            controller.rootView = HostShell(crt: crt, size: dimensions, screenDriver: screenDriver)
             PanelTrace.event("Exposure end", motion.host)
         }
+    }
+}
+
+// The AppKit scroll view must surround the shader. Keep the raster stationary
+// and translate only its clipped body by the native scroll distance.
+@Observable final class PanelScroll {
+    var offset: CGFloat = 0
+    var overflow: CGFloat = 0
+}
+
+struct ScrollingCRTPanel<Content: View>: View {
+    let scroll: PanelScroll
+    let content: Content
+
+    var body: some View {
+        ScrollView {
+            content
+                .offset(y: scroll.offset)
+                .padding(.bottom, scroll.overflow)
+                .onGeometryChange(for: CGFloat.self) { -$0.frame(in: .scrollView).minY } action: {
+                    scroll.offset = $0
+                }
+        }
+        .scrollIndicators(.never)
+        .accessibilityIdentifier("panel-body")
     }
 }
 
@@ -246,17 +297,19 @@ struct HostShell: View {
     let crt: CRTController
     let size: CGSize
     var panel: PanelContent?
+    var screenDriver: CRTScreenDriver
     var entered: (() -> Void)?
 
     var body: some View {
-        CRTStage(controller: crt) {
+        CRTStage(controller: crt, screenDriver: screenDriver, scroll: panel?.scroll) {
             if let panel {
                 PanelView(content: panel)
-                    .background(PointerEntry(entered: entered))
             } else {
                 Ink.ground.color.frame(width: size.width, height: size.height)
             }
         }
+        .frame(width: size.width, height: size.height)
+        .background(PointerEntry(entered: entered))
     }
 }
 

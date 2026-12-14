@@ -1,6 +1,10 @@
 import AppKit
 @_spi(Fixtures) import StatsCore
 import SwiftUI
+import struct Swiftal.CRTScreenEffect
+import enum Swiftal.SwiftalSnapshot
+import class Swiftal.SwiftalHostView
+import class Swiftal.Signal
 
 enum PanelFixtures {
     static func screen(warning: Bool = false, formFactor: MacFormFactor = .macMini,
@@ -89,7 +93,8 @@ enum PanelFixtures {
                                       fingerprint: "0123456789ab"),
                 .cursor: .init(state: .checkFailed("fixture diagnostic"), message: "설정을 읽지 못해 바꾸지 않았습니다",
                                messageIsError: true, messageDetail: "fixture diagnostic"),
-            ]
+            ],
+            crtEffectEnabled: false
         )
     }
 
@@ -179,12 +184,15 @@ enum PanelFixtures {
 
     /// Spark phase pinned for fault fixtures, so their arcs are the same in every render.
     static let sparkPhase = 0.37
+    private static let glitchProgress = 1.0 / 3
 
     @MainActor
     static func render(to directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try renderMenuBar(to: directory)
         try renderOverlay(to: directory)
+        try renderOverlay(to: directory, swiftal: true)
+        try renderOverlay(to: directory, swiftal: true, glitch: true)
         let fixtures: [(name: String, warning: Bool, width: CGFloat, frame: Double?, options: DisplayOptions)] = [
             ("normal", false, S.panelWidth, nil, .init()),
             ("menubar-expanded", false, S.panelWidth, nil, .init()),
@@ -205,6 +213,8 @@ enum PanelFixtures {
             ("battery-selected", false, 320, nil, .init()),
             ("macbook-pro", false, S.panelWidth, nil, .init()),
             ("mac-studio", false, S.panelWidth, nil, .init()),
+            ("crt-mode", false, S.panelWidth, nil, .init()),
+            ("crt-launch-glitch", false, S.panelWidth, nil, .init()),
             ("crt-on-mid", false, S.panelWidth, nil, .init()),
             ("crt-off-mid", false, S.panelWidth, nil, .init()),
             ("processes-scan", false, S.panelWidth, nil, .init()),
@@ -241,6 +251,7 @@ enum PanelFixtures {
                 snapshot = try screen(warning: fixture.warning)
                 snapshot.sample?.battery = nil
             }
+            snapshot.crtEffectEnabled = fixture.name == "crt-mode" || fixture.name == "crt-launch-glitch"
             let expanded = fixture.name.hasPrefix("menubar-expanded")
             if expanded {
                 snapshot.menuBarOptions.metrics = MenuBarMetric.allCases
@@ -284,7 +295,11 @@ enum PanelFixtures {
             case "cyberpsychosis": selected = .memory
             default: selected = .cpu
             }
-            let renderer = ImageRenderer(content: CRTStageView(frame: CRTMath.frame(for: phase)) {
+            let progress = fixture.name == "crt-launch-glitch" ? glitchProgress : 1
+            let effect: CRTScreenEffect = snapshot.crtEffectEnabled ? .screen(
+                glitch: CRTMath.launchGlitch(progress: progress), time: Float(progress * CRTMath.launchDuration),
+                options: fixture.options) : .off
+            let renderer = ImageRenderer(content: CRTStageView(frame: CRTMath.frame(for: phase), screenEffect: effect) {
                 PanelView(content: content, fixtureScrollOffset: offset,
                           initialSelectedMetric: selected,
                           showMenuBarOptions: expanded, processPin: pins[fixture.name] ?? .init(tab: .scan))
@@ -305,9 +320,10 @@ enum PanelFixtures {
     }
 
     @MainActor
-    static func renderOverlay(to directory: URL) throws {
+    static func renderOverlay(to directory: URL, swiftal: Bool = false, glitch: Bool = false) throws {
         _ = PanelFonts.shared
         var agents = try screen()
+        agents.crtEffectEnabled = glitch
         agents.sample?.battery = nil
         var calm = agents
         agents.sample?.sensors?.aneWatts = 1.2
@@ -324,35 +340,64 @@ enum PanelFixtures {
         overload.revision = 6
         var accessible = agents
         accessible.menuBarOptions = MenuBarOptions(metrics: MenuBarMetric.allCases)
+        let studio = try screen(formFactor: .macStudio)
+        let desktop = try screen(formFactor: .iMac)
+        var hotStrip = overload
+        hotStrip.overlayOptions.style = .strip
         let light = Color(white: 0.95)
         let dark = Ink.ground.color
 
         func row(_ title: String, _ screen: ScreenSnapshot, background: Color = Ink.surface.color,
-                 active: Bool = false, unlocked: Bool = false, options: DisplayOptions = .init()) -> some View {
+                 active: Bool = false, unlocked: Bool = false, options: DisplayOptions = .init()) throws -> AnyView {
             let presentation = OverlayPresentation(screen: screen, agentActiveRecently: active, options: options)
-            return HStack {
+            let image: CGImage?
+            if swiftal {
+                let state = SwiftalOverlayState(presentation: presentation, theme: Theme(options: options), unlocked: unlocked)
+                image = try SwiftalSnapshot.render(root: SwiftalOverlayHUDView(state: state),
+                                                   viewport: state.viewport, clearColor: .clear,
+                                                   screenEffect: screen.crtEffectEnabled ? .screen(
+                                                       glitch: CRTMath.launchGlitch(progress: glitchProgress),
+                                                       time: Float(glitchProgress * CRTMath.launchDuration),
+                                                       options: options, curvature: 0) : .off).image
+            } else {
+                image = nil
+            }
+            return AnyView(HStack {
                 Text(title).font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(background == light ? dark : Ink.muted.color)
                 Spacer()
-                OverlayHUDView(presentation: presentation, theme: Theme(options: options),
-                               isUnlocked: unlocked, fixtureBackdrop: true, onLock: {})
+                if let image {
+                    Image(decorative: image, scale: 2)
+                } else {
+                    OverlayHUDView(presentation: presentation, theme: Theme(options: options),
+                                   isUnlocked: unlocked, fixtureBackdrop: true, onLock: {})
+                }
             }
             .padding(.horizontal, 24)
             .frame(width: 584, height: screen.overlayOptions.style == .xray ? 112 : 80)
-            .background(background)
+            .background(background))
         }
 
-        let sheet = VStack(spacing: 0) {
-            row("X-RAY / LIGHT", calm, background: light)
-            row("X-RAY / DARK", calm, background: dark)
-            row("X-RAY / MACBOOK PRO", laptop)
-            row("X-RAY / AGENT + ANE", agents, active: true)
-            row("X-RAY / WARNING + SWAP", warning, background: dark)
-            row("X-RAY / OVERDRIVE", overload)
-            row("X-RAY / MOVE MODE", agents, background: dark, unlocked: true)
+        let rows = try glitch ? [
+            row("X-RAY / SYNC", agents, background: dark, active: true),
+            row("STRIP / SYNC", strip, background: dark)
+        ] : [
+            row("X-RAY / LIGHT", calm, background: light),
+            row("X-RAY / DARK", calm, background: dark),
+            row("X-RAY / MACBOOK PRO", laptop),
+            row("X-RAY / MAC STUDIO", studio),
+            row("X-RAY / IMAC", desktop),
+            row("X-RAY / AGENT + ANE", agents, active: true),
+            row("X-RAY / WARNING + SWAP", warning, background: dark),
+            row("X-RAY / OVERDRIVE", overload),
+            row("X-RAY / MOVE MODE", agents, background: dark, unlocked: true),
             row("X-RAY / HIGH CONTRAST", accessible, background: light,
-                options: .init(reduceMotion: true, increaseContrast: true, reduceTransparency: true))
-            row("STRIP / COMPACT", strip, background: dark)
+                options: .init(reduceMotion: true, increaseContrast: true, reduceTransparency: true)),
+            row("STRIP / COMPACT", strip, background: dark),
+            row("STRIP / MOVE", hotStrip, unlocked: true)
+        ]
+        let sheet = VStack(spacing: 0) {
+            ForEach(rows.indices, id: \.self) { rows[$0] }
         }
         let renderer = ImageRenderer(content: sheet)
         renderer.scale = 2
@@ -360,7 +405,8 @@ enum PanelFixtures {
               let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
             throw CocoaError(.fileWriteUnknown)
         }
-        let file = directory.appendingPathComponent("overlay-modes.png")
+        let name = swiftal ? "swiftal-overlay-modes.png" : "overlay-modes.png"
+        let file = directory.appendingPathComponent(glitch ? "swiftal-overlay-crt-glitch.png" : name)
         try png.write(to: file, options: .atomic)
         print(file.path)
     }
@@ -488,30 +534,41 @@ enum PanelFixtures {
             return makeScene(snap, metric: spec.metric)
         }
 
-        // 5-stage sequential overload cascade on Mac mini: CPU -> GPU -> MEM -> DISK -> NET
+        // 5-stage sequential overheat & overload cascade on Mac mini: CPU -> GPU -> MEM -> DISK -> NET
         var cascade = try screen(formFactor: .macMini, chipName: "Apple M4 Pro", modelIdentifier: "Mac16,11")
         cascade.sample?.battery = nil
 
-        // Stage 1 (index 4): CPU critical sparks
+        // Stage 1 (index 4): CPU overheat + thermal throttling + critical sparks
         cascade.sample?.cpu.usagePercent = 96.4
+        cascade.sample?.thermalState = "critical"
+        cascade.sample?.sensors?.cpuTempCelsius = 99.4
+        cascade.sample?.sensors?.systemWatts = 58.0
+        cascade.sample?.sensors?.fans[0].rpm = 3800
         scenes.append(makeScene(cascade, metric: .cpu))
 
-        // Stage 2 (index 5): CPU + GPU critical sparks
+        // Stage 2 (index 5): CPU + GPU overheat + critical sparks
         cascade.sample?.gpu?.usagePercent = 95.8
+        cascade.sample?.sensors?.gpuTempCelsius = 96.2
+        cascade.sample?.sensors?.systemWatts = 79.0
+        cascade.sample?.sensors?.fans[0].rpm = 4600
         scenes.append(makeScene(cascade, metric: .gpu))
 
-        // Stage 3 (index 6): CPU + GPU + MEM critical sparks
+        // Stage 3 (index 6): CPU + GPU + MEM critical pressure + swap bus + sparks
         cascade.sample?.memory.usedBytes = 32_298_154_065 // 94%
+        cascade.sample?.memory.swapUsedBytes = 2_147_483_648 // 2.0 GB swap
         cascade.sample?.memory.pressure = "critical"
         scenes.append(makeScene(cascade, metric: .memory))
 
-        // Stage 4 (index 7): CPU + GPU + MEM + DISK critical sparks
+        // Stage 4 (index 7): CPU + GPU + MEM + DISK critical low space + sparks
         cascade.sample?.disk?.availableBytes = 4_294_967_296 // 4.0 GiB
+        cascade.sample?.sensors?.ssdTempCelsius = 74.5
         scenes.append(makeScene(cascade, metric: .disk))
 
-        // Stage 5 (index 8): CPU + GPU + MEM + DISK + NET all 5 sparking
+        // Stage 5 (index 8): CPU + GPU + MEM + DISK + NET all 5 overheating & sparking (CYBERPSYCHOSIS OVR)
         cascade.sample?.network.receivedBytesPerSecond = 960_000_000 // 960 MB/s
         cascade.sample?.network.sentBytesPerSecond = 180_000_000     // 180 MB/s
+        cascade.sample?.sensors?.systemWatts = 94.0
+        cascade.sample?.sensors?.fans[0].rpm = 5150
         scenes.append(makeScene(cascade, metric: .network))
 
         for i in 0..<240 {
@@ -524,20 +581,32 @@ enum PanelFixtures {
             case 45..<75: phase = .on; sceneIndex = 1
             case 75..<105: phase = .on; sceneIndex = 2
             case 105..<135: phase = .on; sceneIndex = 3
-            case 135..<151: phase = .on; sceneIndex = 4
-            case 151..<167: phase = .on; sceneIndex = 5
-            case 167..<183: phase = .on; sceneIndex = 6
-            case 183..<199: phase = .on; sceneIndex = 7
-            case 199..<221: phase = .on; sceneIndex = 8
-            case 221..<233: phase = .turningOff(progress: Double(i - 221) / 11.0); sceneIndex = 8
+            case 135..<154: phase = .on; sceneIndex = 4
+            case 154..<173: phase = .on; sceneIndex = 5
+            case 173..<192: phase = .on; sceneIndex = 6
+            case 192..<210: phase = .on; sceneIndex = 7
+            case 210..<227: phase = .on; sceneIndex = 8
+            case 227..<237: phase = .turningOff(progress: Double(i - 227) / 9.0); sceneIndex = 8
             default: phase = .off; sceneIndex = 8
             }
             if sceneIndex >= 4 {
-                // Live crackling spark phase (~15 fps quantized steps) during the 5-stage cascade.
-                let sparkPhase = (Double(i - 135) / 26.0).truncatingRemainder(dividingBy: 1.0)
+                let sparkPhase = (Double(i - 135) / 24.0).truncatingRemainder(dividingBy: 1.0)
                 scenes[sceneIndex].host.cells[.spark]?.set(.phase(sparkPhase))
             }
-            let renderer = ImageRenderer(content: CRTStageView(frame: CRTMath.frame(for: phase)) { scenes[sceneIndex].view })
+            let t = Float(i) / 30.0
+            let glitch: Float
+            if i >= 6 && i < 24 {
+                glitch = CRTMath.launchGlitch(progress: Double(i - 6) / 18.0)
+            } else if sceneIndex >= 6 && (i % 19 < 4) {
+                glitch = 0.24
+            } else if sceneIndex == 8 && (i % 11 < 3) {
+                glitch = 0.34
+            } else {
+                glitch = 0
+            }
+            let screenEffect = CRTScreenEffect.screen(glitch: glitch, time: t, options: .init())
+            let renderer = ImageRenderer(content: CRTStageView(frame: CRTMath.frame(for: phase),
+                                                               screenEffect: screenEffect) { scenes[sceneIndex].view })
             renderer.scale = 2
             guard let cg = renderer.cgImage,
                   let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
@@ -553,5 +622,128 @@ enum PanelFixtures {
         func perform(_ action: AppModel.Action, _ target: AgentTarget) { calls += 1 }
         func refresh() { calls += 1 }
         func confirm(_ target: AgentTarget) { calls += 1 }
+    }
+}
+
+// Count actual AppKit layout calls, independently of the 2x image renders.
+@MainActor
+private final class BenchmarkHostingView: NSHostingView<CRTStage<OverlayHUDView>> {
+    private(set) var passes = 0
+    override func layout() {
+        passes += 1
+        super.layout()
+    }
+}
+
+extension PanelFixtures {
+    @MainActor static func benchmarkOverlay() async throws {
+        _ = PanelFonts.shared
+        var normal = try screen()
+        normal.sample?.battery = nil
+        normal.agents = []
+        var busy = try screen(formFactor: .macStudio)
+        busy.sample?.sensors?.aneWatts = 1.2
+        busy.sample?.memory.swapUsedBytes = 1_610_612_736
+        busy.sample?.cpu.usagePercent = 68
+        var warning = try macBookProScreen()
+        warning.sample?.memory.pressure = "warning"
+        let samples = [normal, busy, warning, try cyberpsychosisScreen()]
+        let states = (0..<60).map { i -> SwiftalOverlayState in
+            var sample = samples[i % 4]
+            sample.revision = UInt64(i)
+            sample.overlayOptions.style = (i / 4).isMultiple(of: 2) ? .xray : .strip
+            let p = OverlayPresentation(screen: sample, agentActiveRecently: i % 4 == 1, options: .init())
+            return SwiftalOverlayState(presentation: p, theme: Theme(), unlocked: false)
+        }
+
+        let signal = Signal(states[0])
+        let metal = try SwiftalHostView(clearColor: .clear) { SwiftalOverlayHUDView(state: signal.value) }
+        enum BenchmarkError: Error { case invalidLayout(Int), emptyMetalFrame, invalidSwiftUIImage }
+        let controller = CRTController(now: { 0 })
+        func stage(_ state: SwiftalOverlayState) -> CRTStage<OverlayHUDView> {
+            CRTStage(controller: controller, backdrop: nil) {
+                OverlayHUDView(presentation: state.presentation, theme: state.theme,
+                               isUnlocked: false, fixtureBackdrop: false, onLock: {})
+            }
+        }
+        let host = BenchmarkHostingView(rootView: stage(states[0]))
+        host.sizingOptions = []
+
+        struct Times {
+            var count = 0
+            var submit = 0.0, layout = 0.0, encode = 0.0, gpu = 0.0, swiftUI = 0.0
+            var metalPasses = 0, hostPasses = 0
+
+            func printRows(_ name: String) {
+                func mean(_ ms: Double) -> String {
+                    String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), ms / Double(count))
+                }
+                print("| \(name) | Swiftal | \(count) | \(mean(submit)) | \(mean(layout)) | \(mean(encode)) | \(mean(gpu)) | \(metalPasses) |")
+                print("| \(name) | SwiftUI | \(count) | \(mean(swiftUI)) | — | — | — | \(hostPasses) |")
+            }
+        }
+
+        func frame(_ state: SwiftalOverlayState, phase: CRTPhase? = nil, into times: inout Times) async throws {
+            let size = state.presentation.estimatedSize(unlocked: false)
+            let before = metal.engine.layoutPassCount
+            let start = CACurrentMediaTime()
+            if let phase {
+                metal.setCRTEnvelope(CRTMath.frame(for: phase).envelope)
+            } else {
+                metal.engine.withBatchedUpdates {
+                    if metal.engine.viewport != state.viewport { metal.engine.setViewport(state.viewport, scale: 2) }
+                    signal.value = state
+                }
+            }
+            times.submit += (CACurrentMediaTime() - start) * 1000
+            await metal.engine.waitUntilIdle()
+            let passes = metal.engine.layoutPassCount - before
+            guard passes == (phase == nil ? 1 : 0), let scene = metal.engine.latestScene,
+                  scene.viewport == state.viewport, scene.scale == 2 else { throw BenchmarkError.invalidLayout(passes) }
+            times.metalPasses += passes
+            if passes > 0 { times.layout += scene.layoutDurationUs / 1000 }
+            let metrics = try metal.metalView.renderer.measureSubmittedFrame()
+            guard metrics.glyphCount > 0, metrics.primitiveCount > 0 else { throw BenchmarkError.emptyMetalFrame }
+            times.encode += metrics.cpuEncodeMS
+            times.gpu += metrics.gpuMS
+
+            let prior = host.passes
+            let begin = CACurrentMediaTime()
+            try autoreleasepool {
+                switch phase {
+                case .turningOn(let progress): controller.tick(progress * CRTMath.turnOnDuration)
+                case .turningOff(let progress): controller.tick(progress * CRTMath.turnOffDuration)
+                default:
+                    host.frame.size = size
+                    host.rootView = stage(state)
+                }
+                host.layoutSubtreeIfNeeded()
+                let renderer = ImageRenderer(content: host.rootView)
+                renderer.scale = 2
+                guard let image = renderer.cgImage, image.width == Int(size.width * 2),
+                      image.height == Int(size.height * 2) else { throw BenchmarkError.invalidSwiftUIImage }
+            }
+            times.swiftUI += (CACurrentMediaTime() - begin) * 1000
+            times.hostPasses += host.passes - prior
+            times.count += 1
+        }
+
+        var warm = Times(), updates = Times(), transitions = Times()
+        await metal.engine.waitUntilIdle()
+        for state in states.prefix(8) { try await frame(state, into: &warm) }
+        for state in states { try await frame(state, into: &updates) }
+        for (state, frames, opening) in [(states[3], 17, true), (states[7], 13, false)] {
+            try await frame(state, into: &warm)
+            if opening { controller.playTurnOn() } else { controller.playTurnOff {} }
+            for i in 1...frames {
+                let p = Double(i) / Double(frames)
+                try await frame(state, phase: opening ? .turningOn(progress: p) : .turningOff(progress: p),
+                                into: &transitions)
+            }
+        }
+        print("| Workload | Renderer | Frames | Main ms/frame | BG layout ms/frame | Encode ms/frame | GPU ms/frame | Layout passes |")
+        print("|---|---|---:|---:|---:|---:|---:|---:|")
+        updates.printRows("HUD")
+        transitions.printRows("CRT")
     }
 }

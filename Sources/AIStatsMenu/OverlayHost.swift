@@ -1,6 +1,6 @@
 import AppKit
 import Combine
-import SwiftUI
+import Swiftal
 
 final class OverlayHUDPanel: NSPanel {
     override var canBecomeKey: Bool { false }
@@ -24,21 +24,17 @@ final class OverlayHUDPanel: NSPanel {
     }
 }
 
-// Let AppKit move the borderless window from non-control content even when SwiftUI
-// is the hit view. The lock button must also work on the first click in another app.
-private final class OverlayHostingView: NSHostingView<CRTStage<OverlayHUDView>> {
-    override var mouseDownCanMoveWindow: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
 @MainActor
 final class OverlayHost: NSObject, NSWindowDelegate {
     let panel = OverlayHUDPanel()
     private let model: AppModel
     private let crt = CRTController()
+    private let screenDriver = CRTScreenDriver(curvature: 0)
+    private var pendingLaunch = false
     private var theme: Theme
     private var observers = Set<AnyCancellable>()
-    private var hostingView: OverlayHostingView?
+    private(set) var hostingView: SwiftalHostView?
+    private var signal: Signal<SwiftalOverlayState>?
     private var presentation: OverlayPresentation?
     private var placement: OverlayHUDOptions?
     private var enabled = false
@@ -59,6 +55,10 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         panel.delegate = self
         panel.appearance = NSAppearance(named: .darkAqua)
         crt.reduceMotion = theme.options.reduceMotion
+        crt.$phase.sink { [weak self] phase in
+            guard let self else { return }
+            self.hostingView?.setCRTEnvelope(CRTMath.frame(for: phase, reduceMotion: self.crt.reduceMotion).envelope)
+        }.store(in: &observers)
         model.statusUpdates.sink { [weak self] in self?.sync() }.store(in: &observers)
         NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: panel)
             .sink { [weak self] _ in self?.sync() }.store(in: &observers)
@@ -124,6 +124,10 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         if toggled && !restoring && model.soundEnabled {
             CyberSoundPlayer.shared.play(enabled ? .crtOn : .crtOff)
         }
+        if !enabled || asleep || inactive || !panel.occlusionState.contains(.visible) {
+            pendingLaunch = false
+            screenDriver.stop()
+        }
         guard enabled else {
             if toggled {
                 crt.playTurnOff { [weak self] in self?.panel.orderOut(nil) }
@@ -132,7 +136,10 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         }
         guard !asleep, !inactive else { return }
         // Do not resize under the pointer, even if a sample changes the visible metrics.
-        if unlocked, dragSettleTimer != nil { return }
+        if unlocked, dragSettleTimer != nil {
+            if let presentation { updateEffect(presentation) }
+            return
+        }
         let opening = toggled || !panel.isVisible || crt.isClosing
         // Explicit settings changes must apply even before AppKit delivers its first occlusion update.
         guard opening || modeChanged || placement != options || panel.occlusionState.contains(.visible) else {
@@ -142,40 +149,87 @@ final class OverlayHost: NSObject, NSWindowDelegate {
 
         let next = OverlayPresentation(screen: model.screen, agentActiveRecently: model.agentActiveRecently,
                                        options: theme.options)
+        if let hostingView {
+            hostingView.engine.withBatchedUpdates { apply(next, opening: opening, reposition: reposition) }
+        } else {
+            apply(next, opening: opening, reposition: reposition)
+        }
+    }
+
+    private func apply(_ next: OverlayPresentation, opening: Bool, reposition: Bool) {
+        let options = model.overlayOptions
         let size = next.estimatedSize(unlocked: unlocked)
         if opening || reposition || placement != options || positionedFrame?.size != size {
             position(size)
         }
         if opening { crt.playTurnOn() }
         if opening || presentation != next {
-            install(next)
+            guard install(next) else { return }
             presentation = next
         }
-        if opening { panel.orderFrontRegardless() }
+        if opening {
+            pendingLaunch = true
+            panel.orderFrontRegardless()
+        }
+        updateEffect(next)
     }
 
-    private func install(_ next: OverlayPresentation) {
-        let root = CRTStage(controller: crt, backdrop: nil) {
-            OverlayHUDView(presentation: next, theme: theme, isUnlocked: unlocked, fixtureBackdrop: false) { [weak self] in
-                guard let self, self.unlocked else { return }
-                self.toggleMoveMode()
+    private func updateEffect(_ next: OverlayPresentation) {
+        guard panel.isVisible, panel.occlusionState.contains(.visible) else { return }
+        screenDriver.configure(enabled: model.crtEffectEnabled, options: theme.options,
+                               overdrive: next.strain.tier == .cyberpsychosis, launch: pendingLaunch)
+        pendingLaunch = false
+    }
+
+    private func install(_ next: OverlayPresentation) -> Bool {
+        let opaque = !theme.options.gutterEffects
+        let clear: ColorRGBA = opaque ? Ink.ground.rgba : .clear
+        let state = SwiftalOverlayState(presentation: next, theme: theme, unlocked: unlocked)
+        if let signal {
+            signal.value = state
+        } else {
+            _ = PanelFonts.shared
+            let signal = Signal(state)
+            let lock: @Sendable () -> Void = { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.unlocked else { return }
+                    self.toggleMoveMode()
+                }
+            }
+            do {
+                let view = try SwiftalHostView(clearColor: clear) {
+                    SwiftalOverlayHUDView(state: signal.value, onLock: lock)
+                }
+                view.allowsWindowDrag = true
+                view.acceptsFirstMouseClick = true
+                view.autoresizingMask = [.width, .height]
+                view.setCRTEnvelope(crt.frame.envelope)
+                screenDriver.attach(view)
+                view.wantsLayer = true
+                view.layer?.masksToBounds = true
+                self.hostingView = view
+                self.signal = signal
+            } catch {
+                NSLog("AIStats HUD Metal initialization failed: %@", String(describing: error))
+                return false
             }
         }
-        let opaque = !theme.options.gutterEffects
-        if let hostingView, (hostingView === panel.contentView) == opaque {
-            hostingView.rootView = root
-        } else {
-            let hostingView = OverlayHostingView(rootView: root)
-            hostingView.sizingOptions = []
+        guard let hostingView else { return false }
+        hostingView.layer?.cornerRadius = next.style.cornerRadius
+        if hostingView.window == nil || (panel.contentView === hostingView) != opaque {
+            if hostingView.window != nil {
+                hostingView.updateClearColor(clear)
+                if panel.contentView === hostingView { panel.contentView = nil }
+                else { hostingView.removeFromSuperview() }
+            }
             hostingView.frame = CGRect(origin: .zero, size: panel.frame.size)
-            hostingView.autoresizingMask = [.width, .height]
-            self.hostingView = hostingView
             if opaque {
-                // The SwiftUI capsule supplies the opaque fill, including during fixture rendering.
                 panel.contentView = hostingView
             } else if #available(macOS 26.0, *) {
                 let glass = NSGlassEffectView(frame: hostingView.frame)
-                glass.style = .regular
+                glass.style = .clear
+                glass.wantsLayer = true
+                glass.layer?.masksToBounds = true
                 glass.contentView = hostingView
                 panel.contentView = glass
             } else {
@@ -192,12 +246,14 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         }
         if #available(macOS 26.0, *), let glass = panel.contentView as? NSGlassEffectView {
             glass.cornerRadius = next.style.cornerRadius
+            glass.layer?.cornerRadius = next.style.cornerRadius
             let rgb = next.tint
             let tint = NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 0.56)
             if glass.tintColor != tint { glass.tintColor = tint }
         } else if let blur = panel.contentView as? NSVisualEffectView {
             blur.layer?.cornerRadius = next.style.cornerRadius
         }
+        return true
     }
 
     private func position(_ size: CGSize) {

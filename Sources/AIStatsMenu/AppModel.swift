@@ -28,6 +28,7 @@ struct ScreenSnapshot {
     var overlayOptions = OverlayHUDOptions()
     var overlayUnlocked = false
     var soundEnabled = true
+    var crtEffectEnabled = true
     var launchAtLogin = LaunchAtLoginState()
 
     func sessionCount(_ target: AgentTarget) -> Int {
@@ -53,6 +54,16 @@ final class AppModel {
     private let defaults: UserDefaults
     var menuBarOptions: MenuBarOptions { screen.menuBarOptions }
     var overlayOptions: OverlayHUDOptions { screen.overlayOptions }
+    var crtEffectEnabled: Bool { screen.crtEffectEnabled }
+
+    func setCRTEffectEnabled(_ enabled: Bool) {
+        guard enabled != crtEffectEnabled else { return }
+        defaults.set(enabled, forKey: "crtEffectEnabled")
+        screen.crtEffectEnabled = enabled
+        publishScreen()
+        statusUpdates.send()
+    }
+
     var soundEnabled: Bool { screen.soundEnabled }
 
     func setMenuBarOptions(_ next: MenuBarOptions) {
@@ -270,6 +281,7 @@ final class AppModel {
         self.lanes = lanes ?? .live(gate: processGate, orphanPoll: orphanPoll)
         screen.menuBarOptions = .load(from: defaults)
         screen.overlayOptions = .load(from: defaults)
+        screen.crtEffectEnabled = defaults.object(forKey: "crtEffectEnabled") as? Bool ?? true
         screen.soundEnabled = CyberSoundPlayer.loadEnabled(from: defaults)
         history = HistoryStore(directory: directory)
         self.termination = termination ?? .live(home: directory)

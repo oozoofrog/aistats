@@ -38,7 +38,20 @@ struct FocusRequest: Equatable {
     let target: FocusTarget
 }
 
+// Survives switching between native surfaces and the composited CRT subtree.
+@Observable final class PanelSelection {
+    var showMenuBarOptions: Bool
+    var metric: MetricID
+
+    init(showMenuBarOptions: Bool = false, metric: MetricID = .cpu) {
+        self.showMenuBarOptions = showMenuBarOptions
+        self.metric = metric
+    }
+}
+
 final class PanelContent: ObservableObject {
+    let selection = PanelSelection()
+    let scroll = PanelScroll()
     @Published var data: PanelData
     @Published var theme: Theme
     @Published var size: CGSize
@@ -52,6 +65,7 @@ final class PanelContent: ObservableObject {
     let setMenuBarOptions: (MenuBarOptions) -> Void
     let setOverlayOptions: (OverlayHUDOptions) -> Void
     let toggleOverlayMoveMode: () -> Void
+    let setCRTEffectEnabled: (Bool) -> Void
     let setSoundEnabled: (Bool) -> Void
     let setLaunchAtLogin: (Bool) -> Void
     let openLoginItemsSettings: () -> Void
@@ -63,6 +77,7 @@ final class PanelContent: ObservableObject {
          setMenuBarOptions: @escaping (MenuBarOptions) -> Void = { _ in },
          setOverlayOptions: @escaping (OverlayHUDOptions) -> Void = { _ in },
          toggleOverlayMoveMode: @escaping () -> Void = {},
+         setCRTEffectEnabled: @escaping (Bool) -> Void = { _ in },
          setSoundEnabled: @escaping (Bool) -> Void = { _ in },
          setLaunchAtLogin: @escaping (Bool) -> Void = { _ in },
          openLoginItemsSettings: @escaping () -> Void = {}) {
@@ -78,13 +93,14 @@ final class PanelContent: ObservableObject {
         self.setMenuBarOptions = setMenuBarOptions
         self.setOverlayOptions = setOverlayOptions
         self.toggleOverlayMoveMode = toggleOverlayMoveMode
+        self.setCRTEffectEnabled = setCRTEffectEnabled
         self.setSoundEnabled = setSoundEnabled
         self.setLaunchAtLogin = setLaunchAtLogin
         self.openLoginItemsSettings = openLoginItemsSettings
     }
 
     func artwork(_ id: EffectID, _ artwork: Artwork) -> some View {
-        MotionArtwork(cell: cells[id]!, artwork: artwork, decoration: decoration).equatable()
+        PanelArtwork(cell: cells[id]!, artwork: artwork, decoration: decoration).equatable()
     }
 
     /// A decoding instrument label. Titles in `InstrumentLayout.known` reuse one layout, so `.equatable()` holds.
@@ -124,18 +140,18 @@ struct PanelView: View {
     @ObservedObject var content: PanelContent
     let fixtureScrollOffset: CGFloat?
     let processPin: ProcessModule.Pin?
-    @State private var showMenuBarOptions = false
-    @State private var selectedMetric: MetricID
+    @Bindable private var selection: PanelSelection
 
     init(content: PanelContent, fixtureScrollOffset: CGFloat? = nil, initialSelectedMetric: MetricID = .cpu,
          showMenuBarOptions: Bool = false, processPin: ProcessModule.Pin? = nil) {
-        _showMenuBarOptions = State(initialValue: showMenuBarOptions)
         self.content = content
         self.fixtureScrollOffset = fixtureScrollOffset
         self.processPin = processPin
-        _selectedMetric = State(initialValue: initialSelectedMetric)
+        selection = fixtureScrollOffset == nil ? content.selection
+            : PanelSelection(showMenuBarOptions: showMenuBarOptions, metric: initialSelectedMetric)
     }
 
+    @Environment(\.panelCRTActive) private var panelCRTActive
     @FocusState private var focus: PanelFocus?
 
     private var data: PanelData { content.data }
@@ -144,12 +160,18 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: S.sectionGap) {
             header
-            if let fixtureScrollOffset {
+            if panelCRTActive || fixtureScrollOffset != nil {
                 GeometryReader { viewport in
                     bodyContents.fixedSize(horizontal: false, vertical: true)
-                        .offset(y: -fixtureScrollOffset)
+                        .onGeometryChange(for: CGFloat.self) { proxy in
+                            max(0, proxy.size.height - viewport.size.height)
+                        } action: { overflow in
+                            if fixtureScrollOffset == nil { content.scroll.overflow = overflow }
+                        }
+                        .offset(y: -(fixtureScrollOffset ?? content.scroll.offset))
                         .frame(height: viewport.size.height, alignment: .top)
                         .clipped()
+                        .contentShape(Rectangle())
                 }
             } else {
                 ScrollView { bodyContents }
@@ -165,6 +187,7 @@ struct PanelView: View {
         .foregroundStyle(Ink.text.color)
         .environment(\.panelTheme, content.theme)
         .environment(\.fixtureRender, fixtureScrollOffset != nil)
+        .environment(\.swiftalLiveHost, !panelCRTActive && fixtureScrollOffset == nil && !content.decoration.usesCanvas)
         .onChange(of: content.focusRequest, initial: true) { _, request in
             guard let request, content.decoration.exposure.isCurrent else { return }
             if let restored = PanelFocus.restored(request.target, in: screen) { focus = restored }
@@ -182,8 +205,8 @@ struct PanelView: View {
     private var bodyContents: some View {
         VStack(alignment: .leading, spacing: S.sectionGap) {
             if !data.warnings.isEmpty { warnings }
-            if let metric = data.display(selectedMetric), screen.sample != nil {
-                MacAnatomyView(data: data, selection: $selectedMetric, focus: $focus, sparkCell: content.cells[.spark])
+            if let metric = data.display(selection.metric), screen.sample != nil {
+                MacAnatomyView(data: data, selection: $selection.metric, focus: $focus, sparkCell: content.cells[.spark])
                 inspector(metric)
             } else {
                 Label("측정 중…", systemImage: "waveform.path")
@@ -305,9 +328,9 @@ struct PanelView: View {
 
     @ViewBuilder private var menuBarControls: some View {
         let options = screen.menuBarOptions
-        Button { showMenuBarOptions.toggle() } label: {
+        Button { selection.showMenuBarOptions.toggle() } label: {
             HStack(spacing: S.xs) {
-                Image(systemName: showMenuBarOptions ? "chevron.down" : "chevron.right")
+                Image(systemName: selection.showMenuBarOptions ? "chevron.down" : "chevron.right")
                     .accessibilityHidden(true)
                 Text("메뉴 막대").fixedSize()
                 Spacer(minLength: S.xs)
@@ -321,10 +344,10 @@ struct PanelView: View {
         .buttonStyle(PanelButtonStyle(focused: focus == .menuBarToggle))
         .focusable().focusEffectDisabled().focused($focus, equals: .menuBarToggle)
         .accessibilityLabel("메뉴 막대")
-        .accessibilityValue(options.summaryText + (screen.soundEnabled ? ", 사운드 켜짐" : ", 사운드 꺼짐") + (showMenuBarOptions ? ", 펼쳐짐" : ", 접힘"))
+        .accessibilityValue(options.summaryText + (screen.soundEnabled ? ", 사운드 켜짐" : ", 사운드 꺼짐") + (selection.showMenuBarOptions ? ", 펼쳐짐" : ", 접힘"))
         .accessibilityIdentifier("aistats.menuBarToggle")
 
-        if showMenuBarOptions {
+        if selection.showMenuBarOptions {
             HStack(spacing: S.xxs) {
                 ForEach(MenuBarMetric.allCases, id: \.self) { metric in
                     KeyToggle(title: metric.tag, isOn: Binding(
@@ -359,11 +382,12 @@ struct PanelView: View {
                               if let corner { content.setOverlayOptions(overlay.pinned(to: corner)) }
                           }), arrangement: .stretch, help: { $0?.fullLabel ?? "" })
             }
-            KeyToggle(
-                title: "사운드 효과",
-                isOn: Binding(get: { screen.soundEnabled }, set: content.setSoundEnabled)
-            )
-            .accessibilityIdentifier("aistats.soundEffects")
+            HStack {
+                KeyToggle(title: "사운드 효과", isOn: Binding(get: { screen.soundEnabled }, set: content.setSoundEnabled))
+                    .accessibilityIdentifier("aistats.soundEffects")
+                KeyToggle(title: "브라운관 효과", isOn: Binding(get: { screen.crtEffectEnabled }, set: content.setCRTEffectEnabled))
+                    .accessibilityIdentifier("aistats.crtEffect")
+            }
         }
     }
 
@@ -421,7 +445,7 @@ struct PanelView: View {
     }
 
     private func inspector(_ metric: MetricDisplay) -> some View {
-        let id = selectedMetric
+        let id = selection.metric
         let label = data.label(id)
         let context = data.hardwareContext(id)
         return VStack(alignment: .leading, spacing: S.rowGap) {
@@ -474,7 +498,7 @@ struct PanelView: View {
                 if !content.theme.options.reduceMotion && (gpu ? screen.gpuHistory : screen.cpuHistory).count >= 2 {
                     content.artwork(.chartScan, .chartMask)
                 }
-                content.artwork(gpu ? .gpuChartChange : .chartChange, .chart)
+                SwiftalHistoryChartView(history: gpu ? screen.gpuHistory : screen.cpuHistory)
             }
             .frame(height: S.plotHeight)
             HStack {
@@ -619,6 +643,49 @@ struct Glyph: View {
     }
 }
 
+// AppKit drawing surfaces are outside the texture sampled by layerEffect.
+private struct PanelArtwork: View, Equatable {
+    let cell: FrameCell
+    let artwork: Artwork
+    let decoration: DecorationContext
+    @Environment(\.panelCRTActive) private var active
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.cell === rhs.cell && lhs.artwork == rhs.artwork && lhs.decoration.exposure === rhs.decoration.exposure
+    }
+
+    var body: some View {
+        if active && !decoration.usesCanvas {
+            AnimatedCanvas(cell: cell, artwork: artwork, decoration: decoration)
+        } else {
+            MotionArtwork(cell: cell, artwork: artwork, decoration: decoration)
+        }
+    }
+
+    private struct AnimatedCanvas: View {
+        @ObservedObject var cell: FrameCell
+        let artwork: Artwork
+        let decoration: DecorationContext
+        @Environment(\.panelTheme) private var theme
+
+        var body: some View {
+            let frame = artwork.visibleFrame(cell.frame)
+            Canvas { context, size in
+                context.withCGContext { cg in
+                    if decoration.draw(artwork, effect: cell.id, event: "Effect draw", paint: {
+                        artwork.draw(cg, size, frame: frame, options: theme.options)
+                    }) {
+                        cell.recordDraw(frame)
+                    }
+                }
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 struct InstrumentLabel: View, Equatable {
     let layout: InstrumentLayout
     let color: Ink
@@ -633,7 +700,7 @@ struct InstrumentLabel: View, Equatable {
 
     var body: some View {
         let ink = theme.options.increaseContrast && color == .muted ? Ink.text : color
-        MotionArtwork(cell: boot, artwork: .label(layout, ink), decoration: decoration)
+        PanelArtwork(cell: boot, artwork: .label(layout, ink), decoration: decoration)
             .equatable()
             .frame(width: layout.width, height: layout.height)
             .accessibilityRepresentation { Text(verbatim: layout.title) }

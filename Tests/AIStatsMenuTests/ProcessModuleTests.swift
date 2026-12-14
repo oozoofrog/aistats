@@ -1,9 +1,29 @@
 import Foundation
+import SwiftUI
 @_spi(Fixtures) @testable import StatsCore
 import Testing
 @testable import AIStatsMenu
 
 struct ProcessModuleTests {
+    @MainActor @Test func expandedTraceRowsExtendTheCRTPanelScrollRange() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let processes = (1...32).map { index in
+            ProcessTree.FixtureProcess(pid: Int32(100 + index), ppid: 1, name: "node-\(index)",
+                                       started: now.addingTimeInterval(-60), cpuPercent: Double(33 - index))
+        }
+        let tree = ProcessTree(fixture: processes, sessions: [], at: now)
+        try #require(tree.unknown.count == processes.count)
+        for width: CGFloat in [264, 324] {
+            func height(fixture: Bool) -> CGFloat {
+                NSHostingView(rootView: ProcessTreeView(tree: tree, metric: .cpu, narrow: width < 300)
+                    .environment(\.panelCRTActive, true)
+                    .environment(\.fixtureRender, fixture)
+                    .frame(width: width).fixedSize(horizontal: false, vertical: true)).fittingSize.height
+            }
+            #expect(height(fixture: false) > height(fixture: true) + 240)
+        }
+    }
+
     // MARK: SCAN rows
 
     @Test func scanRowsCarryIdentityScalesAndTheCulprit() throws {

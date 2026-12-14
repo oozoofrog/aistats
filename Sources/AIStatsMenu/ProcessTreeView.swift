@@ -27,6 +27,7 @@ struct ProcessTreeView: View {
     @FocusState private var focused: Bool
     @AccessibilityFocusState private var accessibleRow: String?
     @Environment(\.panelTheme) private var theme
+    @Environment(\.panelCRTActive) private var panelCRTActive
     @Environment(\.fixtureRender) private var fixtureRender
 
     static let ownWidth: CGFloat = 52
@@ -191,12 +192,13 @@ struct ProcessTreeView: View {
 
     @ViewBuilder
     private func list(_ rows: [TreeItem], relative: Double, leaders: (cpu: Int32?, memory: Int32?)) -> some View {
-        if fixtureRender {
-            // ImageRenderer cannot draw an AppKit scroll view; the fixture clips the same rows at the same cap.
+        if panelCRTActive || fixtureRender {
+            // The CRT panel scrolls the entire tree outside the shader. Only static
+            // fixtures need to match the native list's 240-point viewport.
             VStack(alignment: .leading, spacing: 1) {
                 ForEach(rows) { row($0, relative: relative, leaders: leaders).id($0.id) }
             }
-            .frame(maxWidth: .infinity, maxHeight: 240, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: fixtureRender ? 240 : nil, alignment: .topLeading)
             .clipped()
         } else {
             ScrollView(.vertical) {

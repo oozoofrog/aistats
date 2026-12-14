@@ -200,10 +200,11 @@ enum EffectID: Hashable {
 
     func fps(quiet: Bool) -> Double {
         guard period != nil else { return Motion.oneShotFPS }
+        guard quiet else { return Motion.loopFPS }
         switch self {
-        case .grid, .shimmer: return quiet ? Motion.quietGutterFPS : Motion.loopFPS
-        case .chartScan: return quiet ? Motion.quietChartFPS : Motion.loopFPS
-        case .spark: return quiet ? Motion.quietSparkFPS : Motion.loopFPS
+        case .grid, .shimmer: return Motion.quietGutterFPS
+        case .chartScan: return Motion.quietChartFPS
+        case .spark: return Motion.quietSparkFPS
         default: return Motion.loopFPS
         }
     }

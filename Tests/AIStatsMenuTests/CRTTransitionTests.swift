@@ -1,9 +1,132 @@
 import AppKit
 import SwiftUI
+import class Swiftal.SwiftalHostView
+import struct Swiftal.CRTScreenEffect
 import Testing
 @testable import AIStatsMenu
 
 struct CRTTransitionTests {
+    @Test func launchLosesSyncThreeTimesThenSettles() {
+        let curve = CRTMath.launchGlitch(progress:)
+        #expect(curve(0) == 1)
+        #expect(curve(1.0 / 3) > curve(1.0 / 6))
+        #expect(curve(2.0 / 3) > curve(0.5))
+        #expect(curve(1.0 / 3) > curve(2.0 / 3))
+        #expect(curve(0.99) < 0.001)
+        #expect(curve(1) == 0 && curve(2) == 0)
+    }
+
+    @MainActor @Test func burstStopsOnDisableCloseAndReduceMotion() {
+        let driver = CRTScreenDriver()
+        driver.configure(enabled: true, options: .init(), overdrive: true, launch: true)
+        #expect(driver.isLaunching && driver.effect.glitchIntensity > 0.9)
+        driver.configure(enabled: true, options: .init(reduceMotion: true), overdrive: true, launch: true)
+        #expect(!driver.isLaunching && driver.effect.glitchIntensity == 0)
+        #expect(driver.effect.enabled)
+        driver.configure(enabled: true, options: .init(), overdrive: true)
+        #expect(!driver.isLaunching && driver.effect.glitchIntensity == 0.22)
+        driver.stop()
+        #expect(!driver.isLaunching && driver.effect.glitchIntensity == 0)
+        driver.configure(enabled: true, options: .init(), overdrive: false, launch: true)
+        driver.configure(enabled: false, options: .init(), overdrive: true, launch: true)
+        #expect(!driver.isLaunching && !driver.effect.enabled)
+    }
+
+    @MainActor @Test func panelBurstCompositesBothWidgetsOnceAndRestoresLiveHosts() async throws {
+        let driver = CRTScreenDriver()
+        let data = PanelData(try PanelFixtures.screen())
+        let exposure = Exposure()
+        let motion = HostMotion(host: "shader-test", clock: AnimationClock(time: { 0 }))
+        motion.expose(exposure, data: data)
+        defer {
+            exposure.invalidate()
+            motion.pause(closing: true)
+        }
+        let content = PanelContent(data: data, theme: Theme(), size: CGSize(width: S.panelWidth, height: S.panelHeight),
+            decoration: DecorationContext(host: motion.host, exposure: exposure),
+            cells: motion.cells, perform: { _, _ in }, refreshRegistrations: {}, confirm: { _ in })
+        let container = NSHostingView(rootView: HostShell(crt: CRTController(), size: content.size,
+                                                         panel: content, screenDriver: driver))
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: content.size),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = container
+        func hostCount(_ view: NSView) -> Int {
+            if view is SwiftalHostView { return 1 }
+            return view.subviews.reduce(0) { $0 + hostCount($1) }
+        }
+        container.layoutSubtreeIfNeeded()
+        #expect(hostCount(container) == 2)
+        driver.configure(enabled: true, options: .init(), overdrive: false, launch: true)
+        container.layoutSubtreeIfNeeded()
+        #expect(hostCount(container) == 0)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while driver.isLaunching && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!driver.isLaunching)
+        #expect(driver.effect.enabled && driver.effect.glitchIntensity == 0)
+        #expect(driver.effect.curvature == 0.028)
+        #expect(content.scroll.overflow > 0)
+        driver.configure(enabled: true, options: .init(increaseContrast: true), overdrive: false)
+        #expect(driver.effect.curvature == 0.014
+            && driver.effect.scanlineIntensity == CRTScreenEffect.cyberpunkCRT(highContrast: true).scanlineIntensity)
+        driver.configure(enabled: false, options: .init(), overdrive: false)
+        container.layoutSubtreeIfNeeded()
+        #expect(hostCount(container) == 2)
+    }
+
+    @MainActor @Test func fullPanelShaderChangesHeaderBodyAndFooter() throws {
+        try #require(CRTPanelShader.library != nil)
+        let data = PanelData(try PanelFixtures.screen())
+        let exposure = Exposure()
+        let motion = HostMotion(host: "shader-test", clock: AnimationClock(time: { 0 }))
+        motion.expose(exposure, data: data)
+        defer {
+            exposure.invalidate()
+            motion.pause(closing: true)
+        }
+        let content = PanelContent(data: data, theme: Theme(), size: CGSize(width: S.panelWidth, height: S.panelHeight),
+            decoration: DecorationContext(host: motion.host, exposure: exposure, usesCanvas: true),
+            cells: motion.cells, perform: { _, _ in }, refreshRegistrations: {}, confirm: { _ in })
+        func render(_ effect: CRTScreenEffect) throws -> NSBitmapImageRep {
+            let renderer = ImageRenderer(content: CRTStageView(frame: .identity, screenEffect: effect) {
+                PanelView(content: content, fixtureScrollOffset: 0)
+            })
+            renderer.scale = 2
+            return NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        }
+        let plain = try render(.off)
+        let steady = try render(.screen(glitch: 0, time: 0, options: .init()))
+        let burst = try render(.screen(glitch: CRTMath.launchGlitch(progress: 1.0 / 3),
+                                       time: Float(CRTMath.launchDuration / 3), options: .init()))
+        for image in [plain, steady, burst] {
+            var yellow = 0
+            for x in stride(from: 60, to: 400, by: 4) {
+                let pixel = try #require(image.colorAt(x: x, y: 60))
+                if pixel.redComponent > 0.5 && pixel.greenComponent > 0.5 && pixel.blueComponent < 0.3 {
+                    yellow += 1
+                }
+            }
+            #expect(yellow > 20)
+        }
+        for rows in [32..<100, 200..<590, 620..<880, 895..<990, 1070..<1300, 1420..<1500] {
+            var scanned = 0
+            var torn = 0
+            for y in stride(from: rows.lowerBound, to: rows.upperBound, by: 3) {
+                for x in stride(from: 50, to: 710, by: 7) {
+                    let original = try #require(plain.colorAt(x: x, y: y))
+                    guard original.redComponent > 0.6 || original.greenComponent > 0.6 else { continue }
+                    let crt = try #require(steady.colorAt(x: x, y: y))
+                    let glitch = try #require(burst.colorAt(x: x, y: y))
+                    if abs(original.greenComponent - crt.greenComponent) > 0.04 { scanned += 1 }
+                    if abs(crt.redComponent - glitch.redComponent) > 0.15 { torn += 1 }
+                }
+            }
+            #expect(scanned > 10, "Missing CRT in rows \(rows)")
+            #expect(torn > 10, "Missing glitch in rows \(rows)")
+        }
+    }
+
     @Test func ignitionAndRasterExpansion() {
         check(.turningOn(progress: 0), x: 0.12, y: 0.012, content: 0, flash: 0.2,
               width: 0.04, beam: 0.85, dot: 1, lines: 0)
@@ -96,7 +219,8 @@ struct CRTTransitionTests {
     }
 
     @Test @MainActor func duplicateClosesKeepOriginalDeadlineAndDrainOnce() {
-        #expect(CRTMath.fps == 60)
+        #expect(CRTMath.fps == 120)
+        #expect(Motion.oneShotFPS == 120)
         #expect(CRTMath.turnOffDuration == 0.22)
         #expect(CRTMath.turnOnDuration == 0.28)
         var now = 100.0

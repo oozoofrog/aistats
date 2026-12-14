@@ -1,3 +1,5 @@
+import class Swiftal.SwiftalHostView
+import struct Swiftal.Point2D
 import AppKit
 import StatsCore
 import SwiftUI
@@ -188,5 +190,79 @@ struct MacAnatomyAndCRTHostTests {
             images.insert(pixels)
         }
         #expect(images.count == 4)
+    }
+}
+
+extension MacAnatomyAndCRTHostTests {
+    @MainActor private func metalHost(in view: NSView) -> SwiftalHostView? {
+        if let host = view as? SwiftalHostView { return host }
+        for child in view.subviews {
+            if let host = metalHost(in: child) { return host }
+        }
+        return nil
+    }
+
+    @MainActor @Test func liveMetalStageSelectsEveryPackageAndIgnoresEmptySpace() throws {
+        let size = CGSize(width: 128, height: MacAnatomyLayout.stageHeight)
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        var selections: [MetricID] = []
+        func view(_ factor: MacFormFactor) throws -> some View {
+            let data = PanelData(try PanelFixtures.screen(formFactor: factor))
+            let scene = SwiftalMacSchematic(layout: MacAnatomyLayout(factor),
+                readings: CutawayReadings(data.screen, strain: data.strain, options: .init()),
+                selection: nil, options: .init(), phase: nil)
+            return SwiftalMacStageView(scene: scene, soundEnabled: false) { selections.append($0) }
+                .frame(width: size.width, height: size.height)
+                .environment(\.swiftalLiveHost, true)
+        }
+        let container = NSHostingView(rootView: try view(.macMini))
+        window.contentView = container
+        container.layoutSubtreeIfNeeded()
+        let host = try #require(metalHost(in: container))
+        for factor in MacFormFactor.allCases {
+            container.rootView = try view(factor)
+            container.layoutSubtreeIfNeeded()
+            #expect(metalHost(in: container) === host)
+            let tap = try #require(host.metalView.onPointerTap)
+            #expect(!tap(Point2D(x: 0, y: 0)))
+            let layout = MacAnatomyLayout(factor)
+            for id in MetricID.allCases {
+                for unit in try #require(layout.components[id]) {
+                    let box = unit.applying(layout.transform(in: size))
+                    selections.removeAll()
+                    #expect(tap(Point2D(x: Float(box.midX), y: Float(box.midY))))
+                    #expect(selections == [id])
+                }
+            }
+        }
+    }
+
+    @MainActor @Test func liveHistoryChangesPixelsWithoutLayoutOrHostReplacement() async throws {
+        let screen = try PanelFixtures.screen()
+        func chart(_ history: [CPUPoint]) -> some View {
+            SwiftalHistoryChartView(history: history).frame(width: 324, height: S.plotHeight)
+                .environment(\.swiftalLiveHost, true)
+        }
+        let container = NSHostingView(rootView: chart(screen.cpuHistory))
+        container.frame.size = CGSize(width: 324, height: S.plotHeight)
+        container.layoutSubtreeIfNeeded()
+        let host = try #require(metalHost(in: container))
+        await host.engine.waitUntilIdle()
+        let passes = host.engine.layoutPassCount
+        let scene = try #require(host.engine.latestScene)
+        #expect(scene.primitives.filter { $0.kind == .sparklineSlot }.count == 1)
+        #expect(scene.primitives.filter { $0.kind == .lineSegment }.count == 3)
+        func pixels() throws -> Data {
+            let image = try host.metalView.renderer.renderOffscreen(scene: scene)
+            return try #require(image.dataProvider?.data) as Data
+        }
+        let cpu = try pixels()
+        container.rootView = chart(screen.gpuHistory)
+        container.layoutSubtreeIfNeeded()
+        await host.engine.waitUntilIdle()
+        #expect(metalHost(in: container) === host)
+        #expect(host.engine.layoutPassCount == passes)
+        #expect(try pixels() != cpu)
     }
 }

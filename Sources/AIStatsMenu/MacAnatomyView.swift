@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Dimensions are percentages of the chassis, independent of the panel's scale.
 /// The first package in a bank carries the callout.
-struct MacAnatomyLayout {
+struct MacAnatomyLayout: Equatable {
     static let slotHeight: CGFloat = 60
     static let gap: CGFloat = 8
     static let stageHeight = 3 * slotHeight + 2 * gap
@@ -124,7 +124,7 @@ struct MacAnatomyLayout {
     }
 }
 
-private extension MetricID {
+extension MetricID {
     static let left: [Self] = [.cpu, .gpu, .network]
     static let right: [Self] = [.memory, .disk, .battery]
     var onLeft: Bool { Self.left.contains(self) }
@@ -179,7 +179,7 @@ struct MacAnatomyView: View {
     let data: PanelData
     @Binding var selection: MetricID
     let focus: FocusState<PanelFocus?>.Binding
-    /// The `.spark` loop. Only the small spark and gauge layers observe it.
+    /// The `.spark` loop. Only the stage and gauge observe it.
     var sparkCell: FrameCell? = nil
     /// Pins the spark phase for fixtures and tests.
     var staticSparkPhase: Double? = nil
@@ -196,18 +196,13 @@ struct MacAnatomyView: View {
                     .padding(.trailing, MacAnatomyLayout.gaugeGap)
                 column(MetricID.left).frame(width: columns.column)
                 let readings = CutawayReadings(data.screen, strain: data.strain, options: theme.options, metrics: data.metrics)
-                MacSchematicCanvas(layout: layout, readings: readings, selection: selection, options: theme.options)
-                    .overlay {
-                        if !data.strain.faults.isEmpty {
-                            SparkPhaseReader(cell: staticSparkPhase == nil ? sparkCell : nil) { phase in
-                                SparkCanvas(layout: layout, readings: readings,
-                                            phase: staticSparkPhase ?? phase ?? SparkGeometry.restingPhase,
-                                            options: theme.options)
-                            }
-                        }
-                    }
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
+                SparkPhaseReader(cell: staticSparkPhase == nil && !readings.faults.isEmpty ? sparkCell : nil) { phase in
+                    SwiftalMacStageView(scene: SwiftalMacSchematic(
+                        layout: layout, readings: readings, selection: selection, options: theme.options,
+                        phase: staticSparkPhase ?? phase ?? SparkGeometry.restingPhase
+                    ), soundEnabled: data.screen.soundEnabled) { selection = $0 }
+                }
+                .accessibilityHidden(true)
                 column(MetricID.right).frame(width: columns.column)
             }
         }
@@ -545,7 +540,7 @@ extension StrainTier {
     }
 }
 
-/// Reads the `.spark` phase in a small subtree, so a 15 fps tick re-renders only that subtree.
+/// Reads the `.spark` phase in a small subtree, so a spark tick re-renders only that subtree.
 /// A nil cell renders the content once with a nil phase.
 struct SparkPhaseReader<Content: View>: View {
     let cell: FrameCell?

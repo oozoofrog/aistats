@@ -1,4 +1,7 @@
 import Combine
+import Metal
+import struct Swiftal.CRTScreenEffect
+import class Swiftal.SwiftalHostView
 import SwiftUI
 
 enum CRTPhase: Equatable {
@@ -34,7 +37,15 @@ struct CRTFrame: Equatable {
 enum CRTMath {
     static let turnOnDuration = 0.28
     static let turnOffDuration = 0.22
-    static let fps = 60.0
+    static let fps = 120.0
+    static let launchDuration = 0.55
+
+    static func launchGlitch(progress: Double) -> Float {
+        let p = MotionMath.clamp(progress)
+        // Three sync losses, with the second peak just as the raster expands.
+        let pulse = pow(max(0, cos(p * 6 * .pi)), 4)
+        return Float((1 - p * p * (3 - 2 * p)) * (0.28 + 0.72 * pulse))
+    }
 
     static func frame(for phase: CRTPhase, reduceMotion: Bool = false) -> CRTFrame {
         switch phase {
@@ -90,6 +101,119 @@ enum CRTMath {
         let remaining = (1 - p) / (1 - 0.88)
         return CRTFrame(scaleX: 0.03, scaleY: 0.012, contentOpacity: 0,
                         flashOpacity: 0.25 * remaining, beamWidthFraction: 0.04, dotOpacity: remaining)
+    }
+}
+
+enum CRTPanelShader {
+    static let curvature: Float = 0.028
+    static let library: ShaderLibrary? = {
+        var bundle = PanelFonts.shared.bundle
+        #if SWIFT_PACKAGE
+        // SwiftPM's test runner locates resources via its module override.
+        // Avoid Bundle.module's fatal error in an app missing its resource bundle.
+        if bundle == nil, Bundle(for: CRTScreenDriver.self).bundleURL.pathExtension == "xctest" {
+            bundle = Bundle.module
+        }
+        #endif
+        guard let url = bundle?.url(forResource: "CRTPanel", withExtension: "metallib", subdirectory: "Fonts"),
+              let device = MTLCreateSystemDefaultDevice(),
+              let metal = try? device.makeLibrary(URL: url),
+              metal.functionNames.contains("crtPanel") else { return nil }
+        return ShaderLibrary(url: url)
+    }()
+
+    static func shader(library: ShaderLibrary, size: CGSize, effect: CRTScreenEffect) -> Shader {
+        library.crtPanel(.float2(size), .float(effect.curvature),
+            .float(effect.scanlineIntensity), .float(effect.grilleIntensity),
+            .float(effect.chromaticAberration), .float(effect.vignette), .float(effect.bloom),
+            .float(effect.glitchIntensity), .float(effect.time))
+    }
+}
+
+extension CRTScreenEffect {
+    static func screen(glitch: Float, time: Float, options: DisplayOptions,
+                       curvature: Float = CRTPanelShader.curvature) -> Self {
+        var effect = cyberpunkCRT(glitch: glitch, time: time, reduceMotion: options.reduceMotion,
+                                  highContrast: options.increaseContrast)
+        effect.curvature = curvature * (options.increaseContrast ? 0.5 : 1)
+        return effect
+    }
+}
+
+/// One burst per visible window. Only the compositing stage observes the launch clock.
+@MainActor
+final class CRTScreenDriver: ObservableObject {
+    private let curvature: Float
+
+    init(curvature: Float = CRTPanelShader.curvature) {
+        self.curvature = curvature
+    }
+
+    private let hosts = NSHashTable<SwiftalHostView>.weakObjects()
+    private let epoch = ProcessInfo.processInfo.systemUptime
+    private var timer: Timer?
+    private var start = 0.0
+    private var enabled = false
+    private var options = DisplayOptions()
+    private var overdrive = false
+    @Published private(set) var effect = CRTScreenEffect.off
+    var isLaunching: Bool { timer != nil }
+
+    deinit { timer?.invalidate() }
+
+    func attach(_ host: SwiftalHostView) {
+        if !hosts.contains(host) { hosts.add(host) }
+        host.setScreenEffect(effect)
+    }
+
+    func configure(enabled: Bool, options: DisplayOptions, overdrive: Bool, launch: Bool = false) {
+        self.enabled = enabled
+        self.options = options
+        self.overdrive = overdrive
+        if !enabled || options.reduceMotion {
+            stop()
+            return
+        }
+        if launch {
+            timer?.invalidate()
+            start = ProcessInfo.processInfo.systemUptime - epoch
+            let timer = Timer(timeInterval: 1 / CRTMath.fps, repeats: true) { [weak self] fired in
+                MainActor.assumeIsolated {
+                    guard let self, self.timer === fired else { return }
+                    self.tick()
+                }
+            }
+            self.timer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        tick()
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        overdrive = false
+        tick()
+    }
+
+    func spark() {
+        if overdrive && !isLaunching { tick() }
+    }
+
+    private func tick() {
+        let time = ProcessInfo.processInfo.systemUptime - epoch
+        let progress = (time - start) / CRTMath.launchDuration
+        if isLaunching && progress >= 1 {
+            timer?.invalidate()
+            timer = nil
+        }
+        let glitch = max(isLaunching ? CRTMath.launchGlitch(progress: progress) : 0, overdrive ? 0.22 : 0)
+        let next: CRTScreenEffect = enabled
+            ? .screen(glitch: glitch, time: glitch > 0 ? Float(time) : 0, options: options, curvature: curvature)
+            : .off
+        guard effect != next else { return }
+        effect = next
+        for host in hosts.allObjects { host.setScreenEffect(next) }
     }
 }
 
@@ -190,21 +314,25 @@ final class CRTController: ObservableObject {
 
 struct CRTStage<Content: View>: View {
     @ObservedObject var controller: CRTController
+    @ObservedObject var screenDriver = CRTScreenDriver()
+    var scroll: PanelScroll? = nil
     var backdrop: Color? = Ink.ground.color
     @ViewBuilder let content: Content
 
     var body: some View {
-        CRTStageView(frame: controller.frame, backdrop: backdrop) { content }
+        CRTStageView(frame: controller.frame, screenEffect: screenDriver.effect, scroll: scroll, backdrop: backdrop) { content }
     }
 }
 
 struct CRTStageView<Content: View>: View {
     let frame: CRTFrame
+    var screenEffect = CRTScreenEffect.off
+    var scroll: PanelScroll? = nil
     var backdrop: Color? = Ink.ground.color
     @ViewBuilder let content: Content
 
     var body: some View {
-        content
+        let raster = content
             .scaleEffect(x: frame.scaleX, y: frame.scaleY, anchor: .center)
             .opacity(frame.contentOpacity)
             .background {
@@ -220,6 +348,23 @@ struct CRTStageView<Content: View>: View {
                 }
             }
             .clipped()
+        // Even a disabled layerEffect can exclude AppKit views from the hierarchy.
+        if screenEffect.enabled, let library = CRTPanelShader.library {
+            let screen = raster
+                .environment(\.panelCRTActive, true)
+                .compositingGroup()
+                .visualEffect { view, proxy in
+                    view.layerEffect(CRTPanelShader.shader(library: library, size: proxy.size, effect: screenEffect),
+                                     maxSampleOffset: CGSize(width: 28, height: 14))
+                }
+            if let scroll {
+                ScrollingCRTPanel(scroll: scroll, content: screen)
+            } else {
+                screen
+            }
+        } else {
+            raster
+        }
     }
 }
 
