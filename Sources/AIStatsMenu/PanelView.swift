@@ -56,6 +56,7 @@ final class PanelContent: ObservableObject {
     @Published var theme: Theme
     @Published var size: CGSize
     @Published var focusRequest: FocusRequest?
+    @Published var isSheddingMotion = false
     let decoration: DecorationContext
     let cells: [EffectID: FrameCell]
     let perform: (AppModel.Action, AgentTarget) -> Void
@@ -206,7 +207,8 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: S.sectionGap) {
             if !data.warnings.isEmpty { warnings }
             if let metric = data.display(selection.metric), screen.sample != nil {
-                MacAnatomyView(data: data, selection: $selection.metric, focus: $focus, sparkCell: content.cells[.spark])
+                MacAnatomyView(data: data, selection: $selection.metric, focus: $focus,
+                               sparkCell: content.cells[.spark], sheddingMotion: content.isSheddingMotion)
                 inspector(metric)
             } else {
                 Label(L10n.text("metric.loading"), systemImage: "waveform.path")

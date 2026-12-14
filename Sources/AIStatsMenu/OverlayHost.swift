@@ -46,7 +46,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     private var positionedFrame: CGRect?
     private var dragSettleTimer: Timer?
     private var motionTimer: Timer?
-    private var fanRotor = GPURotor()
+    private var fanRotors = FanRotorBank()
     private var saturation = HighLoadPolicy.Saturation()
     private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     var isMotionRunning: Bool { motionTimer != nil || (hostingView?.isAnimating ?? false) }
@@ -210,21 +210,16 @@ final class OverlayHost: NSObject, NSWindowDelegate {
 
     private func updateFanRotor(for next: OverlayPresentation) {
         let now = GPUMotionClock.now()
-        let spins = next.style == .xray && (next.fanRPM ?? 0) > 0
+        let fanCount = next.style == .xray ? MacAnatomyLayout(next.formFactor).fans.count : 0
         let allowMotion = !theme.options.reduceMotion && !isSheddingMotion
-        if allowMotion && spins {
-            let speed = 0.45 + (next.fanFraction ?? 0.3) * 1.8
-            fanRotor = fanRotor.rebased(rate: speed, at: now)
-        } else {
-            fanRotor = fanRotor.frozen(at: now)
-        }
+        fanRotors.update(fanCount: fanCount, readings: next.cutaway, allowMotion: allowMotion, at: now)
     }
 
     private func reconcileMotion(_ next: OverlayPresentation) {
-        let spins = next.style == .xray && (next.fanRPM ?? 0) > 0
         let sparks = next.sparkPhase != nil
         let allowMotion = !theme.options.reduceMotion && !isSheddingMotion
         updateFanRotor(for: next)
+        let spins = fanRotors.isSpinning
 
         if let host = hostingView {
             host.animationSuspended = !allowMotion || asleep || inactive
@@ -270,7 +265,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
 
     private func stopMotion() {
         stopSparkTimer()
-        fanRotor = fanRotor.frozen(at: GPUMotionClock.now())
+        fanRotors.freeze(at: GPUMotionClock.now())
         hostingView?.animationSuspended = true
         hostingView?.frameRatePolicy = .onDemand
     }
@@ -295,11 +290,10 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     }
 
     private func makeState(_ next: OverlayPresentation, sparkOverride: Double?) -> SwiftalOverlayState {
-        let rotor: GPURotor? = (next.style == .xray && !theme.options.reduceMotion && (next.fanRPM ?? 0) > 0)
-            ? fanRotor : nil
+        let rotors: [GPURotor] = (next.style == .xray && !theme.options.reduceMotion) ? fanRotors.rotors : []
         return SwiftalOverlayState(presentation: next, theme: theme, unlocked: unlocked,
                                    availableWidth: panel.frame.width,
-                                   fanRotor: rotor,
+                                   fanRotors: rotors,
                                    sparkPhaseOverride: sparkOverride)
     }
 

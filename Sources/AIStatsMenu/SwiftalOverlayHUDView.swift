@@ -18,7 +18,7 @@ struct SwiftalOverlayState: Equatable, Sendable {
     let theme: Theme
     let unlocked: Bool
     var availableWidth: CGFloat?
-    var fanRotor: GPURotor? = nil
+    var fanRotors: [GPURotor] = []
     var sparkPhaseOverride: Double? = nil
 
     var viewport: Size2D {
@@ -63,7 +63,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
                     SwiftalMacSchematic(layout: MacAnatomyLayout(p.formFactor), readings: p.cutaway,
                                         selection: nil, options: options,
                                         phase: state.sparkPhaseOverride ?? p.sparkPhase,
-                                        fanRotor: state.fanRotor)
+                                        fanRotors: state.fanRotors)
                         .draw(&out, size: CGSize(width: 172, height: 156), miniature: true)
                 }
                 metrics(&out)
@@ -150,8 +150,19 @@ struct SwiftalOverlayHUDView: SwiftalView {
         let end = footerRight - controls
         if w > 0 {
             let pill = Rect2D(end - badgeWidth - w, y - 10, w, 20)
+            let heat = p.cutaway.thermalHeat
+            let pillBorder: ColorRGBA
+            let pillGlow: Float
+            if heat > 0.25 && !options.increaseContrast {
+                let heatRGB = CutawayReadings.thermalColor(for: heat)
+                pillBorder = Ink.muted.rgb.toward(heatRGB, by: heat).rgba.opacity(Float(0.45 + heat * 0.45))
+                pillGlow = options.gutterEffects ? Float(heat * 3.5) : 0
+            } else {
+                pillBorder = Ink.muted.rgba.opacity(0.35)
+                pillGlow = 0
+            }
             out.roundedRect(pill, fill: Ink.ground.rgba.opacity(0.58), cornerRadius: 10,
-                            border: Ink.muted.rgba.opacity(0.35), borderWidth: 1)
+                            border: pillBorder, borderWidth: 1, glow: pillGlow)
             let size = min(10, Float(w - 12) / (0.6 * Float(telemetry.count)))
             out.label(telemetry, pill, FontSpec(family: "JetBrainsMono-Bold", size: size), Ink.text.rgba)
         }

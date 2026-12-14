@@ -777,7 +777,7 @@ extension PanelFixtures {
         }
         // Steady-state zero-layout GPU fan animation (1 scene submit + 60 GPU-only frames).
         var rotorState = states[0]
-        rotorState.fanRotor = GPURotor().rebased(rate: 0.85, at: 0)
+        rotorState.fanRotors = [GPURotor().rebased(rate: 0.45, at: 0)]
         metal.engine.withBatchedUpdates {
             if metal.engine.viewport != rotorState.viewport { metal.engine.setViewport(rotorState.viewport, scale: 2) }
             signal.value = rotorState

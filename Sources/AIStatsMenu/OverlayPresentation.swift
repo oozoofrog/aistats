@@ -1,8 +1,14 @@
 import Foundation
 import StatsCore
+import Swiftal
 
 /// Small value projection shared by both canvases. No agent, history or process rows.
 struct CutawayReadings: Equatable {
+    struct FanReading: Equatable, Sendable {
+        let rpm: Int
+        let fraction: Double
+    }
+
     let components: [MetricID: MetricDisplay]
     let faults: [MetricID: ComponentFault]
     let hasBattery: Bool
@@ -12,10 +18,14 @@ struct CutawayReadings: Equatable {
     let aneActive: Bool
     let fanFraction: Double?
     let fanRPM: Int?
+    let fans: [FanReading]
     let bladeStep: Int
     let thermalState: String?
     let systemWatts: Double?
     let topTempCelsius: Double?
+    let cpuTempCelsius: Double?
+    let gpuTempCelsius: Double?
+    let ssdTempCelsius: Double?
     let diskThroughputActive: Bool
     let activePorts: Int
 
@@ -36,20 +46,134 @@ struct CutawayReadings: Equatable {
         eCorePercent = readings[.cpu]?.available == true ? sample?.cpu.eCorePercent : nil
         swapActive = sample?.isAvailable("swap") == true && (sample?.memory.swapUsedBytes ?? 0) > 0
         aneActive = (sensors?.aneWatts ?? 0) >= 0.05
-        let fan = sensors?.fans.first
+        let fanList = sensors?.fans ?? []
+        let fan = fanList.first
         fanRPM = fan.flatMap { Int(exactly: $0.rpm.rounded()) }
         if let fan, let limit = fan.maxRPM, limit > 0 {
             fanFraction = min(1, max(0, fan.rpm / limit))
         } else {
             fanFraction = nil
         }
+        fans = fanList.map { entry in
+            let rpm = max(0, Int(entry.rpm.rounded()))
+            let fraction: Double
+            if rpm <= 0 {
+                fraction = 0
+            } else if let limit = entry.maxRPM, limit > 0 {
+                fraction = min(1, max(0, entry.rpm / limit))
+            } else {
+                fraction = min(1, max(0, entry.rpm / 5000))
+            }
+            return FanReading(rpm: rpm, fraction: fraction)
+        }
         bladeStep = options.reduceMotion || (fanRPM ?? 0) <= 0 ? 0 : Int(screen.revision % 6)
         thermalState = sample?.thermalState
         systemWatts = sensors?.systemWatts
+        cpuTempCelsius = sensors?.cpuTempCelsius
+        gpuTempCelsius = sensors?.gpuTempCelsius
+        ssdTempCelsius = sensors?.ssdTempCelsius
         topTempCelsius = [sensors?.cpuTempCelsius, sensors?.gpuTempCelsius].compactMap { $0 }.max()
         let disk = sample?.isAvailable("disk") == true ? sample?.disk : nil
         diskThroughputActive = (disk?.readBytesPerSecond ?? 0) + (disk?.writeBytesPerSecond ?? 0) >= 1_000_000
         activePorts = sensors?.activeExternalPorts ?? (sample?.network.interfaces.count ?? 0)
+    }
+
+    func fanReading(at index: Int) -> FanReading? {
+        if index >= 0 && index < fans.count { return fans[index] }
+        return fans.first
+    }
+
+    /// RPM-only fan rotation speed in full revolutions per second.
+    /// Returns 0 when stopped (`rpm <= 0`). Capped at 0.68 turns/s so 19-blade fans stay strictly
+    /// below the 30 FPS Nyquist limit (30 / 38 ≈ 0.789 turns/s) with no wagon-wheel reversal.
+    static func fanTurnsPerSecond(rpm: Int, fraction: Double) -> Double {
+        guard rpm > 0 else { return 0 }
+        return 0.12 + min(1, max(0, fraction)) * 0.56
+    }
+
+    func fanRate(at index: Int) -> Double {
+        guard let reading = fanReading(at: index), reading.rpm > 0 else { return 0 }
+        return Self.fanTurnsPerSecond(rpm: reading.rpm, fraction: reading.fraction)
+    }
+
+    var hasSpinningFan: Bool {
+        fans.contains { $0.rpm > 0 }
+    }
+
+    /// Continuous thermal intensity in `[0, 1]` from measured Celsius temperature and macOS thermalState.
+    /// Cool <= 45°C (0.0), Warm 45..72°C (0.0..0.55), Hot 72..95°C (0.55..1.0).
+    static func heatFraction(celsius: Double?, thermalState: String? = nil) -> Double {
+        let measured: Double
+        if let celsius, celsius.isFinite {
+            if celsius <= 45 {
+                measured = 0
+            } else if celsius <= 72 {
+                measured = ((celsius - 45) / 27) * 0.55
+            } else {
+                measured = 0.55 + min(1, (celsius - 72) / 23) * 0.45
+            }
+        } else {
+            measured = 0
+        }
+        let stateFloor: Double
+        switch thermalState {
+        case "critical": stateFloor = 0.95
+        case "serious": stateFloor = 0.68
+        case "fair": stateFloor = 0.38
+        default: stateFloor = 0
+        }
+        return min(1, max(measured, stateFloor))
+    }
+
+    var thermalHeat: Double {
+        Self.heatFraction(celsius: topTempCelsius, thermalState: thermalState)
+    }
+
+    func componentHeat(_ id: MetricID) -> Double {
+        switch id {
+        case .cpu: return Self.heatFraction(celsius: cpuTempCelsius, thermalState: thermalState)
+        case .gpu: return Self.heatFraction(celsius: gpuTempCelsius, thermalState: thermalState)
+        case .disk: return Self.heatFraction(celsius: ssdTempCelsius)
+        default: return 0
+        }
+    }
+
+    static func thermalColor(for heat: Double) -> RGB {
+        let clamped = min(1, max(0, heat))
+        if clamped <= 0.55 {
+            return Ink.cyan.rgb.toward(Ink.amber.rgb, by: clamped / 0.55)
+        }
+        return Ink.amber.rgb.toward(Ink.danger.rgb, by: (clamped - 0.55) / 0.45)
+    }
+}
+
+/// Maintains phase-continuous `GPURotor` state for every fan slot in a Mac chassis.
+struct FanRotorBank: Equatable, Sendable {
+    private(set) var rotors: [GPURotor] = []
+
+    var isSpinning: Bool { rotors.contains { $0.isSpinning } }
+
+    mutating func update(fanCount: Int, readings: CutawayReadings, allowMotion: Bool,
+                         at now: Double = GPUMotionClock.now()) {
+        guard fanCount > 0 else {
+            rotors.removeAll()
+            return
+        }
+        if rotors.count < fanCount {
+            rotors.append(contentsOf: repeatElement(GPURotor(), count: fanCount - rotors.count))
+        } else if rotors.count > fanCount {
+            rotors.removeLast(rotors.count - fanCount)
+        }
+        for i in 0..<fanCount {
+            let rate = allowMotion ? readings.fanRate(at: i) : 0
+            rotors[i] = rate > 0 ? rotors[i].rebased(rate: rate, at: now) : rotors[i].frozen(at: now)
+        }
+    }
+
+    mutating func freeze(at now: Double = GPUMotionClock.now()) {
+        for i in rotors.indices {
+            rotors[i] = rotors[i].frozen(at: now)
+        }
     }
 }
 

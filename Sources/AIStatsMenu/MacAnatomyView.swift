@@ -183,6 +183,7 @@ struct MacAnatomyView: View {
     var sparkCell: FrameCell? = nil
     /// Pins the spark phase for fixtures and tests.
     var staticSparkPhase: Double? = nil
+    var sheddingMotion: Bool = false
     @Environment(\.panelTheme) private var theme
 
     var body: some View {
@@ -200,7 +201,7 @@ struct MacAnatomyView: View {
                     SwiftalMacStageView(scene: SwiftalMacSchematic(
                         layout: layout, readings: readings, selection: selection, options: theme.options,
                         phase: staticSparkPhase ?? phase ?? SparkGeometry.restingPhase
-                    ), soundEnabled: data.screen.soundEnabled) { selection = $0 }
+                    ), soundEnabled: data.screen.soundEnabled, sheddingMotion: sheddingMotion) { selection = $0 }
                 }
                 .accessibilityHidden(true)
                 column(MetricID.right, width: columns.column).frame(width: columns.column)

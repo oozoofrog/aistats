@@ -59,10 +59,43 @@ private struct PanelSurface<Input: Equatable, Live: View, Root: SwiftalView>: Vi
 struct SwiftalMacStageView: View {
     let scene: SwiftalMacSchematic
     let soundEnabled: Bool
+    var sheddingMotion: Bool = false
     let onSelect: (MetricID) -> Void
 
+    @Environment(\.swiftalLiveHost) private var live
+    @Environment(\.fixtureRender) private var fixtureRender
+    @StateObject private var fanState = FanSpinState()
+
+    private var shouldOverlayBlades: Bool {
+        !live && !fixtureRender && !scene.options.reduceMotion && !sheddingMotion && !fanState.lowPower
+            && !scene.layout.fans.isEmpty && scene.readings.hasSpinningFan
+    }
+
+    private var staticScene: SwiftalMacSchematic {
+        var copy = scene
+        if shouldOverlayBlades { copy.omitFanBlades = true }
+        return copy
+    }
+
+    private var fanSyncKey: FanSyncKey {
+        FanSyncKey(fanCount: scene.layout.fans.count, fans: scene.readings.fans, allowMotion: shouldOverlayBlades)
+    }
+
     var body: some View {
-        PanelSurface(input: scene, host: Live(stage: self), tap: { select(at: $0, in: $1) }) { scene }
+        ZStack {
+            PanelSurface(input: staticScene, host: Live(stage: self), tap: { select(at: $0, in: $1) }) { staticScene }
+            if shouldOverlayBlades {
+                FanBladesCanvas(ticker: fanState.ticker, fanState: fanState, scene: scene)
+                    .onAppear { fanState.ticker.setRunning(true) }
+                    .onDisappear { fanState.ticker.setRunning(false) }
+            }
+        }
+        .onAppear {
+            fanState.sync(fanCount: scene.layout.fans.count, readings: scene.readings, allowMotion: shouldOverlayBlades)
+        }
+        .onChange(of: fanSyncKey) { _, _ in
+            fanState.sync(fanCount: scene.layout.fans.count, readings: scene.readings, allowMotion: shouldOverlayBlades)
+        }
     }
 
     @discardableResult
@@ -78,15 +111,151 @@ struct SwiftalMacStageView: View {
         return true
     }
 
+    private struct FanSyncKey: Equatable {
+        let fanCount: Int
+        let fans: [CutawayReadings.FanReading]
+        let allowMotion: Bool
+    }
+
+    @MainActor
+    private final class FanTicker: ObservableObject {
+        @Published private(set) var now: Double = GPUMotionClock.now()
+        private nonisolated(unsafe) var timer: Timer?
+
+        deinit { timer?.invalidate() }
+
+        func setRunning(_ running: Bool) {
+            guard running else {
+                timer?.invalidate()
+                timer = nil
+                return
+            }
+            guard timer == nil else { return }
+            now = GPUMotionClock.now()
+            let timer = Timer(timeInterval: 1 / Motion.quietGutterFPS, repeats: true) { [weak self] fired in
+                MainActor.assumeIsolated {
+                    guard let self, self.timer === fired else { return }
+                    self.now = GPUMotionClock.now()
+                }
+            }
+            timer.tolerance = 0.002
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+        }
+    }
+
+    private struct FanBladesCanvas: View {
+        @ObservedObject var ticker: FanTicker
+        let fanState: FanSpinState
+        let scene: SwiftalMacSchematic
+
+        var body: some View {
+            let now = ticker.now
+            let rotors = fanState.currentRotors(
+                fanCount: scene.layout.fans.count,
+                readings: scene.readings,
+                allowMotion: true,
+                at: now
+            )
+            Canvas { context, size in
+                let transform = scene.layout.transform(in: size)
+                for (index, unit) in scene.layout.fans.enumerated() {
+                    let box = unit.applying(transform)
+                    let r = min(box.width, box.height) / 2
+                    let rotor = index < rotors.count ? rotors[index] : rotors.first
+                    let spin = CGFloat(rotor?.radians(at: now) ?? (Double(scene.readings.bladeStep) * .pi / 60))
+                    let color = SwiftalMacSchematic.fanBladeColor(readings: scene.readings, fanIndex: index).color
+                    var path = Path()
+                    for i in 0..<19 {
+                        let angle = CGFloat(i) * 2 * .pi / 19 + spin
+                        let c = cos(angle), s = sin(angle)
+                        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                            CGPoint(x: box.midX + r * (x * c - y * s),
+                                    y: box.midY + r * (x * s + y * c))
+                        }
+                        path.move(to: pt(0.28, 0))
+                        path.addLine(to: pt(0.595, 0.105))
+                        path.addLine(to: pt(0.74, 0.42))
+                    }
+                    context.stroke(path, with: .color(color),
+                                   style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    @MainActor
+    private final class FanSpinState: ObservableObject {
+        @Published private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let ticker = FanTicker()
+        private var bank = FanRotorBank()
+        private nonisolated(unsafe) var observer: NSObjectProtocol?
+
+        init() {
+            observer = NotificationCenter.default.addObserver(
+                forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+                }
+            }
+        }
+
+        deinit {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+        }
+
+        func sync(fanCount: Int, readings: CutawayReadings, allowMotion: Bool,
+                  at now: Double = GPUMotionClock.now()) {
+            bank.update(fanCount: fanCount, readings: readings, allowMotion: allowMotion, at: now)
+            if !allowMotion || !bank.isSpinning {
+                ticker.setRunning(false)
+            }
+        }
+
+        func currentRotors(fanCount: Int, readings: CutawayReadings, allowMotion: Bool,
+                           at now: Double) -> [GPURotor] {
+            if bank.rotors.count != fanCount {
+                bank.update(fanCount: fanCount, readings: readings, allowMotion: allowMotion, at: now)
+            }
+            return bank.rotors
+        }
+    }
+
     private struct Live: NSViewRepresentable {
         let stage: SwiftalMacStageView
 
-        func makeCoordinator() -> Signal<SwiftalMacSchematic> { Signal(stage.scene) }
+        @MainActor
+        final class Coordinator {
+            let signal: Signal<SwiftalMacSchematic>
+            var bank = FanRotorBank()
+
+            init(_ initial: SwiftalMacSchematic) {
+                signal = Signal(initial)
+            }
+        }
+
+        func makeCoordinator() -> Coordinator {
+            let coordinator = Coordinator(stage.scene)
+            let allowMotion = !stage.scene.options.reduceMotion && !stage.sheddingMotion
+                && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            coordinator.bank.update(fanCount: stage.scene.layout.fans.count,
+                                    readings: stage.scene.readings,
+                                    allowMotion: allowMotion)
+            var animated = stage.scene
+            animated.fanRotors = coordinator.bank.rotors
+            coordinator.signal.value = animated
+            return coordinator
+        }
 
         func makeNSView(context: Context) -> NSView {
-            let signal = context.coordinator
+            let signal = context.coordinator.signal
             do {
-                return try SwiftalHostView(clearColor: .clear) { signal.value }
+                let host = try SwiftalHostView(clearColor: .clear) { signal.value }
+                configure(host, coordinator: context.coordinator)
+                return host
             } catch {
                 NSLog("Swiftal schematic unavailable: %@", String(describing: error))
                 return NSView()
@@ -94,12 +263,29 @@ struct SwiftalMacStageView: View {
         }
 
         func updateNSView(_ view: NSView, context: Context) {
-            if context.coordinator.peek() != stage.scene { context.coordinator.value = stage.scene }
+            let coordinator = context.coordinator
+            let allowMotion = !stage.scene.options.reduceMotion && !stage.sheddingMotion
+                && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            coordinator.bank.update(fanCount: stage.scene.layout.fans.count,
+                                    readings: stage.scene.readings,
+                                    allowMotion: allowMotion)
+            var animated = stage.scene
+            animated.fanRotors = stage.scene.options.reduceMotion ? [] : coordinator.bank.rotors
+            if coordinator.signal.peek() != animated { coordinator.signal.value = animated }
             guard let host = view as? SwiftalHostView else { return }
+            configure(host, coordinator: coordinator)
             host.metalView.onPointerTap = { [weak host, stage] point in
                 guard let host else { return false }
                 return stage.select(at: CGPoint(x: CGFloat(point.x), y: CGFloat(point.y)), in: host.bounds.size)
             }
+        }
+
+        private func configure(_ host: SwiftalHostView, coordinator: Coordinator) {
+            let spins = !stage.scene.options.reduceMotion && !stage.sheddingMotion && coordinator.bank.isSpinning
+            host.animationSuspended = !spins
+            host.frameRatePolicy = spins
+                ? .adaptive(maximum: Int(Motion.quietGutterFPS), lowPower: 0)
+                : .onDemand
         }
     }
 }

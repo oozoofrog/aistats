@@ -498,4 +498,56 @@ struct OverlayHUDTests {
         #expect(!host.isSheddingMotion)
         #expect(!host.isSparkTimerRunning)
     }
+
+    @Test func fanSpinFollowsRPMOnlyAndHeatFollowsTemperature() throws {
+        var screen = try PanelFixtures.screen(formFactor: .macStudio)
+        let template = try #require(screen.sample?.sensors?.fans.first)
+        func fan(_ rpm: Double, min: Double = 1000, max: Double = 4900) -> Snapshot.HardwareSensors.Fan {
+            var copy = template
+            copy.rpm = rpm
+            copy.minRPM = min
+            copy.maxRPM = max
+            return copy
+        }
+        screen.sample?.sensors?.fans = [fan(0, min: 0, max: 5000), fan(0, min: 0, max: 5000)]
+        screen.sample?.sensors?.cpuTempCelsius = 94
+        screen.sample?.sensors?.gpuTempCelsius = 88
+        screen.sample?.thermalState = "critical"
+        let stoppedHot = CutawayReadings(screen, strain: SystemStrain(screen.sample), options: .init())
+        #expect(!stoppedHot.hasSpinningFan)
+        #expect(stoppedHot.fanRate(at: 0) == 0)
+        #expect(stoppedHot.fanRate(at: 1) == 0)
+        #expect(stoppedHot.thermalHeat >= 0.95)
+
+        screen.sample?.sensors?.fans = [fan(1200), fan(3800)]
+        screen.sample?.sensors?.cpuTempCelsius = 42
+        screen.sample?.sensors?.gpuTempCelsius = 40
+        screen.sample?.thermalState = "nominal"
+        let spinningCool = CutawayReadings(screen, strain: SystemStrain(screen.sample), options: .init())
+        #expect(spinningCool.hasSpinningFan)
+        let slowRate = spinningCool.fanRate(at: 0)
+        let fastRate = spinningCool.fanRate(at: 1)
+        #expect(slowRate > 0 && fastRate > slowRate)
+        #expect(fastRate < 30.0 / 38.0, "19-blade rate must remain strictly below 30 FPS Nyquist")
+        #expect(spinningCool.thermalHeat == 0)
+
+        // Changing temperature without changing RPM must not change fan speed.
+        screen.sample?.sensors?.cpuTempCelsius = 91
+        let spinningHot = CutawayReadings(screen, strain: SystemStrain(screen.sample), options: .init())
+        #expect(spinningHot.fanRate(at: 0) == slowRate)
+        #expect(spinningHot.fanRate(at: 1) == fastRate)
+        #expect(spinningHot.thermalHeat > 0.85)
+
+        var bank = FanRotorBank()
+        bank.update(fanCount: 2, readings: spinningCool, allowMotion: true, at: 10)
+        #expect(bank.rotors.count == 2 && bank.isSpinning)
+        let angleBefore = bank.rotors[0].radians(at: 12.5)
+        screen.sample?.sensors?.fans[0].rpm = 4500
+        let ramped = CutawayReadings(screen, strain: SystemStrain(screen.sample), options: .init())
+        bank.update(fanCount: 2, readings: ramped, allowMotion: true, at: 12.5)
+        let angleAfter = bank.rotors[0].radians(at: 12.5)
+        #expect(abs(angleBefore - angleAfter) < 1e-4, "rebasing RPM keeps fan phase continuous")
+        bank.freeze(at: 13.0)
+        #expect(!bank.isSpinning)
+    }
 }

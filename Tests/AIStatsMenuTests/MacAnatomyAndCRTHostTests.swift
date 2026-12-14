@@ -265,4 +265,116 @@ extension MacAnatomyAndCRTHostTests {
         #expect(host.engine.layoutPassCount == passes)
         #expect(try pixels() != cpu)
     }
+
+    @MainActor @Test func livePanelStageSpinsFanByRPMAndShowsTemperatureHeatSeparately() async throws {
+        let size = CGSize(width: 128, height: MacAnatomyLayout.stageHeight)
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        func makeScene(rpm: Double, cpuTemp: Double, gpuTemp: Double) throws -> SwiftalMacSchematic {
+            var screen = try PanelFixtures.screen(formFactor: .macMini)
+            if var fan = screen.sample?.sensors?.fans.first {
+                fan.rpm = rpm
+                fan.minRPM = 1000
+                fan.maxRPM = 4900
+                screen.sample?.sensors?.fans = [fan]
+            }
+            screen.sample?.sensors?.cpuTempCelsius = cpuTemp
+            screen.sample?.sensors?.gpuTempCelsius = gpuTemp
+            screen.sample?.thermalState = "nominal"
+            let data = PanelData(screen)
+            return SwiftalMacSchematic(
+                layout: MacAnatomyLayout(.macMini),
+                readings: CutawayReadings(data.screen, strain: data.strain, options: .init()),
+                selection: nil, options: .init(), phase: nil
+            )
+        }
+        func stageView(_ scene: SwiftalMacSchematic, shedding: Bool = false) -> some View {
+            SwiftalMacStageView(scene: scene, soundEnabled: false, sheddingMotion: shedding) { _ in }
+                .frame(width: size.width, height: size.height)
+                .environment(\.swiftalLiveHost, true)
+        }
+        func renderPixels(_ host: SwiftalHostView) throws -> Data {
+            let latest = try #require(host.engine.latestScene)
+            let image = try host.metalView.renderer.renderOffscreen(scene: latest)
+            return try #require(image.dataProvider?.data) as Data
+        }
+
+        let spinningCool = try makeScene(rpm: 2400, cpuTemp: 42, gpuTemp: 40)
+        let container = NSHostingView(rootView: stageView(spinningCool))
+        window.contentView = container
+        container.layoutSubtreeIfNeeded()
+        let host = try #require(metalHost(in: container))
+        await host.engine.waitUntilIdle()
+        #expect(host.metalView.renderer.isAnimating)
+        #expect(host.frameRatePolicy == .adaptive(maximum: Int(Motion.quietGutterFPS), lowPower: 0))
+        let coolPixels = try renderPixels(host)
+
+        // Hot temperature with 0 RPM stops the fan while changing thermal heat visuals.
+        let stoppedHot = try makeScene(rpm: 0, cpuTemp: 92, gpuTemp: 86)
+        container.rootView = stageView(stoppedHot)
+        container.layoutSubtreeIfNeeded()
+        await host.engine.waitUntilIdle()
+        #expect(!host.metalView.renderer.isAnimating)
+        #expect(host.frameRatePolicy == .onDemand)
+
+        // Same RPM (0) at cool vs hot must render visibly different thermal heat pixels.
+        let hotPixels = try renderPixels(host)
+        let stoppedCool = try makeScene(rpm: 0, cpuTemp: 42, gpuTemp: 40)
+        container.rootView = stageView(stoppedCool)
+        container.layoutSubtreeIfNeeded()
+        await host.engine.waitUntilIdle()
+        let stoppedCoolPixels = try renderPixels(host)
+        #expect(hotPixels != stoppedCoolPixels)
+        #expect(hotPixels != coolPixels)
+
+        // Shedding under saturation pauses live fan rotation even when RPM > 0.
+        container.rootView = stageView(spinningCool, shedding: true)
+        container.layoutSubtreeIfNeeded()
+        await host.engine.waitUntilIdle()
+        #expect(!host.metalView.renderer.isAnimating)
+    }
+
+    @MainActor @Test func crtPanelStageAnimatesFanBladesContinuously() async throws {
+        let size = CGSize(width: 128, height: MacAnatomyLayout.stageHeight)
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        var screen = try PanelFixtures.screen(formFactor: .macMini)
+        if var fan = screen.sample?.sensors?.fans.first {
+            fan.rpm = 2400
+            fan.minRPM = 1000
+            fan.maxRPM = 4900
+            screen.sample?.sensors?.fans = [fan]
+        }
+        let data = PanelData(screen)
+        let scene = SwiftalMacSchematic(
+            layout: MacAnatomyLayout(.macMini),
+            readings: CutawayReadings(data.screen, strain: data.strain, options: .init()),
+            selection: nil, options: .init(), phase: nil
+        )
+        let stage = CRTStageView(frame: .identity, screenEffect: .screen(glitch: 0, time: 0, options: .init())) {
+            SwiftalMacStageView(scene: scene, soundEnabled: false) { _ in }
+                .frame(width: size.width, height: size.height)
+                .environment(\.swiftalLiveHost, false)
+        }
+        let container = NSHostingView(rootView: stage)
+        container.frame = CGRect(origin: .zero, size: size)
+        window.contentView = container
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        container.layoutSubtreeIfNeeded()
+
+        func snapshot() throws -> Data {
+            container.layoutSubtreeIfNeeded()
+            let rep = try #require(container.bitmapImageRepForCachingDisplay(in: container.bounds))
+            container.cacheDisplay(in: container.bounds, to: rep)
+            let bytes = try #require(rep.bitmapData)
+            return Data(bytes: bytes, count: rep.bytesPerRow * rep.pixelsHigh)
+        }
+
+        try await Task.sleep(for: .milliseconds(50))
+        let first = try snapshot()
+        try await Task.sleep(for: .milliseconds(160))
+        let second = try snapshot()
+        #expect(first != second, "CRT-composited main panel fan blades must advance across frames")
+    }
 }

@@ -202,6 +202,7 @@ final class PanelHost {
                                        self?.model.openLoginItemsSettings()
                                    })
         content.focusRequest = focusRequest
+        content.isSheddingMotion = motion.isShedding
         focusRequest = nil
         self.content = content
         controller.rootView = HostShell(crt: crt, size: dimensions, panel: content, screenDriver: screenDriver,
@@ -211,6 +212,9 @@ final class PanelHost {
             let data = PanelData(snapshot)
             self.updateEffect(data)
             self.motion.update(data)
+            if content.isSheddingMotion != self.motion.isShedding {
+                content.isSheddingMotion = self.motion.isShedding
+            }
             content.data = data
             PanelTrace.event("Screen update", self.motion.host)
         }

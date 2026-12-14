@@ -38,7 +38,8 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     let selection: MetricID?
     let options: DisplayOptions
     let phase: Double?
-    var fanRotor: GPURotor? = nil
+    var fanRotors: [GPURotor] = []
+    var omitFanBlades: Bool = false
 
     var body: some SwiftalView {
         Canvas { frame, out in
@@ -52,7 +53,9 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         let transform = layout.transform(in: size).concatenating(placement)
         let board = layout.board(in: size).applying(placement)
         chassis(&out, board: board, transform: transform, miniature: miniature, scale: scale)
-        for unit in layout.fans { fan(&out, unit.applying(transform), scale: scale) }
+        for (index, unit) in layout.fans.enumerated() {
+            fan(&out, unit.applying(transform), index: index, scale: scale)
+        }
         packages(&out, transform: transform, miniature: miniature, scale: scale)
         if !miniature { leaders(&out, size: size) }
         if let phase, !readings.faults.isEmpty {
@@ -102,10 +105,31 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
             }
         default: break
         }
+        let heat = readings.thermalHeat
+        let heatRGB = CutawayReadings.thermalColor(for: heat)
+        if let cpu = layout.components[.cpu]?.first, let gpu = layout.components[.gpu]?.first {
+            let socRect = cpu.union(gpu).applying(transform)
+            if heat > 0.12 && !options.increaseContrast {
+                let inset = -3.2 * CGFloat(scale)
+                let haloAlpha = Float(0.06 + heat * (miniature ? 0.24 : 0.18))
+                let haloGlow = options.gutterEffects ? Float(2.5 + heat * 9.5) * scale : 0
+                out.roundedRect(Rect2D(socRect.insetBy(dx: inset, dy: inset)),
+                                fill: heatRGB.rgba.opacity(haloAlpha),
+                                cornerRadius: 3 * scale,
+                                border: heatRGB.rgba.opacity(Float(0.24 + heat * 0.56)),
+                                borderWidth: (0.7 + Float(heat) * 0.8) * scale,
+                                glow: haloGlow)
+            }
+            if !miniature {
+                let socBorder = options.increaseContrast
+                    ? Ink.text.rgba.opacity(0.8)
+                    : Ink.text.rgb.toward(heatRGB, by: heat).rgba.opacity(Float(0.8 + heat * 0.2))
+                out.roundedRect(Rect2D(socRect.insetBy(dx: -1.5, dy: -1.5)), fill: .clear,
+                                border: socBorder, borderWidth: 0.6 + Float(heat) * 0.6,
+                                glow: options.gutterEffects && !options.increaseContrast && heat > 0.2 ? Float(heat * 4.5) : 0)
+            }
+        }
         if !miniature {
-            let soc = layout.components[.cpu]![0].union(layout.components[.gpu]![0])
-            out.roundedRect(Rect2D(soc.applying(transform).insetBy(dx: -1.5, dy: -1.5)), fill: .clear,
-                            border: Ink.text.rgba.opacity(0.8), borderWidth: 0.6)
             for x: CGFloat in [0.08, 0.92] {
                 for y: CGFloat in [0.08, 0.92] {
                     let center = CGPoint(x: x, y: y).applying(transform)
@@ -137,11 +161,21 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                 let outline = options.increaseContrast && metric.available && fault != .critical ? Ink.text : ink
                 let thick = active || options.increaseContrast || fault == .critical
                 let dashed = !miniature && !metric.available
+                let dieHeat = readings.componentHeat(id)
                 out.roundedRect(Rect2D(rect), fill: Ink.ground.rgba, cornerRadius: scale)
                 out.roundedRect(Rect2D(rect), fill: ink.rgba.opacity(0.09 + level * (miniature ? 0.48 : 0.21)),
                                 cornerRadius: scale, border: outline.rgba,
                                 borderWidth: dashed ? 0 : miniature ? 0.9 : thick ? 2 : 1,
                                 glow: busy && options.gutterEffects ? 4 * scale : 0)
+                if dieHeat > 0.2 && !options.increaseContrast && metric.available {
+                    let thermalRGB = CutawayReadings.thermalColor(for: dieHeat)
+                    out.roundedRect(Rect2D(rect.insetBy(dx: 0.5 * CGFloat(scale), dy: 0.5 * CGFloat(scale))),
+                                    fill: thermalRGB.rgba.opacity(Float(0.06 + dieHeat * 0.16)),
+                                    cornerRadius: scale,
+                                    border: thermalRGB.rgba.opacity(Float(0.25 + dieHeat * 0.5)),
+                                    borderWidth: 0.7 * scale,
+                                    glow: options.gutterEffects ? Float(dieHeat * 5) * scale : 0)
+                }
                 if dashed {
                     for x in stride(from: rect.minX, to: rect.maxX, by: 4) {
                         for y in [rect.minY, rect.maxY] {
@@ -261,24 +295,38 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         }
     }
 
-    private func fan(_ out: inout PrimitiveEmitter, _ box: CGRect, scale: Float) {
-        let speed = readings.fanFraction ?? 0
-        let heat: Ink
-        switch readings.thermalState {
-        case "critical": heat = .danger
-        case "serious", "fair": heat = .amber
-        default: heat = .cyan
-        }
-        let color = Ink.muted.rgb.toward(heat.rgb, by: 0.3 + speed * 0.7).rgba
+    static func fanBladeColor(readings: CutawayReadings, fanIndex: Int) -> RGB {
+        let speed = readings.fanReading(at: fanIndex)?.fraction ?? (readings.fanFraction ?? 0)
+        let heatRGB = CutawayReadings.thermalColor(for: readings.thermalHeat)
+        return Ink.muted.rgb.toward(heatRGB, by: 0.35 + speed * 0.65)
+    }
+
+    private func fan(_ out: inout PrimitiveEmitter, _ box: CGRect, index: Int, scale: Float) {
+        let speed = readings.fanReading(at: index)?.fraction ?? (readings.fanFraction ?? 0)
+        let heat = readings.thermalHeat
+        let heatRGB = CutawayReadings.thermalColor(for: heat)
+        let color = Self.fanBladeColor(readings: readings, fanIndex: index).rgba
         let r = min(box.width, box.height) / 2
         func ring(_ f: CGFloat) -> Rect2D { Rect2D(box.midX - f*r, box.midY - f*r, 2*f*r, 2*f*r) }
         out.circle(ring(1), fill: .ground)
-        out.circle(ring(1), fill: color, ringWidth: (1 + Float(speed) * 1.5) * scale)
+        if heat > 0.22 && !options.increaseContrast {
+            out.roundedRect(ring(1),
+                            fill: heatRGB.rgba.opacity(Float(0.04 + heat * 0.14)),
+                            cornerRadius: Float(r),
+                            border: heatRGB.rgba.opacity(Float(0.32 + heat * 0.58)),
+                            borderWidth: (1 + Float(speed) * 1.5) * scale,
+                            glow: options.gutterEffects ? Float(heat * 6.5) * scale : 0)
+        } else {
+            out.circle(ring(1), fill: color, ringWidth: (1 + Float(speed) * 1.5) * scale)
+        }
         out.circle(ring(0.82), fill: color.opacity(0.6), ringWidth: scale)
-        out.circle(ring(0.22), fill: .cyan, ringWidth: scale)
-        if let fanRotor {
+        let hubColor = options.increaseContrast ? Ink.cyan.rgba : Ink.cyan.rgb.toward(heatRGB, by: heat * 0.85).rgba
+        out.circle(ring(0.22), fill: hubColor, ringWidth: scale)
+        guard !omitFanBlades else { return }
+        let rotor: GPURotor? = index < fanRotors.count ? fanRotors[index] : fanRotors.first
+        if let rotor {
             let center = Point2D(x: Float(box.midX), y: Float(box.midY))
-            out.rotating(about: center, rotor: fanRotor) { out in
+            out.rotating(about: center, rotor: rotor) { out in
                 drawBlades(&out, box: box, r: r, color: color, spin: 0, scale: scale)
             }
         } else {
