@@ -447,8 +447,8 @@ final class HostMotion {
         if exposure?.isCurrent == true { seedLoops() }
 
         for id in MetricID.allCases {
-            let metric = next.metrics[id]
-            let prior = previous?.metrics[id]
+            let metric = next.display(id)
+            let prior = previous?.display(id)
             if !shouldAnimate || metric?.fraction != prior?.fraction {
                 let key = EffectID.segment(id)
                 let final = EffectFrame.segment(metric?.fraction)

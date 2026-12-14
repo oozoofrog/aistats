@@ -1,10 +1,11 @@
+import Foundation
 import StatsCore
 
 enum MetricID: String, CaseIterable {
     case cpu, gpu, memory, disk, network, battery
 }
 
-struct MetricDisplay {
+struct MetricDisplay: Equatable {
     var reading: String
     var detail = ""
     var fraction: Double?
@@ -115,6 +116,11 @@ struct PanelData {
         }
         guard let s = screen.sample else { return }
         warnings = PanelWarning.active(in: s)
+        metrics = Self.readings(s)
+    }
+
+    static func readings(_ s: Snapshot) -> [MetricID: MetricDisplay] {
+        var metrics: [MetricID: MetricDisplay] = [:]
         let pressure = s.isAvailable("memoryPressure") ? s.memory.pressure : nil
         let memoryWarning = pressure == "warning" || pressure == "critical"
 
@@ -169,15 +175,74 @@ struct PanelData {
                                               detail: b.isCharging ? "충전 중" : (b.powerSource == "AC Power" ? "전원 연결됨" : "배터리 사용"),
                                               fraction: Double(b.percent) / 100)
         }
+        return metrics
     }
 
     var powerSlotDisplay: MetricDisplay {
         if let battery = metrics[.battery] { return battery }
         guard let s = screen.sample else { return MetricDisplay(reading: "측정 중…", available: false) }
+        return Self.desktopPower(s)
+    }
+
+    static func desktopPower(_ s: Snapshot) -> MetricDisplay {
+        let watts = s.sensors?.systemWatts
+        return MetricDisplay(reading: watts.map { String(format: "%.0fW", $0) } ?? "AC 전원",
+                             detail: thermalLabel(s) + " · 가동 \(Format.duration(s.uptimeSeconds))",
+                             fraction: watts.map { min(1, max(0, $0 / 100)) },
+                             warning: ["serious", "critical"].contains(s.thermalState),
+                             compactReading: watts == nil ? "AC" : nil)
+    }
+
+    private static func thermalLabel(_ s: Snapshot) -> String {
         let thermal = ["nominal": "정상", "fair": "주의", "serious": "높음", "critical": "위험"]
-        return MetricDisplay(reading: "AC 전원",
-                             detail: "열 상태 \(thermal[s.thermalState] ?? "미상") · 가동 \(Format.duration(s.uptimeSeconds))",
-                             warning: warnings.contains(.thermal), compactReading: "AC")
+        return "열 상태 \(thermal[s.thermalState] ?? "미상")"
+    }
+
+    func inspectorLines(_ id: MetricID) -> [String] {
+        guard let s = screen.sample else { return [] }
+        let h = s.sensors
+        func core(_ label: String, _ percent: Double?, _ count: Int?) -> String? {
+            percent.map { "\(label)-코어 \(Format.percent($0))" + (count.map { " (\($0)C)" } ?? "") }
+        }
+        func temperature(_ value: Double?) -> String? { value.map { String(format: "온도 %.1f°C", $0) } }
+        func power(_ value: Double?, _ label: String = "전력") -> String? {
+            value.map { label + String(format: $0 > 0 && $0 < 0.1 ? " %.2fW" : " %.1fW", $0) }
+        }
+        var lines: [String] = []
+        func row(_ items: String?...) {
+            let line = items.compactMap { $0 }.joined(separator: " · ")
+            if !line.isEmpty { lines.append(line) }
+        }
+        switch id {
+        case .cpu:
+            if s.isAvailable("cpu") {
+                row(core("P", s.cpu.pCorePercent, s.cpu.pCoreCount), core("E", s.cpu.eCorePercent, s.cpu.eCoreCount))
+            }
+            row(temperature(h?.cpuTempCelsius), power(h?.cpuWatts))
+        case .gpu:
+            row(temperature(h?.gpuTempCelsius), power(h?.gpuWatts), power(h?.aneWatts, "ANE"))
+        case .memory:
+            if s.isAvailable("memory") {
+                row("고정 \(Format.bytes(s.memory.wiredBytes))", "압축 \(Format.bytes(s.memory.compressedBytes))")
+            }
+            row(s.isAvailable("swap") ? "스왑 \(Format.bytes(s.memory.swapUsedBytes))" : nil, power(h?.dramWatts, "DRAM 전력"))
+        case .disk:
+            if s.isAvailable("disk") {
+                row(s.disk?.readBytesPerSecond.map { "읽기 " + Format.rate($0) },
+                    s.disk?.writeBytesPerSecond.map { "쓰기 " + Format.rate($0) })
+            }
+            row(temperature(h?.ssdTempCelsius))
+        case .network:
+            row(h?.activeExternalPorts.map { "활성 포트/연결 \($0)" })
+        case .battery:
+            let rpmFormat = FloatingPointFormatStyle<Double>.number.locale(Locale(identifier: "ko_KR"))
+                .precision(.fractionLength(0))
+            let speeds = h?.fans.map { $0.rpm.formatted(rpmFormat) } ?? []
+            row(h?.systemWatts.map { String(format: "시스템 전력 %.1f W", $0) },
+                speeds.isEmpty ? nil : "팬 " + speeds.joined(separator: " / ") + " RPM")
+            if s.battery != nil { row(Self.thermalLabel(s)) }
+        }
+        return lines
     }
 
     func fault(_ id: MetricID) -> ComponentFault { strain.fault(id) }

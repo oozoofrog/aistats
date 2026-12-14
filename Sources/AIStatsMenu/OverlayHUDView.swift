@@ -7,7 +7,10 @@ struct OverlayHUDView: View {
     let fixtureBackdrop: Bool
     let onLock: () -> Void
 
-    private let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+    private var xray: Bool { presentation.style == .xray }
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: presentation.style.cornerRadius, style: .continuous)
+    }
     private var rim: Color {
         if theme.options.increaseContrast { return Ink.focus.color }
         if isUnlocked { return Ink.yellow.color }
@@ -21,31 +24,39 @@ struct OverlayHUDView: View {
 
     var body: some View {
         let size = presentation.estimatedSize(unlocked: isUnlocked)
-        HStack(spacing: 0) {
-            gauge.frame(width: 12, height: 32).padding(.trailing, 10)
-            if presentation.cells.isEmpty {
-                Text("AISTATS  ···").font(Theme.TypeRole.instrument.font)
-                    .foregroundStyle(Ink.cyan.color).frame(width: 128)
-            }
-            ForEach(presentation.cells, id: \.metric) { cell in
-                reading(cell).frame(width: presentation.cellWidth)
-            }
-            if presentation.showsAgentBadge { badge }
-            if isUnlocked {
-                HStack(spacing: 5) {
-                    Text("⠿").font(.system(size: 15)).accessibilityHidden(true)
-                    Button(action: onLock) {
-                        Text("고정")
-                            .font(.system(size: 11, weight: .bold))
-                            .frame(width: 40, height: 26)
-                            .background(Ink.yellow.color.opacity(0.12), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Ink.yellow.color))
-                            .contentShape(Rectangle())
+        Group {
+            if xray {
+                HStack(spacing: 0) {
+                    chassis
+                    VStack(spacing: 5) {
+                        HStack(spacing: 0) {
+                            gauge.frame(width: 12, height: 32).padding(.trailing, 4)
+                            metrics
+                        }
+                        HStack(spacing: 0) {
+                            if !presentation.telemetry.isEmpty {
+                                Text(verbatim: presentation.telemetry)
+                                    .font(.custom("JetBrainsMono-Bold", fixedSize: 10))
+                                    .minimumScaleFactor(0.8)
+                                    .foregroundStyle(Ink.text.color)
+                                    .padding(.horizontal, 6).frame(height: 20)
+                                    .background(Ink.ground.color.opacity(0.58), in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Ink.muted.color.opacity(0.35)))
+                            }
+                            if presentation.showsAgentBadge { badge.fixedSize() }
+                            if isUnlocked { moveControls.fixedSize() }
+                        }
+                        .frame(height: 26)
                     }
-                    .buttonStyle(.plain)
                 }
-                .foregroundStyle(Ink.yellow.color)
-                .frame(width: 66, alignment: .trailing)
+                .padding(.leading, 4).padding(.trailing, 12)
+            } else {
+                HStack(spacing: 0) {
+                    gauge.frame(width: 12, height: 32).padding(.trailing, 10)
+                    metrics
+                    if presentation.showsAgentBadge { badge }
+                    if isUnlocked { moveControls }
+                }
             }
         }
         .lineLimit(1)
@@ -67,6 +78,53 @@ struct OverlayHUDView: View {
         .clipShape(shape)
         .environment(\.panelTheme, theme)
         .accessibilityHidden(!isUnlocked)
+    }
+
+    private var chassis: some View {
+        let layout = MacAnatomyLayout(presentation.formFactor)
+        return ZStack {
+            MacSchematicCanvas(layout: layout, readings: presentation.cutaway, selection: nil,
+                               miniature: true, options: theme.options)
+            if let phase = presentation.sparkPhase {
+                SparkCanvas(layout: layout, readings: presentation.cutaway, miniature: true,
+                            phase: phase, options: theme.options)
+            }
+        }
+        // Draw the same PCB and arc geometry at half scale, without slot callouts.
+        .frame(width: 172, height: 156)
+        .scaleEffect(0.5)
+        .frame(width: 86, height: 72)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private var metrics: some View {
+        if presentation.cells.isEmpty {
+            Text("AISTATS  ···").font(Theme.TypeRole.instrument.font)
+                .foregroundStyle(Ink.cyan.color).frame(width: 128)
+        }
+        ForEach(presentation.cells, id: \.metric) { cell in
+            reading(cell)
+                .frame(width: xray ? nil : presentation.cellWidth)
+                .frame(maxWidth: xray ? .infinity : nil)
+        }
+    }
+
+    private var moveControls: some View {
+        HStack(spacing: 5) {
+            Text("⠿").font(.system(size: 15)).accessibilityHidden(true)
+            Button(action: onLock) {
+                Text("고정")
+                    .font(.system(size: 11, weight: .bold))
+                    .frame(width: 40, height: 26)
+                    .background(Ink.yellow.color.opacity(0.12), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Ink.yellow.color))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(Ink.yellow.color)
+        .frame(width: xray ? 58 : 66, alignment: .trailing)
     }
 
     private var gauge: some View {
@@ -94,16 +152,16 @@ struct OverlayHUDView: View {
             ? (upload ? "↑" + (cell.secondaryText ?? "") : "↓" + cell.valueText)
             : cell.available ? cell.compactPixelValue : "—"
         let segments = upload ? cell.secondarySegments : cell.segments
-        return VStack(spacing: 1) {
+        return VStack(spacing: xray ? 2 : 1) {
             Text(cell.metric.tag + (cell.fault == .none ? "" : "!"))
                 .font(.custom("Orbitron-Bold", fixedSize: 9)).tracking(0.7)
                 .foregroundStyle(ink.color)
             Text(verbatim: text)
-                .font(.custom("JetBrainsMono-Bold", fixedSize: 14)).monospacedDigit()
+                .font(.custom("JetBrainsMono-Bold", fixedSize: xray && presentation.cells.count == 5 ? 12 : 14)).monospacedDigit()
                 .foregroundStyle(cell.fault == .none ? Ink.text.color : ink.color)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(0.8)
             HeatBar(fraction: segments.map { Double($0) / 5 }, ink: ink, slots: 5)
-                .frame(width: 40, height: 3)
+                .frame(width: xray ? 34 : 40, height: 3)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(cell.spoken)
@@ -112,13 +170,13 @@ struct OverlayHUDView: View {
     private var badge: some View {
         let color = Ink.cyan.color.opacity(presentation.agentActive || theme.options.increaseContrast ? 1 : 0.7)
         return HStack(spacing: 4) {
-            Rectangle().fill(color.opacity(0.45)).frame(width: 1, height: 24).padding(.trailing, 4)
+            if !xray { Rectangle().fill(color.opacity(0.45)).frame(width: 1, height: 24).padding(.trailing, 4) }
             Text("◇").font(.system(size: 16, weight: .bold))
                 .shadow(color: color, radius: presentation.agentActive ? 3 : 0)
             Text(verbatim: String(presentation.agentCount)).font(.custom("JetBrainsMono-Bold", fixedSize: 14))
         }
         .foregroundStyle(color)
-        .frame(width: presentation.badgeWidth, alignment: .trailing)
+        .frame(width: presentation.badgeWidth - (xray ? 10 : 0), alignment: .trailing)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("에이전트 \(presentation.agentCount)개" + (presentation.agentActive ? ", 활동 중" : ""))
     }
@@ -135,7 +193,7 @@ struct OverlayHUDView: View {
                 }
             }
             context.stroke(marks, with: .color(rim), lineWidth: 1)
-            guard let phase = presentation.sparkPhase else { return }
+            guard !xray || presentation.strain.faults.isEmpty, let phase = presentation.sparkPhase else { return }
             let severity = max(.warning, presentation.worstFault)
             let spark = SparkGeometry(rect: CGRect(x: 0, y: 0, width: 52, height: 3),
                                       fault: severity, phase: phase, seed: 7)

@@ -22,12 +22,20 @@ enum OverlayCorner: String, CaseIterable, Codable, Equatable, Sendable {
     }
 }
 
+enum OverlayStyle: String, CaseIterable, Codable, Equatable, Sendable {
+    case xray, strip
+
+    var label: String { self == .xray ? "X-Ray" : "스트립" }
+    var cornerRadius: CGFloat { self == .xray ? 16 : 14 }
+}
+
 struct OverlayHUDOptions: Codable, Equatable, Sendable {
     var isEnabled = false
     var corner: OverlayCorner = .bottomRight
     var offsetX: Double = 0
     var offsetY: Double = 0
     var displayID: UInt32?
+    var style: OverlayStyle = .xray
     static let defaultsKey = "overlayHUDOptions"
 
     static func load(from defaults: UserDefaults = .standard) -> Self {
@@ -43,7 +51,20 @@ struct OverlayHUDOptions: Codable, Equatable, Sendable {
     var preset: OverlayCorner? { offsetX == 0 && offsetY == 0 ? corner : nil }
 
     func pinned(to corner: OverlayCorner) -> Self {
-        Self(isEnabled: isEnabled, corner: corner, displayID: displayID)
+        Self(isEnabled: isEnabled, corner: corner, displayID: displayID, style: style)
+    }
+}
+
+// Keep the synthesized memberwise initializer for placement updates.
+extension OverlayHUDOptions {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        isEnabled = try c.decode(Bool.self, forKey: .isEnabled)
+        corner = try c.decode(OverlayCorner.self, forKey: .corner)
+        offsetX = try c.decode(Double.self, forKey: .offsetX)
+        offsetY = try c.decode(Double.self, forKey: .offsetY)
+        displayID = try c.decodeIfPresent(UInt32.self, forKey: .displayID)
+        style = try c.decodeIfPresent(OverlayStyle.self, forKey: .style) ?? .xray
     }
 }
 

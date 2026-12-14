@@ -32,9 +32,9 @@ final class SnapshotDelta {
             let oldMissing = Set(base.fields["unavailable"] as? [String] ?? [])
             let newMissing = Set(current["unavailable"] as? [String] ?? [])
             out["unavailable"] = newMissing.sorted()
-            for section in ["cpu", "gpu", "memory", "disk", "network", "battery", "thermalState", "topProcesses"] {
-                // Preserve the unchanged list for clients sending snapshots without GPU data.
-                if section == "gpu", current[section] == nil, base.fields[section] == nil { continue }
+            for section in ["cpu", "gpu", "sensors", "memory", "disk", "network", "battery", "thermalState", "topProcesses"] {
+                // Preserve the unchanged list for clients sending snapshots without optional hardware data.
+                if section == "gpu" || section == "sensors", current[section] == nil, base.fields[section] == nil { continue }
                 let relevant: Set<String>
                 switch section {
                 case "memory": relevant = ["memory", "memoryPressure", "swap"]

@@ -195,6 +195,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         hud.target = self
         hud.state = overlay.isEnabled ? .on : .off
         if overlay.isEnabled {
+            let styles = NSMenu()
+            for style in OverlayStyle.allCases {
+                let item = styles.addItem(withTitle: style.label, action: #selector(selectMenuOption(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = style
+                item.state = overlay.style == style ? .on : .off
+            }
+            menu.addItem(withTitle: "오버레이 형태", action: nil, keyEquivalent: "").submenu = styles
             let move = menu.addItem(withTitle: "오버레이 위치 이동", action: #selector(toggleOverlayMoveMode), keyEquivalent: "")
             move.target = self
             move.state = model.screen.overlayUnlocked ? .on : .off
@@ -220,6 +228,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     @objc private func selectMenuOption(_ sender: NSMenuItem) {
         if let metric = sender.representedObject as? MenuBarMetric {
             model.setMenuBarOptions(model.menuBarOptions.toggling(metric))
+        } else if let style = sender.representedObject as? OverlayStyle {
+            var next = model.overlayOptions
+            next.style = style
+            model.setOverlayOptions(next)
         } else if let corner = sender.representedObject as? OverlayCorner {
             model.setOverlayOptions(model.overlayOptions.pinned(to: corner))
         }

@@ -24,15 +24,24 @@ enum PanelFixtures {
         {
           "timestamp": 650000000, "sampleIntervalSeconds": 2,
           "cpu": {"usagePercent": 23.4,"userPercent": 18,"systemPercent": 5.4,"logicalCores": 12,
+                  "pCorePercent": 15, "eCorePercent": 26, "pCoreCount": 8, "eCoreCount": 4,
                   "loadAverage1m": 3.12,"loadAverage5m": 2.01,"loadAverage15m": 1.99},
           "gpu": {"usagePercent": 46.2, "rendererPercent": 41.0, "tilerPercent": 12.5,
                   "memoryInUseBytes": 4294967296, "memoryAllocatedBytes": 8589934592, "name": "Apple M4 Pro"},
-          "memory": {"totalBytes": 34359738368,"usedBytes": 20959440486,"appBytes": 1000000,"wiredBytes": 900000,
-                     "compressedBytes": 10000,"cachedBytes": 20000,"swapUsedBytes": 0,
+          "memory": {"totalBytes": 34359738368,"usedBytes": 20959440486,"appBytes": 1000000,"wiredBytes": 3087007744,
+                     "compressedBytes": 734003200,"cachedBytes": 20000,"swapUsedBytes": \(warning ? 2147483648 : 0),
                      "pressure": "\(warning ? "critical" : "normal")"},
-          "disk": {"mountPath": "/", "totalBytes": 499000000000, "availableBytes": \(warning ? 5000000000 : 112000000000)},
+          "disk": {"mountPath": "/", "totalBytes": 499000000000,
+                   "readBytesPerSecond": 78328627, "writeBytesPerSecond": 9751757,
+                   "availableBytes": \(warning ? 5000000000 : 112000000000)},
           "network": {"receivedBytesPerSecond": 1200000,"sentBytesPerSecond": 84000,
                       "receivedTotalBytes": 5200000000,"sentTotalBytes": 510000000,"interfaces": ["en0"]},
+          "sensors": {
+            "fans": [{"rpm": 1545, "minRPM": 1000, "maxRPM": 5150}],
+            "cpuTempCelsius": 67.8, "gpuTempCelsius": 61.3, "ssdTempCelsius": 55.6,
+            "systemWatts": 22.4, "cpuWatts": 12.4, "gpuWatts": 4.2, "aneWatts": 0.01,
+            "dramWatts": 1.7, "activeExternalPorts": 3
+          },
           "battery": {"percent": 82,"isCharging": false,"powerSource": "Battery Power"},
           "uptimeSeconds": 5000,"thermalState": "\(warning ? "serious" : "nominal")",
           "topProcesses": [
@@ -44,6 +53,15 @@ enum PanelFixtures {
         """
         var sample = try JSONDecoder().decode(Snapshot.self, from: Data(json.utf8))
         sample.gpu?.name = chipName
+        if formFactor == .macBookAir { sample.sensors?.fans = [] }
+        if [.macBookPro, .macStudio, .iMac].contains(formFactor), var second = sample.sensors?.fans.first {
+            second.rpm = 1610
+            sample.sensors?.fans.append(second)
+        }
+        if warning {
+            sample.sensors?.cpuTempCelsius = 88.6
+            sample.sensors?.fans[0].rpm = 3612
+        }
         if formFactor != .macBookPro && formFactor != .macBookAir && formFactor != .macMini {
             sample.battery = nil
         }
@@ -75,11 +93,28 @@ enum PanelFixtures {
         )
     }
 
+    static func macBookProScreen() throws -> ScreenSnapshot {
+        var laptop = try screen(formFactor: .macBookPro, modelIdentifier: "Mac16,7")
+        laptop.sample?.sensors?.systemWatts = 34.6
+        laptop.sample?.sensors?.aneWatts = 0.8
+        return laptop
+    }
+
     /// Every component past its fault threshold: CPU 92 %, GPU 88 %, MEM 94 % under critical pressure,
     /// critical thermal state and 4 GiB of free disk. Desktop power (no battery).
     static func cyberpsychosisScreen() throws -> ScreenSnapshot {
         var snapshot = try screen(warning: true)
         snapshot.sample?.cpu.usagePercent = 92
+        snapshot.sample?.cpu.pCorePercent = 98
+        snapshot.sample?.cpu.eCorePercent = 80
+        snapshot.sample?.sensors?.cpuTempCelsius = 99.1
+        snapshot.sample?.sensors?.gpuTempCelsius = 94.3
+        snapshot.sample?.sensors?.fans[0].rpm = 4980
+        snapshot.sample?.sensors?.systemWatts = 91.2
+        snapshot.sample?.sensors?.cpuWatts = 44.8
+        snapshot.sample?.sensors?.gpuWatts = 31.5
+        snapshot.sample?.sensors?.aneWatts = 3.6
+        snapshot.sample?.disk?.writeBytesPerSecond = 368_000_000
         snapshot.sample?.gpu?.usagePercent = 88
         if let total = snapshot.sample?.memory.totalBytes {
             snapshot.sample?.memory.usedBytes = UInt64(Double(total) * 0.94)
@@ -140,7 +175,7 @@ enum PanelFixtures {
     }
 
     /// Scrolls the process fixtures so the module starts near the top of the viewport.
-    static let processOffset: CGFloat = 372
+    static let processOffset: CGFloat = 412
 
     /// Spark phase pinned for fault fixtures, so their arcs are the same in every render.
     static let sparkPhase = 0.37
@@ -164,6 +199,10 @@ enum PanelFixtures {
             ("chart-wrap-before", false, S.panelWidth, 3.999, .init()),
             ("chart-wrap-after", false, S.panelWidth, 4.034, .init()),
             ("gpu-selected", false, S.panelWidth, nil, .init()),
+            ("disk-selected", false, 320, nil, .init()),
+            ("network-selected", false, 320, nil, .init()),
+            ("power-selected", false, 320, nil, .init()),
+            ("battery-selected", false, 320, nil, .init()),
             ("macbook-pro", false, S.panelWidth, nil, .init()),
             ("mac-studio", false, S.panelWidth, nil, .init()),
             ("crt-on-mid", false, S.panelWidth, nil, .init()),
@@ -189,8 +228,8 @@ enum PanelFixtures {
         for fixture in fixtures {
             var snapshot: ScreenSnapshot
             switch fixture.name {
-            case "macbook-pro":
-                snapshot = try screen(formFactor: .macBookPro, modelIdentifier: "Mac16,7")
+            case "macbook-pro", "battery-selected":
+                snapshot = try macBookProScreen()
             case "mac-studio":
                 snapshot = try screen(formFactor: .macStudio, chipName: "Apple M4 Max", modelIdentifier: "Mac16,9")
             case "cyberpsychosis":
@@ -236,9 +275,18 @@ enum PanelFixtures {
             case "crt-off-mid": phase = .turningOff(progress: 0.58)
             default: phase = .on
             }
+            let selected: MetricID
+            switch fixture.name {
+            case "gpu-selected": selected = .gpu
+            case "disk-selected": selected = .disk
+            case "power-selected", "battery-selected": selected = .battery
+            case "network-selected": selected = .network
+            case "cyberpsychosis": selected = .memory
+            default: selected = .cpu
+            }
             let renderer = ImageRenderer(content: CRTStageView(frame: CRTMath.frame(for: phase)) {
                 PanelView(content: content, fixtureScrollOffset: offset,
-                          initialSelectedMetric: fixture.name == "gpu-selected" ? .gpu : fixture.name == "cyberpsychosis" ? .memory : .cpu,
+                          initialSelectedMetric: selected,
                           showMenuBarOptions: expanded, processPin: pins[fixture.name] ?? .init(tab: .scan))
             }
                 .environment(\.locale, Locale(identifier: "ko_KR")))
@@ -259,11 +307,19 @@ enum PanelFixtures {
     @MainActor
     static func renderOverlay(to directory: URL) throws {
         _ = PanelFonts.shared
-        let agents = try screen()
+        var agents = try screen()
+        agents.sample?.battery = nil
         var calm = agents
+        agents.sample?.sensors?.aneWatts = 1.2
+        var laptop = try macBookProScreen()
+        laptop.agents = []
+        var strip = calm
+        strip.overlayOptions.style = .strip
         calm.agents = []
         var warning = calm
         warning.sample?.memory.pressure = "warning"
+        warning.sample?.memory.swapUsedBytes = 1_610_612_736
+        warning.revision = 4
         var overload = try cyberpsychosisScreen()
         overload.revision = 6
         var accessible = agents
@@ -282,19 +338,21 @@ enum PanelFixtures {
                                isUnlocked: unlocked, fixtureBackdrop: true, onLock: {})
             }
             .padding(.horizontal, 24)
-            .frame(width: 584, height: 84)
+            .frame(width: 584, height: screen.overlayOptions.style == .xray ? 112 : 80)
             .background(background)
         }
 
         let sheet = VStack(spacing: 0) {
-            row("CALM / LIGHT", calm, background: light)
-            row("CALM / DARK", calm, background: dark)
-            row("AGENT ACTIVE", agents, active: true)
-            row("WARNING", warning, background: dark)
-            row("OVERDRIVE", overload)
-            row("MOVE MODE", agents, background: dark, unlocked: true)
-            row("HIGH CONTRAST", accessible, background: light,
+            row("X-RAY / LIGHT", calm, background: light)
+            row("X-RAY / DARK", calm, background: dark)
+            row("X-RAY / MACBOOK PRO", laptop)
+            row("X-RAY / AGENT + ANE", agents, active: true)
+            row("X-RAY / WARNING + SWAP", warning, background: dark)
+            row("X-RAY / OVERDRIVE", overload)
+            row("X-RAY / MOVE MODE", agents, background: dark, unlocked: true)
+            row("X-RAY / HIGH CONTRAST", accessible, background: light,
                 options: .init(reduceMotion: true, increaseContrast: true, reduceTransparency: true))
+            row("STRIP / COMPACT", strip, background: dark)
         }
         let renderer = ImageRenderer(content: sheet)
         renderer.scale = 2

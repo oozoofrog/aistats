@@ -3,9 +3,7 @@ import Foundation
 enum ResponseBudget {
     static func fit(_ object: [String: Any], payload: Data, line: Data) -> Data {
         guard let body = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return line }
-        let strict = body["trackId"] != nil || body["tracks"] != nil || body["selector"] != nil
-            || body["condition"] as? String == "port_listening" || body["condition"] as? String == "process_started"
-        let lineLimit = strict ? MCPServer.maxResponseBytes : 9216
+        let lineLimit = MCPServer.maxResponseBytes
         if payload.count <= MCPServer.maxResponseBytes && line.count <= lineLimit { return line }
         var fields = body
         func fittedLine() -> Data? {

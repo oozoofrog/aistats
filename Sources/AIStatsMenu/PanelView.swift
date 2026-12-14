@@ -348,6 +348,12 @@ struct PanelView: View {
                 }
             }
             if overlay.isEnabled {
+                KeyChoice(label: "오버레이 형태", options: OverlayStyle.allCases.map { ($0, $0.label) },
+                          selection: Binding(get: { overlay.style }, set: { style in
+                              var next = overlay
+                              next.style = style
+                              content.setOverlayOptions(next)
+                          }), arrangement: .stretch)
                 KeyChoice(label: "오버레이 위치", options: OverlayCorner.allCases.map { (Optional($0), $0.label) },
                           selection: Binding(get: { overlay.preset }, set: { corner in
                               if let corner { content.setOverlayOptions(overlay.pinned(to: corner)) }
@@ -439,6 +445,9 @@ struct PanelView: View {
                     primary(metric)
                     if metric.detail != context { detail(metric.detail).monospacedDigit() }
                 }
+            }
+            ForEach(data.inspectorLines(id), id: \.self) { line in
+                detail(line).monospacedDigit()
             }
             if metric.fraction != nil { track(id, metric) }
             if id == .cpu || id == .gpu { sparkline(id) }

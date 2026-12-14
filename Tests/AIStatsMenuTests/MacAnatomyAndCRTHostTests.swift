@@ -43,6 +43,31 @@ struct MacAnatomyAndCRTHostTests {
         }
     }
 
+    @Test func inspectorIncludesOnlyMeasuredHardware() throws {
+        var screen = try PanelFixtures.screen()
+        screen.sample?.battery = nil
+        let data = PanelData(screen)
+        #expect(data.powerSlotDisplay.reading == "22W")
+        #expect(data.powerSlotDisplay.fraction == 22.4 / 100)
+        #expect(data.inspectorLines(.cpu) == ["P-코어 15% (8C) · E-코어 26% (4C)", "온도 67.8°C · 전력 12.4W"])
+        #expect(data.inspectorLines(.gpu) == ["온도 61.3°C · 전력 4.2W · ANE 0.01W"])
+        #expect(data.inspectorLines(.memory).contains("스왑 0 B · DRAM 전력 1.7W"))
+        #expect(data.inspectorLines(.disk) == ["읽기 74.7 MB/s · 쓰기 9.3 MB/s", "온도 55.6°C"])
+        #expect(data.inspectorLines(.battery) == ["시스템 전력 22.4 W · 팬 1,545 RPM"])
+        #expect(data.inspectorLines(.network) == ["활성 포트/연결 3"])
+        screen.sample?.sensors = nil
+        screen.sample?.cpu.pCorePercent = nil
+        screen.sample?.cpu.eCoreCount = nil
+        screen.sample?.disk?.writeBytesPerSecond = nil
+        let partial = PanelData(screen)
+        #expect(partial.powerSlotDisplay.reading == "AC 전원")
+        #expect(partial.powerSlotDisplay.fraction == nil)
+        #expect(partial.inspectorLines(.cpu) == ["E-코어 26%"])
+        #expect(partial.inspectorLines(.disk) == ["읽기 74.7 MB/s"])
+        #expect(partial.inspectorLines(.battery).isEmpty)
+        #expect(partial.inspectorLines(.gpu).isEmpty)
+    }
+
     @Test func telemetryAndStatusTitle() throws {
         var screen = try PanelFixtures.screen(warning: true, formFactor: .macStudio)
         let data = PanelData(screen)
@@ -53,7 +78,7 @@ struct MacAnatomyAndCRTHostTests {
         #expect(gpu.fraction == 46.2 / 100)
         #expect(data.metrics[.battery] == nil)
         #expect(data.powerSlotDisplay.warning)
-        #expect(data.powerSlotDisplay.reading == "AC 전원")
+        #expect(data.powerSlotDisplay.reading == "22W")
         #expect(data.powerSlotDisplay.detail == "열 상태 높음 · 가동 1h 23m")
         #expect(data.bootLabels.contains("GPU") && !data.bootLabels.contains("BATTERY"))
         #expect(!PanelData(ScreenSnapshot()).bootLabels.contains("GPU"))

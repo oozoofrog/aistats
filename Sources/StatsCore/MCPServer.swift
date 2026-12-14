@@ -591,6 +591,17 @@ public final class MCPServer: @unchecked Sendable {
                     let history = HistoryResult(minutes: minutes, recording: recording, summary: summary)
                     let body = try toolResult(text: history.text, json: history)
                     if fits(body, id: id) || count == 0 { return result(id: id, body) }
+                    // Keep the default ten trend points and the full-window ranges.
+                    if count <= 10, var trend = summary {
+                        for i in trend.points.indices {
+                            trend.points[i].receivedBytesPerSecond = nil
+                            trend.points[i].sentBytesPerSecond = nil
+                            trend.points[i].diskAvailableBytes = nil
+                        }
+                        let compact = HistoryResult(minutes: minutes, recording: recording, summary: trend)
+                        let reduced = try toolResult(text: "Network and disk in summary only.", json: compact)
+                        if fits(reduced, id: id) { return result(id: id, reduced) }
+                    }
                     count -= 1
                 }
 
@@ -631,6 +642,12 @@ public final class MCPServer: @unchecked Sendable {
     }
 
     func snapshotResponse(_ snapshot: Snapshot, since: String?, id: Any) throws -> [String: Any] {
+        var snapshot = snapshot
+        snapshot.topProcesses = snapshot.topProcesses?.map { row in
+            var row = row
+            row.name = TrackReport.clip(row.name, 24)
+            return row
+        }
         let raw = try snapshot.structuredData(using: Self.encoder)
         let fields = try JSONSerialization.jsonObject(with: raw) as! [String: Any]
         func body(_ object: [String: Any]) throws -> [String: Any] {
@@ -645,7 +662,11 @@ public final class MCPServer: @unchecked Sendable {
     }
 
     func topResponse(_ top: [ProcessUsage], sort: ProcessSort, id: Any) throws -> [String: Any] {
-        var list = ProcessList(sort: sort.rawValue, processes: top)
+        var list = ProcessList(sort: sort.rawValue, processes: top.map { row in
+            var row = row
+            row.name = TrackReport.clip(row.name, 48)
+            return row
+        })
         while true {
             let summary = ProcessTable.text(list.processes)
             let body = try toolResult(text: summary, json: list)
@@ -658,7 +679,10 @@ public final class MCPServer: @unchecked Sendable {
     func simulatorResponse(_ usage: SimulatorUsage, id: Any) throws -> [String: Any] {
         var report = usage
         repeat {
-            let body = try toolResult(text: report.summaryLine, json: report)
+            var body = try toolResult(text: report.summaryLine, json: report)
+            if fits(body, id: id) { return result(id: id, body) }
+            // Preserve device rows before duplicating their JSON in the text block.
+            body["content"] = [["type": "text", "text": report.summaryLine]]
             if fits(body, id: id) { return result(id: id, body) }
         } while report.trim()
         throw ToolError("Simulator usage exceeds response budget")
@@ -829,7 +853,10 @@ public final class MCPServer: @unchecked Sendable {
 
     private func fits(_ body: [String: Any], id: Any) -> Bool {
         guard let data = (body["structuredContent"] as? RawJSON)?.data else { return false }
-        return data.count <= Self.maxResponseBytes && Self.encodeLine(result(id: id, body)).count <= 9216
+        guard data.count <= Self.maxResponseBytes else { return false }
+        if Self.encodeLine(result(id: id, body)).count <= Self.maxResponseBytes { return true }
+        let short = toolResult(text: "Result details follow.", data: data)
+        return Self.encodeLine(result(id: id, short)).count <= Self.maxResponseBytes
     }
 
     private func toolResult(text: String, data: Data) -> [String: Any] {
@@ -1139,7 +1166,7 @@ public enum ProcessTable {
 /// Already-encoded JSON (from JSONEncoder) embedded as-is in a response.
 struct RawJSON { let data: Data }
 
-public enum AIStatsVersion { public static let current = "0.6.0" }
+public enum AIStatsVersion { public static let current = "0.7.0" }
 
 /// Serializes JSON-RPC messages. Unlike JSONSerialization it writes doubles in shortest form
 /// (34.7, not 34.700000000000003) and can embed `RawJSON`, which keeps responses small.

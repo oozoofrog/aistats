@@ -131,8 +131,11 @@ final class OverlayHost: NSObject, NSWindowDelegate {
             return
         }
         guard !asleep, !inactive else { return }
+        // Do not resize under the pointer, even if a sample changes the visible metrics.
+        if unlocked, dragSettleTimer != nil { return }
         let opening = toggled || !panel.isVisible || crt.isClosing
-        guard opening || panel.occlusionState.contains(.visible) else {
+        // Explicit settings changes must apply even before AppKit delivers its first occlusion update.
+        guard opening || modeChanged || placement != options || panel.occlusionState.contains(.visible) else {
             if reposition, let presentation { position(presentation.estimatedSize(unlocked: unlocked)) }
             return
         }
@@ -173,7 +176,6 @@ final class OverlayHost: NSObject, NSWindowDelegate {
             } else if #available(macOS 26.0, *) {
                 let glass = NSGlassEffectView(frame: hostingView.frame)
                 glass.style = .regular
-                glass.cornerRadius = 14
                 glass.contentView = hostingView
                 panel.contentView = glass
             } else {
@@ -182,7 +184,6 @@ final class OverlayHost: NSObject, NSWindowDelegate {
                 blur.blendingMode = .behindWindow
                 blur.state = .active
                 blur.wantsLayer = true
-                blur.layer?.cornerRadius = 14
                 blur.layer?.masksToBounds = true
                 blur.addSubview(hostingView)
                 panel.contentView = blur
@@ -190,9 +191,12 @@ final class OverlayHost: NSObject, NSWindowDelegate {
             updateInteraction()
         }
         if #available(macOS 26.0, *), let glass = panel.contentView as? NSGlassEffectView {
+            glass.cornerRadius = next.style.cornerRadius
             let rgb = next.tint
-            let tint = NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 0.40)
+            let tint = NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 0.56)
             if glass.tintColor != tint { glass.tintColor = tint }
+        } else if let blur = panel.contentView as? NSVisualEffectView {
+            blur.layer?.cornerRadius = next.style.cornerRadius
         }
     }
 
@@ -237,9 +241,9 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         guard let screen = panel.screen else { return }
         let snap = OverlayPlacement.snapped(frame: panel.frame, visibleFrame: screen.visibleFrame)
         let next = OverlayHUDOptions(isEnabled: true, corner: snap.corner, offsetX: snap.offset.x,
-                                     offsetY: snap.offset.y, displayID: screen.overlayID)
+                                     offsetY: snap.offset.y, displayID: screen.overlayID, style: model.overlayOptions.style)
         if next == model.overlayOptions {
-            position(panel.frame.size)
+            sync(reposition: true)
         } else {
             model.setOverlayOptions(next)
         }

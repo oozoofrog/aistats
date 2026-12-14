@@ -11,6 +11,10 @@ public struct Snapshot: Codable, Sendable {
         public var loadAverage1m: Double
         public var loadAverage5m: Double
         public var loadAverage15m: Double
+        public var pCorePercent: Double? = nil
+        public var eCorePercent: Double? = nil
+        public var pCoreCount: Int? = nil
+        public var eCoreCount: Int? = nil
     }
 
     public struct GPU: Codable, Sendable, Equatable {
@@ -93,7 +97,14 @@ public struct Snapshot: Codable, Sendable {
         /// Wall-clock time of the read; kept out of the JSON (history stores it as `diskReadAt`).
         public var readAt: Date? = nil
 
-        enum CodingKeys: String, CodingKey { case mountPath, totalBytes, availableBytes, availableForImportantUsageBytes }
+        /// Aggregate block storage throughput across all drivers.
+        public var readBytesPerSecond: Double? = nil
+        public var writeBytesPerSecond: Double? = nil
+
+        enum CodingKeys: String, CodingKey {
+            case mountPath, totalBytes, availableBytes, availableForImportantUsageBytes
+            case readBytesPerSecond, writeBytesPerSecond
+        }
     }
 
     public struct Network: Codable, Sendable {
@@ -112,6 +123,26 @@ public struct Snapshot: Codable, Sendable {
         public var minutesRemaining: Int?
     }
 
+    public struct HardwareSensors: Codable, Sendable, Equatable {
+        public struct Fan: Codable, Sendable, Equatable {
+            public var rpm: Double
+            public var minRPM: Double?
+            public var maxRPM: Double?
+        }
+
+        public var fans: [Fan] = []
+        public var cpuTempCelsius: Double?
+        public var gpuTempCelsius: Double?
+        public var ssdTempCelsius: Double?
+        public var systemWatts: Double?
+        public var cpuWatts: Double?
+        public var gpuWatts: Double?
+        public var aneWatts: Double?
+        public var dramWatts: Double?
+        /// Logical connections, including network interfaces and mounted volumes.
+        public var activeExternalPorts: Int?
+    }
+
     public var timestamp: Date
     public var sampleIntervalSeconds: Double
     public var cpu: CPU
@@ -127,6 +158,7 @@ public struct Snapshot: Codable, Sendable {
     /// Metrics that could not be read in this sample ("cpu", "memory", "memoryPressure", "swap",
     /// "network", "disk", "gpu"). Missing readings must not be read as real zeros.
     public var unavailable: [String]?
+    public var sensors: HardwareSensors? = nil
 
     public func isAvailable(_ metric: String) -> Bool { !(unavailable ?? []).contains(metric) }
 }
@@ -185,6 +217,12 @@ public extension Snapshot {
             lines.append("CPU \(Format.percent(cpu.usagePercent)) (user \(Format.percent(cpu.userPercent)), system \(Format.percent(cpu.systemPercent))), \(load)")
         } else {
             lines.append("CPU usage could not be measured, \(load)")
+        }
+        if let p = cpu.pCorePercent, let e = cpu.eCorePercent {
+            lines.append("P cores \(Format.percent(p)), E cores \(Format.percent(e))")
+        }
+        if let watts = sensors?.systemWatts {
+            lines.append(String(format: "System power %.2f W", watts))
         }
         if let gpu, isAvailable("gpu") {
             let memory = gpu.memoryInUseBytes.map { ", \(Format.bytes($0)) in use" } ?? ""

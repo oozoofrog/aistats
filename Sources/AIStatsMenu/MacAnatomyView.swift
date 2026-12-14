@@ -195,11 +195,12 @@ struct MacAnatomyView: View {
                     .frame(width: columns.gauge)
                     .padding(.trailing, MacAnatomyLayout.gaugeGap)
                 column(MetricID.left).frame(width: columns.column)
-                MacSchematicCanvas(layout: layout, data: data, selection: selection, options: theme.options)
+                let readings = CutawayReadings(data.screen, strain: data.strain, options: theme.options, metrics: data.metrics)
+                MacSchematicCanvas(layout: layout, readings: readings, selection: selection, options: theme.options)
                     .overlay {
                         if !data.strain.faults.isEmpty {
                             SparkPhaseReader(cell: staticSparkPhase == nil ? sparkCell : nil) { phase in
-                                SparkCanvas(layout: layout, data: data,
+                                SparkCanvas(layout: layout, readings: readings,
                                             phase: staticSparkPhase ?? phase ?? SparkGeometry.restingPhase,
                                             options: theme.options)
                             }
@@ -291,10 +292,11 @@ struct MacAnatomyView: View {
     }
 }
 
-private struct MacSchematicCanvas: View {
+struct MacSchematicCanvas: View {
     let layout: MacAnatomyLayout
-    let data: PanelData
-    let selection: MetricID
+    let readings: CutawayReadings
+    let selection: MetricID?
+    var miniature: Bool = false
     let options: DisplayOptions
 
     var body: some View {
@@ -302,19 +304,21 @@ private struct MacSchematicCanvas: View {
             let board = layout.board(in: size)
             let transform = layout.transform(in: size)
             chassis(&context, board)
+            if readings.swapActive { swapBus(&context, transform) }
             for fan in layout.fans { blower(&context, fan.applying(transform)) }
             for id in MetricID.allCases {
-                guard let metric = data.display(id), let bank = layout.components[id] else { continue }
+                guard let metric = readings.components[id], let bank = layout.components[id] else { continue }
                 for (index, rect) in bank.enumerated() {
                     package(&context, rect.applying(transform), id, metric, stencil: index == 0)
                 }
             }
+            guard !miniature else { return }
             for id in MetricID.left + MetricID.right {
-                guard let metric = data.display(id) else { continue }
+                guard let metric = readings.components[id] else { continue }
                 var points = layout.leader(id, in: size)
                 // A critical component shorts its trace: the kink is static, its spark node animates.
-                if data.fault(id) == .critical, let kinked = SparkGeometry.kink(points) { points = kinked.points }
-                leader(&context, points, ink: id.ink(metric, data.slotFault(id)), active: selection == id)
+                if readings.faults[id] == .critical, let kinked = SparkGeometry.kink(points) { points = kinked.points }
+                leader(&context, points, ink: id.ink(metric, readings.faults[id] ?? .none), active: selection == id)
             }
         }
     }
@@ -324,7 +328,7 @@ private struct MacSchematicCanvas: View {
         let wire = edge.opacity(0.52)
         let radius: CGFloat = [.macMini, .macStudio].contains(layout.factor) ? board.width * 0.15 : 4
         let shell = Path(roundedRect: board, cornerRadius: radius)
-        context.fill(shell, with: .color(Ink.surface.color))
+        context.fill(shell, with: .color(Ink.surface.color.opacity(miniature && options.gutterEffects ? 0.52 : 1)))
         context.stroke(shell, with: .color(edge), lineWidth: options.increaseContrast ? 2 : 1)
         context.stroke(Path(roundedRect: board.insetBy(dx: 3, dy: 3), cornerRadius: max(1, radius - 2)),
                        with: .color(wire), lineWidth: 0.6)
@@ -377,6 +381,24 @@ private struct MacSchematicCanvas: View {
         context.stroke(Path(frame), with: .color(Ink.text.color.opacity(0.8)), lineWidth: 0.6)
     }
 
+    private func swapBus(_ context: inout GraphicsContext, _ transform: CGAffineTransform) {
+        let mem = layout.components[.memory]![0].applying(transform)
+        let disk = layout.components[.disk]![0].applying(transform)
+        let start = CGPoint(x: mem.midX, y: mem.midY)
+        let end = CGPoint(x: disk.midX, y: disk.midY)
+        let bend = disk.minY > mem.maxY ? max(mem.maxY + 3, disk.minY - 4) : min(mem.minY, disk.minY) - 4
+        var bus = Path()
+        bus.addLines([start, CGPoint(x: start.x, y: bend), CGPoint(x: end.x, y: bend), end])
+        let light = GraphicsContext.Shading.linearGradient(Gradient(colors: [Ink.magenta.color, Ink.amber.color]),
+                                                           startPoint: start, endPoint: end)
+        if options.gutterEffects {
+            var glow = context
+            glow.addFilter(.blur(radius: 2))
+            glow.stroke(bus, with: light, lineWidth: 5)
+        }
+        context.stroke(bus, with: light, lineWidth: 2)
+    }
+
     private func blower(_ context: inout GraphicsContext, _ box: CGRect) {
         var fan = context
         fan.translateBy(x: box.midX, y: box.midY)
@@ -385,15 +407,27 @@ private struct MacSchematicCanvas: View {
             Path(ellipseIn: CGRect(x: -radius, y: -radius, width: radius * 2, height: radius * 2))
         }
         fan.fill(ring(r), with: .color(Ink.ground.color))
-        fan.stroke(ring(r), with: .color(Ink.muted.color))
-        fan.stroke(ring(r * 0.82), with: .color(Ink.track.color))
+        let speed = readings.fanFraction ?? 0
+        let heat: Ink
+        switch readings.thermalState {
+        case "critical": heat = .danger
+        case "serious", "fair": heat = .amber
+        default: heat = .cyan
+        }
+        let light = Ink.muted.rgb.toward(heat.rgb, by: 0.3 + speed * 0.7).color
+        if speed > 0 && options.gutterEffects {
+            fan.addFilter(.shadow(color: heat.color.opacity(speed), radius: 2))
+        }
+        fan.stroke(ring(r), with: .color(light), lineWidth: 1 + speed * 1.5)
+        fan.stroke(ring(r * 0.82), with: .color(light.opacity(0.6)))
         fan.stroke(ring(r * 0.22), with: .color(Ink.cyan.color))
         var vane = Path()
         vane.move(to: CGPoint(x: r * 0.28, y: 0))
         vane.addQuadCurve(to: CGPoint(x: r * 0.74, y: r * 0.42),
                           control: CGPoint(x: r * 0.68, y: 0))
+        fan.rotate(by: .degrees(Double(readings.bladeStep) * 3))
         for _ in 0..<19 {
-            fan.stroke(vane, with: .color(Ink.muted.color), lineWidth: 0.75)
+            fan.stroke(vane, with: .color(light), lineWidth: miniature ? 1.3 : 0.85)
             fan.rotate(by: .degrees(360 / 19))
         }
     }
@@ -401,20 +435,21 @@ private struct MacSchematicCanvas: View {
     private func package(_ context: inout GraphicsContext, _ rect: CGRect, _ id: MetricID,
                          _ metric: MetricDisplay, stencil: Bool) {
         let active = id == selection
-        let fault = data.slotFault(id)
+        let fault = readings.faults[id] ?? .none
         let ink = id.ink(metric, fault).color
         let outline = options.increaseContrast && metric.available && fault != .critical ? Ink.text.color : ink
         let shape = Path(roundedRect: rect, cornerRadius: 1)
         let level = max(0, min(1, metric.fraction ?? 0))
         context.fill(shape, with: .color(Ink.ground.color))
-        if active && options.gutterEffects {
+        let busy = id == .disk && readings.diskThroughputActive
+        if (active || busy || (miniature && level > 0)) && options.gutterEffects {
             var glow = context
             glow.addFilter(.blur(radius: 3))
             glow.stroke(shape, with: .color(ink), lineWidth: 3)
         }
-        context.fill(shape, with: .color(ink.opacity(0.09 + level * 0.21)))
+        context.fill(shape, with: .color(ink.opacity(0.09 + level * (miniature ? 0.48 : 0.21))))
         context.stroke(shape, with: .color(outline),
-                       style: StrokeStyle(lineWidth: active || options.increaseContrast || fault == .critical ? 2 : 1,
+                       style: StrokeStyle(lineWidth: active || options.increaseContrast || miniature || fault == .critical ? 2 : 1,
                                           dash: metric.available ? [] : [2, 2]))
         if active {
             var ticks = Path()
@@ -433,21 +468,59 @@ private struct MacSchematicCanvas: View {
             context.fill(Path(cap), with: .color(ink.opacity(0.65)))
             return
         }
-        let tag: String
         switch id {
-        case .network: tag = "I/O"
-        case .disk: tag = "SSD"
-        case .battery: tag = data.metrics[id] == nil ? "PSU" : "BAT"
-        default: tag = data.label(id).tag
+        case .cpu:
+            if let p = readings.pCorePercent, let e = readings.eCorePercent {
+                let split = rect.divided(atDistance: rect.width * 0.58, from: .minXEdge)
+                for (box, value, tag, color) in [(split.slice, p, "P", ink), (split.remainder, e, "E", Ink.cyan.color)] {
+                    let die = box.insetBy(dx: 0.8, dy: 0.8)
+                    context.fill(Path(die), with: .color(Ink.ground.color))
+                    let intensity = 0.2 + min(1, value / 100) * 0.65
+                    context.fill(Path(die), with: .color(color.opacity(intensity)))
+                    stencilText(&context, tag, die, dark: value >= 60 && options.gutterEffects)
+                }
+            } else {
+                stencilText(&context, "CPU", rect)
+            }
+        case .gpu:
+            let (ane, gpu) = rect.divided(atDistance: rect.width * 0.36, from: .maxXEdge)
+            let block = Path(ane.insetBy(dx: 0.7, dy: 0.7))
+            var neural = context
+            if readings.aneActive && options.gutterEffects {
+                neural.addFilter(.shadow(color: Ink.magenta.color, radius: 3))
+            }
+            neural.fill(block, with: .color(readings.aneActive ? Ink.magenta.color : Ink.track.color))
+            neural.stroke(block, with: .color(readings.aneActive ? .white : Ink.muted.color), lineWidth: 0.8)
+            stencilText(&context, "ANE", ane, dark: readings.aneActive)
+            stencilText(&context, "GPU", gpu)
+        case .network:
+            let horizontal = rect.width > rect.height
+            let count = min(6, max(1, Int(max(rect.width, rect.height) / 5)))
+            var leds = context
+            if options.gutterEffects { leds.addFilter(.shadow(color: ink, radius: 1.5)) }
+            for i in 0..<count {
+                let t = (CGFloat(i) + 0.5) / CGFloat(count)
+                let point = CGPoint(x: horizontal ? rect.minX + t * rect.width : rect.midX,
+                                    y: horizontal ? rect.midY : rect.minY + t * rect.height)
+                let dot = CGRect(origin: point, size: .zero).insetBy(dx: -1.6, dy: -1.6)
+                leds.fill(Path(ellipseIn: dot), with: .color(i < readings.activePorts ? ink : Ink.track.color))
+            }
+        case .disk: stencilText(&context, "SSD", rect)
+        case .memory: stencilText(&context, "MEM", rect)
+        case .battery: stencilText(&context, readings.hasBattery ? "BAT" : "PWR", rect)
         }
+    }
+
+    private func stencilText(_ context: inout GraphicsContext, _ tag: String, _ rect: CGRect, dark: Bool = false) {
+        guard !miniature else { return }
         var lettering = context
         lettering.translateBy(x: rect.midX, y: rect.midY)
-        if rect.height > rect.width { lettering.rotate(by: .degrees(-90)) }
-        if max(rect.width, rect.height) >= 16 && min(rect.width, rect.height) >= 7.5 {
-            let text = Text(verbatim: tag).font(.system(size: 7, weight: .bold, design: .monospaced))
-                .foregroundColor(Ink.text.color)
-            lettering.draw(text, at: .zero)
-        }
+        if tag.count > 1 && rect.height > rect.width { lettering.rotate(by: .degrees(-90)) }
+        let size = min(7, min(rect.width, rect.height) - 1, (max(rect.width, rect.height) - 1) / (0.64 * CGFloat(tag.count)))
+        guard size >= 4.5 else { return }
+        let text = Text(verbatim: tag).font(.system(size: size, weight: .bold, design: .monospaced))
+            .foregroundColor(dark ? Ink.ground.color : Ink.text.color)
+        lettering.draw(text, at: .zero)
     }
 
     private func leader(_ context: inout GraphicsContext, _ points: [CGPoint], ink: Ink, active: Bool) {
@@ -642,9 +715,10 @@ private struct GaugeBar: View {
 }
 
 /// Electric arcs, hot particles, chromatic ghosts and short-circuit nodes over stressed components.
-private struct SparkCanvas: View {
+struct SparkCanvas: View {
     let layout: MacAnatomyLayout
-    let data: PanelData
+    let readings: CutawayReadings
+    var miniature: Bool = false
     let phase: Double
     let options: DisplayOptions
 
@@ -653,8 +727,7 @@ private struct SparkCanvas: View {
             let transform = layout.transform(in: size)
             let step = SparkGeometry.step(phase)
             for id in MetricID.allCases {
-                let fault = data.fault(id)
-                guard fault != .none, data.display(id) != nil, let bank = layout.components[id] else { continue }
+                guard let fault = readings.faults[id], let bank = layout.components[id] else { continue }
                 for (index, unit) in bank.enumerated() {
                     let rect = unit.applying(transform)
                     if !options.reduceMotion, !options.increaseContrast {
@@ -674,7 +747,7 @@ private struct SparkCanvas: View {
                         context.stroke(path, with: .color(ink.color), lineWidth: FX.sparkDash)
                     }
                 }
-                if fault == .critical, let kink = SparkGeometry.kink(layout.leader(id, in: size)) {
+                if !miniature, fault == .critical, let kink = SparkGeometry.kink(layout.leader(id, in: size)) {
                     node(&context, kink.node, rays: SparkGeometry.node(at: kink.node, phase: phase, seed: id.seed))
                 }
             }

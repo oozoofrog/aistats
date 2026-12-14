@@ -13,11 +13,18 @@ struct OverlayHUDTests {
 
         let initial = OverlayHUDOptions.load(from: defaults)
         #expect(!initial.isEnabled)
+        #expect(initial.style == .xray)
+        let legacy = #"{"isEnabled":true,"corner":"topLeft","offsetX":31.5,"offsetY":82,"displayID":42}"#
+        defaults.set(Data(legacy.utf8), forKey: OverlayHUDOptions.defaultsKey)
+        let restored = OverlayHUDOptions.load(from: defaults)
+        #expect(restored == OverlayHUDOptions(isEnabled: true, corner: .topLeft, offsetX: 31.5, offsetY: 82, displayID: 42))
         #expect(initial.corner == .bottomRight)
         #expect(initial.offsetX == 0 && initial.offsetY == 0)
         #expect(initial.displayID == nil)
 
-        let saved = OverlayHUDOptions(isEnabled: true, corner: .topLeft, offsetX: 31.5, offsetY: 82, displayID: 42)
+        var saved = restored
+        saved.style = .strip
+        #expect(saved.pinned(to: .bottomLeft).style == .strip)
         saved.save(to: defaults)
         #expect(OverlayHUDOptions.load(from: defaults) == saved)
         defaults.set(Data("broken".utf8), forKey: OverlayHUDOptions.defaultsKey)
@@ -134,9 +141,41 @@ struct OverlayHUDTests {
         let quiet = project(screen)
         #expect(!quiet.showsAgentBadge)
         let compact = quiet.estimatedSize(unlocked: false)
-        #expect(compact.height == 48)
+        #expect(compact.height == 88)
         #expect(compact.width < recent.estimatedSize(unlocked: false).width)
         #expect(compact.width < quiet.estimatedSize(unlocked: true).width)
+    }
+
+    @Test func cutawayShowsMeasuredSensorsAndStripKeepsItsSize() throws {
+        var screen = try PanelFixtures.screen()
+        screen.sample?.battery = nil
+        let hud = project(screen)
+        #expect(hud.style == .xray && hud.formFactor == .macMini)
+        #expect(hud.estimatedSize(unlocked: false).height == 88)
+        #expect(hud.fanRPM == 1545 && hud.fanFraction == 0.3)
+        #expect(hud.pCorePercent == 15 && hud.eCorePercent == 26)
+        #expect(hud.systemWatts == 22.4 && hud.topTempCelsius == 67.8)
+        #expect(hud.diskThroughputActive && hud.activePorts == 3)
+        #expect(!hud.swapActive && !hud.aneActive)
+        #expect(hud.cutaway.components.count == 6)
+        #expect(hud.telemetry == "22W · 68°C · 1.5k RPM")
+        screen.sample?.sensors?.aneWatts = 0.05
+        screen.sample?.sensors?.gpuTempCelsius = 72
+        screen.sample?.memory.swapUsedBytes = 1
+        screen.revision += 1
+        let busy = project(screen)
+        #expect(busy.swapActive && busy.aneActive && busy.topTempCelsius == 72)
+        #expect(busy.cutaway.bladeStep != hud.cutaway.bladeStep)
+        #expect(project(screen, reduced: true).cutaway.bladeStep == 0)
+        screen.sample?.sensors = nil
+        let fallback = project(screen)
+        #expect(fallback.fanFraction == nil && fallback.fanRPM == nil && fallback.systemWatts == nil)
+        #expect(fallback.telemetry == "P15 E26")
+        #expect(fallback.activePorts == 1)
+        screen.overlayOptions.style = .strip
+        let strip = project(screen)
+        #expect(strip.style == .strip)
+        #expect(strip.estimatedSize(unlocked: true).height == 48)
     }
 
     @Test func sparksAdvanceOnlyWithRevisionAndRestUnderReducedMotion() throws {
@@ -224,9 +263,9 @@ struct OverlayHUDTests {
         if #available(macOS 26.0, *) {
             let glass = try #require(host.panel.contentView as? NSGlassEffectView)
             #expect(glass.contentView != nil)
-            #expect(glass.cornerRadius == 14)
+            #expect(glass.cornerRadius == 16)
             #expect(glass.style == .regular)
-            #expect(glass.tintColor?.alphaComponent == 0.4)
+            #expect(glass.tintColor?.alphaComponent == 0.56)
         } else {
             let blur = try #require(host.panel.contentView as? NSVisualEffectView)
             #expect(blur.material == .hudWindow)
@@ -234,6 +273,8 @@ struct OverlayHUDTests {
             #expect(blur.state == .active)
         }
         #expect(model.overlayOptions == saved)
+        #expect(model.overlayOptions.style == .xray)
+        #expect(acquisitions == 0)
         #expect(gate.ticket() == nil)
         #expect(host.panel.ignoresMouseEvents)
 
@@ -245,6 +286,16 @@ struct OverlayHUDTests {
         host.setModalSuspended(false)
         #expect(!host.panel.ignoresMouseEvents)
         #expect(gate.ticket() == nil)
+
+        var strip = saved
+        strip.style = .strip
+        model.setOverlayOptions(strip)
+        #expect(project(model.screen).style == .strip)
+        if #available(macOS 26.0, *) {
+            #expect((host.panel.contentView as? NSGlassEffectView)?.cornerRadius == 14)
+        }
+        model.setOverlayOptions(saved)
+        #expect(gate.ticket() == nil && acquisitions == 0)
 
         var updates = 0
         let status = model.statusUpdates.sink { updates += 1 }

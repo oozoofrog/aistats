@@ -16,6 +16,9 @@ public final class SystemSampler: @unchecked Sendable {
         return (UInt64(info.numer), UInt64(max(info.denom, 1)))
     }()
 
+    private lazy var perCore = PerCoreCPUSampler()
+    private lazy var hardware = HardwareSampler()
+    private var externalDevices: (at: UInt64, count: Int)?
     private var lastCPU: CPUTicks?
     private var lastNet: (rx: UInt64, tx: UInt64)?
     private var netBuffer: [UInt8] = []
@@ -70,7 +73,8 @@ public final class SystemSampler: @unchecked Sendable {
         processCPUIsFresh = false
         let processes = enumerateProcesses(Proc.allPids).map { sampleProcesses($0, now: now) }
 
-        let disk: Snapshot.Disk?, battery: Snapshot.Battery?
+        var disk: Snapshot.Disk?
+        let battery: Snapshot.Battery?
         if slowMetricsInterval > 0, let c = slowCache, Double(now &- c.at) / 1e9 < slowMetricsInterval {
             disk = c.disk; battery = c.battery
         } else {
@@ -79,7 +83,24 @@ public final class SystemSampler: @unchecked Sendable {
             slowCache = (now, disk, battery)
             slowMetricReads += 1
         }
-        let cpu = sampleCPU(), memory = sampleMemory(), network = sampleNetwork(elapsed: elapsed)
+        var cpu = sampleCPU()
+        let memory = sampleMemory(), network = sampleNetwork(elapsed: elapsed)
+        var sensors: Snapshot.HardwareSensors?
+        // The menu's dedicated process scanner never needs hardware samples.
+        if slowMetricsInterval != .greatestFiniteMagnitude {
+            perCore.sample(host: Self.host, into: &cpu)
+            let cadence = slowMetricsInterval > 0 ? (elapsed > 0 ? elapsed : 2) : nil
+            let sample = hardware.sample(cadence: cadence)
+            disk?.readBytesPerSecond = sample.rates.read
+            disk?.writeBytesPerSecond = sample.rates.write
+            var readings = sample.sensors
+            let interval = slowMetricsInterval > 0 ? slowMetricsInterval : 30
+            if externalDevices.map({ Double(now &- $0.at) / 1e9 >= interval }) ?? true {
+                externalDevices = (now, ExternalPortProbe.countDevices())
+            }
+            readings.activeExternalPorts = externalDevices.map { $0.count + network.interfaces.count }
+            sensors = readings
+        }
         let gpu = sampleGPU()
         if gpu == nil { failed.append("gpu") }
         if disk == nil { failed.append("disk") }
@@ -95,7 +116,8 @@ public final class SystemSampler: @unchecked Sendable {
             uptimeSeconds: Int(ProcessInfo.processInfo.systemUptime),
             thermalState: Self.thermalName(ProcessInfo.processInfo.thermalState),
             topProcesses: processes,
-            unavailable: failed.isEmpty ? nil : failed
+            unavailable: failed.isEmpty ? nil : failed,
+            sensors: sensors
         )
     }
 
