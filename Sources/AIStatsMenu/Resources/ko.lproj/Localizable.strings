@@ -1,4 +1,5 @@
 "action.cancel" = "취소";
+"action.close" = "닫기";
 "action.quit" = "종료";
 "agent.active" = "세션 %@개 사용 중";
 "agent.backup" = " · 백업: %@";

@@ -1,4 +1,5 @@
 "action.cancel" = "Cancel";
+"action.close" = "Close";
 "action.quit" = "Quit";
 "agent.active" = "Active sessions: %@";
 "agent.backup" = " · Backup: %@";

@@ -41,6 +41,7 @@ struct SwiftalPanelState: Equatable, Sendable {
     var bootEpoch: Double?
     var pinnedBoot: Double?
     var pinnedPhase: Double?
+    var standalone = false
     // Swiftal resolves bodies on its own queue, outside the caller's task-local scope.
     var language = L10n.language
 
@@ -67,7 +68,7 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.selectedMetric == rhs.selectedMetric && lhs.fanRotors == rhs.fanRotors
             && lhs.showMenuBarOptions == rhs.showMenuBarOptions && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
-            && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
+            && lhs.standalone == rhs.standalone && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
             && a.screen.launchAtLogin == b.screen.launchAtLogin && a.warnings == b.warnings
             && a.screen.topProcesses == b.screen.topProcesses && a.screen.terminations == b.screen.terminations
             && a.screen.tree?.observedAt == b.screen.tree?.observedAt
@@ -95,6 +96,7 @@ struct SwiftalPanelActions: Sendable {
     var setCRT: @Sendable (Bool) -> Void = { _ in }
     var setSound: @Sendable (Bool) -> Void = { _ in }
     var openLoginItemsSettings: @Sendable () -> Void = {}
+    var onClose: (@Sendable () -> Void)? = nil
     var onQuit: @Sendable () -> Void = {}
     var onProcessChange: @Sendable (SwiftalProcessPanelState) -> Void = { _ in }
     var onTerminateOrphan: @Sendable (OrphanReport.Row) -> Void = { _ in }
@@ -194,14 +196,21 @@ struct SwiftalMainPanelView: SwiftalView {
         .frame(width: Float(state.size.width), height: Float(state.size.height))
         .background {
             Canvas { frame, out in
-                out.roundedRect(frame, fill: Ink.ground.rgba)
-                guard state.theme.options.gutterEffects else { return }
-                out.effect(state.effect(.grid, period: Motion.grid, pitch: Float(S.gridTile), stroke: 1),
-                           in: frame, color: Ink.cyan.rgba.opacity(Float(FX.gridAlpha)))
-                for x in [frame.x + 2, frame.maxX - 8] {
-                    out.effect(state.effect(.shimmer, period: Motion.shimmer, pitch: Float(FX.shimmerLength)),
-                               in: Rect2D(x: x, y: frame.y, width: 6, height: frame.height),
-                               color: Ink.cyan.rgba.opacity(Float(FX.shimmerAlpha)))
+                let radius: Float = state.standalone ? 12 : 0
+                out.roundedRect(frame, fill: Ink.ground.rgba, cornerRadius: radius)
+                if state.theme.options.gutterEffects {
+                    out.effect(state.effect(.grid, period: Motion.grid, pitch: Float(S.gridTile), stroke: 1),
+                               in: frame, color: Ink.cyan.rgba.opacity(Float(FX.gridAlpha)), cornerRadius: radius)
+                    for x in [frame.x + 2, frame.maxX - 8] {
+                        out.effect(state.effect(.shimmer, period: Motion.shimmer, pitch: Float(FX.shimmerLength)),
+                                   in: Rect2D(x: x, y: frame.y, width: 6, height: frame.height),
+                                   color: Ink.cyan.rgba.opacity(Float(FX.shimmerAlpha)))
+                    }
+                }
+                if state.standalone {
+                    let rim = Ink.cyan.rgba.opacity(state.theme.options.increaseContrast ? 0.75 : 0.35)
+                    out.roundedRect(frame, fill: .clear, cornerRadius: radius,
+                                    border: rim, borderWidth: Float(state.theme.boundary))
                 }
             }
         }
@@ -217,24 +226,43 @@ struct SwiftalMainPanelView: SwiftalView {
         let status = health + " · ↻ \(Int(AppModel.refreshInterval))s"
         let elapsed = bootTime?.value ?? state.pinnedBoot ?? Motion.decode
         let wordmark = String(Self.wordmark.enumerated().map { MotionMath.decode($0.element, letter: $0.offset + 1, elapsed: elapsed) })
-        return Canvas { frame, out in
-            let x = frame.x, y = frame.y, w = frame.width
-            out.chamferRect(Rect2D(x: x, y: y, width: w, height: 42), cut: 12, fill: Ink.yellow.rgba)
-            out.text(wordmark, frame: Rect2D(x: x + 12, y: y + 8, width: 128, height: 28),
-                     font: FontSpec(family: "Orbitron-Black", size: 21, tracking: 1), color: Ink.ground.rgba)
-            let box = Rect2D(x: x + 144, y: y + 9, width: w - 156, height: 24)
-            out.chamferRect(box, cut: 4, fill: Ink.ground.rgba)
-            let font = FontSpec(size: 10, weight: .medium, monospaced: true)
-            let fits = CoreTextMeasurer.shared.measure(badge, font: font).width <= box.width - 8
-            out.emit(TextRun(text: fits ? badge : model, frame: box, font: font, color: Ink.yellow.rgba,
-                             alignment: .center, lineLimit: 1, truncationMode: .middle))
-            out.text("// SYSTEM  " + title, frame: Rect2D(x: x, y: y + 47, width: 140, height: 18),
-                     font: FontSpec(size: 12, weight: .bold), color: Ink.cyan.rgba)
-            out.fitted(status, Rect2D(x: x + 140, y: y + 47, width: w - 140, height: 18),
-                     .caption, Ink.text.rgba, alignment: .trailing)
+        let closeReserve: Float = state.standalone && actions.onClose != nil ? 30 : 0
+        return ZStack(alignment: .topTrailing) {
+            Canvas { frame, out in
+                let x = frame.x, y = frame.y, w = frame.width
+                out.chamferRect(Rect2D(x: x, y: y, width: w, height: 42), cut: 12, fill: Ink.yellow.rgba)
+                out.text(wordmark, frame: Rect2D(x: x + 12, y: y + 8, width: 128, height: 28),
+                         font: FontSpec(family: "Orbitron-Black", size: 21, tracking: 1), color: Ink.ground.rgba)
+                let box = Rect2D(x: x + 144, y: y + 9, width: max(40, w - 156 - closeReserve), height: 24)
+                out.chamferRect(box, cut: 4, fill: Ink.ground.rgba)
+                let font = FontSpec(size: 10, weight: .medium, monospaced: true)
+                let fits = CoreTextMeasurer.shared.measure(badge, font: font).width <= box.width - 8
+                out.emit(TextRun(text: fits ? badge : model, frame: box, font: font, color: Ink.yellow.rgba,
+                                 alignment: .center, lineLimit: 1, truncationMode: .middle))
+                out.text("// SYSTEM  " + title, frame: Rect2D(x: x, y: y + 47, width: 140, height: 18),
+                         font: FontSpec(size: 12, weight: .bold), color: Ink.cyan.rgba)
+                out.fitted(status, Rect2D(x: x + 140, y: y + 47, width: w - 140, height: 18),
+                         .caption, Ink.text.rgba, alignment: .trailing)
+            }
+            .frame(width: state.contentWidth, height: 66)
+            .accessibility(identifier: "panel.header", label: "AISTATS, \(badge), \(title), \(status)", role: .header)
+            if state.standalone, let onClose = actions.onClose {
+                Canvas { frame, out in
+                    out.chamferRect(frame, cut: 4, fill: Ink.ground.rgba)
+                    let cx = frame.x + frame.width * 0.5, cy = frame.y + frame.height * 0.5, arm: Float = 4.2
+                    out.line(from: Point2D(x: cx - arm, y: cy - arm), to: Point2D(x: cx + arm, y: cy + arm),
+                             color: Ink.yellow.rgba, width: 1.8, glow: 0)
+                    out.line(from: Point2D(x: cx + arm, y: cy - arm), to: Point2D(x: cx - arm, y: cy + arm),
+                             color: Ink.yellow.rgba, width: 1.8, glow: 0)
+                }
+                .frame(width: 24, height: 24)
+                .focusable(id: "panel.close", action: onClose)
+                .cursor(.pointingHand)
+                .accessibility(identifier: "panel.close", label: L10n.text("action.close"), role: .button)
+                .padding(EdgeInsets(top: 9, trailing: 9))
+            }
         }
         .frame(width: state.contentWidth, height: 66)
-        .accessibility(identifier: "panel.header", label: "AISTATS, \(badge), \(title), \(status)", role: .header)
     }
 
     private var warnings: some SwiftalView {

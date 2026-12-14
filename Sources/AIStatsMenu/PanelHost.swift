@@ -4,10 +4,56 @@ import StatsCore
 import Swiftal
 
 @MainActor
+class MainPanelWindow: NSWindow {
+    static let cornerRadius: CGFloat = 12
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+
+    init(contentViewController: NSViewController, size: CGSize) {
+        super.init(contentRect: CGRect(origin: .zero, size: size),
+                   styleMask: [.borderless],
+                   backing: .buffered,
+                   defer: false)
+        self.contentViewController = contentViewController
+        title = "AIStats"
+        setContentSize(size)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        isMovableByWindowBackground = true
+        isReleasedWhenClosed = false
+    }
+
+    override func performClose(_ sender: Any?) {
+        if delegate?.windowShouldClose?(self) ?? true {
+            close()
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() else {
+            return super.performKeyEquivalent(with: event)
+        }
+        switch key {
+        case "w":
+            performClose(nil)
+            return true
+        case "q":
+            NSApp.terminate(nil)
+            return true
+        default:
+            return super.performKeyEquivalent(with: event)
+        }
+    }
+}
+
+@MainActor
 final class PanelHost {
     let crt: CRTController
     var isClosingCRT: Bool { crt.isClosing }
     let controller = NSViewController()
+    let standalone: Bool
     private(set) var swiftalHostView: SwiftalHostView?
     private let id: String
     private let selection = PanelSelection()
@@ -41,10 +87,12 @@ final class PanelHost {
     private(set) var appliedFocusRequest: FocusRequest?
 
     init(id: String, model: AppModel, theme: Theme,
+         standalone: Bool = false,
          crt: CRTController? = nil,
          traceClose: @escaping (String) -> Void = { PanelTrace.event("Close start", $0) },
          confirm: @escaping (PanelHost, AgentTarget) -> Void,
          terminate: @escaping (PanelHost, OrphanReport.Row) -> Void = { _, _ in }) {
+        self.standalone = standalone
         self.model = model
         let crt = crt ?? CRTController()
         self.crt = crt
@@ -219,7 +267,7 @@ final class PanelHost {
         guard let data = appliedData, let streams, let exposure else { return }
         var state = SwiftalPanelState(data: data, theme: theme, size: dimensions, selectedMetric: selection.metric,
                                       resultEpochs: resultEpochs, showMenuBarOptions: selection.showMenuBarOptions,
-                                      bootEpoch: bootEpoch)
+                                      bootEpoch: bootEpoch, standalone: standalone)
         rotors.update(fanCount: MacAnatomyLayout(data.screen.hardware.formFactor).fans.count,
                       readings: state.readings, allowMotion: state.animated)
         state.fanRotors = rotors.rotors
@@ -230,16 +278,26 @@ final class PanelHost {
             } else {
                 do {
                     let signal = Signal(view)
-                    let host = try SwiftalHostView(clearColor: Ink.ground.rgba, context: SwiftalMetalContext.shared()) {
+                    let host = try SwiftalHostView(clearColor: standalone ? .clear : Ink.ground.rgba,
+                                                   context: SwiftalMetalContext.shared()) {
                         signal.value
                     }
                     host.frame = controller.view.bounds
                     host.autoresizingMask = [.width, .height]
                     host.allowsKeyboardFocus = true
+                    if standalone {
+                        host.allowsWindowDrag = true
+                        host.acceptsFirstMouseClick = true
+                        host.wantsLayer = true
+                        host.layer?.cornerRadius = MainPanelWindow.cornerRadius
+                        host.layer?.masksToBounds = true
+                        host.onEscape = { [weak self] in self?.window?.performClose(nil) }
+                    }
                     processes.attach(to: host) { [weak self] in self?.appliedData?.screen.tree }
                     controller.view.addSubview(host)
                     swiftalHostView = host
                     root = signal
+                    if standalone { window?.invalidateShadow() }
                     if let offset = pendingScrollOffset {
                         Task { @MainActor [weak self] in
                             await host.engine.waitUntilIdle()
@@ -264,6 +322,12 @@ final class PanelHost {
                 action(self)
             }
         }
+        let onClose: (@Sendable () -> Void)?
+        if standalone {
+            onClose = { run { host in host.window?.performClose(nil) } }
+        } else {
+            onClose = nil
+        }
         return SwiftalPanelActions(
             onSelectMetric: { metric in run {
                 $0.selection.metric = metric
@@ -279,6 +343,7 @@ final class PanelHost {
             setCRT: { enabled in run { $0.model.setCRTEffectEnabled(enabled) } },
             setSound: { enabled in run { $0.model.setSoundEnabled(enabled) } },
             openLoginItemsSettings: { run { $0.model.openLoginItemsSettings() } },
+            onClose: onClose,
             onQuit: { run { _ in NSApp.terminate(nil) } },
             onTerminateOrphan: { row in run { $0.terminate($0, row) } },
             onToggleMenuBarOptions: { run { $0.toggleSettings() } },

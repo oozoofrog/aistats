@@ -446,4 +446,63 @@ struct PanelLifecycleTests {
         }
         print("100 panel cycles, peak recreatable bytes \(peak), each close returned to \(baseline)")
     }
+
+    @Test func standaloneMainPanelWindowIsBezellessDraggableAndClosable() async throws {
+        final class CloseSpy: NSObject, NSWindowDelegate {
+            var closeRequests = 0
+            func windowShouldClose(_ sender: NSWindow) -> Bool {
+                closeRequests += 1
+                return false
+            }
+        }
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = AppModel(directory: directory)
+        let standalone = PanelHost(id: "window", model: model, theme: Theme(options: .init(reduceMotion: true)),
+                                   standalone: true, confirm: { _, _ in })
+        let popup = PanelHost(id: "popover", model: model, theme: Theme(options: .init(reduceMotion: true)),
+                              confirm: { _, _ in })
+        let window = MainPanelWindow(contentViewController: standalone.controller, size: standalone.size)
+        let spy = CloseSpy()
+        window.delegate = spy
+        standalone.window = window
+        #expect(!window.styleMask.contains(.titled))
+        #expect(window.styleMask == [.borderless])
+        #expect(window.canBecomeKey && window.canBecomeMain)
+        #expect(!window.isOpaque && window.backgroundColor == .clear && window.hasShadow)
+        #expect(window.isMovableByWindowBackground)
+        #expect(window.frame.size == standalone.size)
+
+        standalone.open(on: nil)
+        standalone.attachExposedContent()
+        popup.open(on: nil)
+        popup.attachExposedContent()
+        defer { standalone.close(); popup.close() }
+
+        let host = try #require(standalone.swiftalHostView)
+        let popHost = try #require(popup.swiftalHostView)
+        #expect(host.allowsWindowDrag && host.acceptsFirstMouseClick)
+        #expect(host.layer?.cornerRadius == MainPanelWindow.cornerRadius && host.layer?.masksToBounds == true)
+        #expect(!popHost.allowsWindowDrag && popHost.onEscape == nil)
+
+        await host.engine.waitUntilIdle()
+        await popHost.engine.waitUntilIdle()
+        let closeNode = host.engine.latestScene?.accessibilityNodes.first { $0.identifier == "panel.close" }
+        #expect(closeNode?.role == .button)
+        #expect(popHost.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "panel.close" } == false)
+
+        host.setFocus(id: "panel.close")
+        #expect(host.engine.activateFocus())
+        try await waitUntil { spy.closeRequests == 1 }
+
+        host.onEscape?()
+        #expect(spy.closeRequests == 2)
+
+        let cmdW = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                                 timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                 characters: "w", charactersIgnoringModifiers: "w",
+                                                 isARepeat: false, keyCode: 13))
+        #expect(window.performKeyEquivalent(with: cmdW))
+        #expect(spy.closeRequests == 3)
+    }
 }

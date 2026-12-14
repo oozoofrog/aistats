@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var eventMonitor: Any?
     private lazy var overlayHost = OverlayHost(model: model, theme: theme)
     private lazy var popupHost = makeHost("popover")
-    private lazy var windowHost = makeHost("window")
+    private lazy var windowHost = makeHost("window", standalone: true)
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         UserDefaults.standard.bool(forKey: "originAlerts") ? [.banner, .list] : []
@@ -96,8 +96,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if ProcessInfo.processInfo.environment["AISTATS_OPEN_WINDOW"] == "1" { showWindow() }
     }
 
-    private func makeHost(_ id: String) -> PanelHost {
-        PanelHost(id: id, model: model, theme: theme,
+    private func makeHost(_ id: String, standalone: Bool = false) -> PanelHost {
+        PanelHost(id: id, model: model, theme: theme, standalone: standalone,
                   confirm: { [weak self] in self?.confirmReplace(from: $0, target: $1) },
                   terminate: { [weak self] in self?.confirmTermination(from: $0, row: $1) })
     }
@@ -137,11 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private func showWindow(anchoredNear hudFrame: CGRect? = nil, on screen: NSScreen? = nil) {
         if window == nil {
-            let w = NSWindow(contentViewController: windowHost.controller)
-            w.title = "AIStats"
-            w.styleMask = [.titled, .closable, .miniaturizable]
-            w.setContentSize(windowHost.size)
-            w.isReleasedWhenClosed = false
+            let w = MainPanelWindow(contentViewController: windowHost.controller, size: windowHost.size)
             w.delegate = self
             if hudFrame == nil { w.center() }
             window = w
@@ -378,7 +374,6 @@ extension PanelHost {
             return
         }
         open(on: screen)
-        // Include the title bar in the fit, even on displays shorter than the panel.
         let bounds = screen.visibleFrame
         var frame = window.frame
         frame.size.width = min(frame.width, bounds.width)
