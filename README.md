@@ -4,7 +4,7 @@
 
 Free · MIT License · **100% local** (zero network calls, zero telemetry, zero cloud accounts) · Apple Silicon & Intel Universal (`macOS 14+`)
 
-> **Languages (`v0.11.1`):** Full **English** and **Korean** app UI selected automatically from macOS system language settings (285 localized keys across Swiftal Metal UI and AppKit menus). The CLI and MCP server (`cydeck`) are 100% English.
+> **Languages (`v0.11.2`):** Full **English** and **Korean** app UI selected automatically from macOS system language settings (288 localized keys across Swiftal Metal UI and AppKit menus). The CLI and MCP server (`cydeck`) are 100% English.
 
 <p align="center">
   <img src="docs/assets/cydeck-demo.gif" alt="Cydeck CRT power on/off, Mac internal hardware anatomy, and sequential CPU, GPU, MEM, DISK, and NET spark cascade" width="380">
@@ -14,14 +14,14 @@ Free · MIT License · **100% local** (zero network calls, zero telemetry, zero 
 
 ```sh
 # Homebrew Cask (installs Cydeck.app + puts `cydeck` CLI on PATH)
-brew install --cask oozoofrog/tap/cydeck
+brew install --cask oozoofrog/tap/cydeck && open -a Cydeck
 
 # Register the local MCP server with your coding agent (one line)
 cydeck install claude-code   # or codex, antigravity, claude-desktop, cursor, all
 ```
 
 Or download the Apple-notarized Universal DMG directly:
-- **[Download Cydeck-0.11.1-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v0.11.1/Cydeck-0.11.1-universal.dmg)** (Developer ID signed + double-notarized + stapled)
+- **[Download Cydeck-0.11.2-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v0.11.2/Cydeck-0.11.2-universal.dmg)** (Developer ID signed + double-notarized + stapled)
 - **[Landing Page](https://oozoofrog.dev/cydeck/)**
 - **[Swiftal Metal UI Engine](https://github.com/oozoofrog/Swiftal)** — open-source background-layout Metal UI DSL powering the HUD & charts
 - **[Glama MCP Directory](https://glama.ai/mcp/servers/oozoofrog/cydeck)** — browse tools and quality score
