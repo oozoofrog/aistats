@@ -7,7 +7,9 @@ Free · MIT License · **100% local** (zero network calls, zero telemetry, zero 
 > **Languages (`v1.0.0`):** Full **English** and **Korean** app UI selected automatically from macOS system language settings (306 localized keys across Swiftal Metal UI and AppKit menus). The CLI and MCP server (`cydeck`) are 100% English.
 
 <p align="center">
-  <img src="docs/assets/cydeck-demo.gif" alt="Cydeck CRT power on/off, Mac internal hardware anatomy, and sequential CPU, GPU, MEM, DISK, and NET spark cascade" width="380">
+  <img src="docs/assets/cydeck-demo.gif" alt="Cydeck v1.0.0 seamless flow: Liquid Glass X-Ray HUD hover bloom and shared-element morph into the bezelless Metal Main Panel, Internal Anatomy to Ripperdoc Implants Bay (I/O Matrix), and GPU-scrolled Process Module" width="400">
+  <br>
+  <sub>Live capture on macOS (Mac mini M4 Pro): X-Ray HUD → hover bloom &amp; shared-element morph → <code>INTERNAL</code> ↔ <code>IMPLANTS</code> bay → GPU scroll. <a href="docs/assets/cydeck-demo.mp4">Watch full 720p MP4</a></sub>
 </p>
 
 ## Quick install
@@ -28,20 +30,22 @@ Or download the Apple-notarized Universal DMG directly:
 
 ## What makes Cydeck different
 
-- **Real Mac internal hardware cutaway + deep non-root Apple Silicon sensors (`CydeckMenu`):** Detects your Mac form factor (`Mac mini`, `Mac Studio`, `MacBook Pro`, `MacBook Air`, `iMac`, `Mac Pro`), visualizes **P-Core / E-Core CPU split**, **GPU + ANE (Neural Engine)**, **Unified Memory + MEM↔SSD Swap bus trace**, **NVMe SSD read/write MB/s**, **live AppleSMC Fan RPM, CPU/GPU/SSD temperatures (°C), System Power (W)**, and **active I/O port LEDs** alongside a 20-segment vertical Cyberpsychosis gauge with electric overload sparks.
-- **60Hz Liquid Glass X-Ray Overlay HUD (`Swiftal` Metal):** Floating always-on-top miniature transparent cutaway of your actual Mac powered by [Swiftal](https://github.com/oozoofrog/Swiftal) (background-layout Metal UI engine) and macOS 26+ native `NSGlassEffectView` (`NSVisualEffectView` fallback on macOS 14–15, plus opaque high-contrast mode). Visibility-gated 60Hz Metal animation (RPM-proportional fan blades, overheat sparks, CRT overdrive) and 1s fast-lane telemetry while visible, dropping to 0% CPU when hidden, occluded, or under Reduce Motion—with zero process-table overhead or TCC permissions.
+- **Real Mac internal hardware cutaway + Ripperdoc Implants Bay (`CydeckMenu`):** Detects your Mac form factor (`Mac mini`, `Mac Studio`, `MacBook Pro`, `MacBook Air`, `iMac`, `Mac Pro`) and renders **P-Core / E-Core CPU split**, **GPU + ANE**, **Unified Memory + MEM↔SSD Swap trace**, **NVMe SSD MB/s**, **live AppleSMC Fan RPM, temperatures (°C), System Power (W)**, and **active I/O port LEDs**. Toggle **`INTERNAL` ↔ `IMPLANTS`** (or click the chassis rear port bar) for a `0pt`-shift crossfade inside the exact same 6 chamfered slots into **zero-TCC external hardware detection** (`TB5 DOCK`, `OPTICS`, `AUDIO`, `STORAGE`, `LINK`, `UPLINK`) with an `I / O MATRIX` and shared hardware inspector.
+- **Unified Seamless Flow & Pure Swiftal 0.6.0 Metal:** Minimal HUD, Liquid Glass X-Ray Overlay HUD, and Bezelless Main Panel share one unified [Swiftal](https://github.com/oozoofrog/Swiftal) 0.6.0 pure-Metal component tree (`SwiftalMetalContext.shared()`). Hovering the X-Ray HUD blooms in-place (`0.5s`) and morphs every shared element (Mac schematic, spinning GPU fan, strain gauge, and metric cells) directly into the Main Panel slots with zero double-draw.
 - **1px pixel-art Cyberpunk menu bar HUD:** Integer-grid bitmap glyphs, mini vertical strain gauge, and 5 toggleable metrics (`CPU`, `GPU`, `MEM`, `DISK`, `NET`; turning all 5 off switches to a live 16×16 Cyberdeck chip icon). Monochrome template in normal states; selective color break (cyan agent pulse, amber/crimson inverted alert badges with pixel sparks) on pressure or overload.
-- **Unified Kiroshi 3-tab Process module (`SCAN` / `TRACE` / `ORPHAN`):** Links `#1` CPU/MEM culprit processes directly to hardware overload badges (`⚡ Culprit` / `⚡원인`), traces per-agent process trees in a single-axis vertical view with a Kiroshi node inspector and clamped `ThresholdStepper` alerts, and keeps orphaned background processes always visible in a dedicated danger card with safe SIGTERM confirmation.
-- **Full-panel GPU CRT shader, launch glitch & Lo-Fi Synth SFX:** Optional Sony PVM-style staggered RGB phosphor slot-mask CRT shader with interruptible beam ignition/collapse and launch tearing burst (bypassed under Reduce Motion), paired with zero-idle-CPU stereo procedural audio (4-pole ladder filter, detuned analog saw/sub, tape saturation, dark dub chamber; toggleable on/off).
-- **Smooth even at 100% CPU saturation:** Exposed panels hold a latency-critical activity lease, decouple fast `CPU/GPU/MEM/DISK/NET` telemetry (`.userInitiated`) from heavy process-table scans (`HighLoadPolicy` adaptive 2s/4s/6s backoff with single-flight coalescing), and automatically shed non-essential ambient loops (`grid`, `shimmer`, `chartScan`) at `>= 95%` CPU (with `88%` exit hysteresis) while keeping CRT transitions, overload sparks, and interactive controls responsive.
-- **MCP server built for agent token budgets (`cydeck`):** Every MCP response stays under **4 KiB**, supports `since` delta cursors to avoid repeated payloads, tracks per-agent process trees and orphaned background processes, and replaces shell `sleep` loops with `wait_for`.
+- **Unified 3-tab Process module (`SCAN` / `TRACE` / `ORPHAN`):** Links `#1` CPU/MEM culprit processes directly to hardware overload badges (`⚡ Culprit` / `⚡원인`), traces per-agent process trees in a single-axis vertical view with a node inspector and clamped `ThresholdStepper` alerts, and keeps orphaned background processes always visible in a dedicated danger card with safe SIGTERM confirmation.
+- **Full-panel GPU CRT shader, launch glitch & Lo-Fi Synth SFX:** Optional Sony PVM-style staggered RGB phosphor slot-mask CRT shader with interruptible GPU timeline beam ignition/collapse and launch tearing burst (bypassed under Reduce Motion), paired with async-synthesized stereo procedural audio (4-pole ladder filter, detuned analog saw/sub, tape saturation, dark dub chamber; toggleable on/off).
+- **Zero-layout GPU motion & `0 bytes` hidden-host GPU retention:** Fan rotors, CRT effects, procedural loops, scrolling, and sparkline streams run on the GPU on a dedicated `.userInteractive` display-link thread (`0` animation layout passes, `0` main-thread animation timers, and **no animation shedding at 100% CPU** — `HighLoadPolicy` throttles only process-table scans at 2s/4s/6s). Closing or hiding any surface detaches its `SwiftalHostView` and purges recreatable Metal resources back to **`0 bytes`** (verified across 100 open/close cycles).
+- **MCP server built for agent token budgets (`cydeck`):** Every MCP response stays under **4 KiB**, supports `since` delta cursors to avoid repeated payloads, tracks per-agent process trees, orphaned background processes, and zero-TCC external devices (`get_external_devices`), and replaces shell `sleep` loops with `wait_for`.
 
 <p align="center">
-  <img src="docs/assets/cydeck-panel-en.png" alt="Cydeck English main panel with Mac mini M4 Pro hardware cutaway, live P/E-core telemetry, and Kiroshi process scanner" width="380">
+  <img src="docs/assets/cydeck-panel-en.png" alt="Cydeck v1.0.0 Internal mode: Mac mini M4 Pro hardware cutaway, live P/E-core telemetry, and process scanner" width="370">
+  &nbsp;
+  <img src="docs/assets/cydeck-implants-en.png" alt="Cydeck v1.0.0 Ripperdoc Implants Bay: zero-shift crossfade into 6 zero-TCC external hardware slots and I/O Matrix" width="370">
 </p>
 
 <p align="center">
-  <img src="docs/assets/cydeck-overlay-en.png" alt="Cydeck Minimal Liquid Glass Overlay HUD states in English: X-Ray Card variants, Overdrive, Move Mode, High Contrast, and Compact Strip" width="760">
+  <img src="docs/assets/cydeck-overlay-en.png" alt="Cydeck Liquid Glass Overlay HUD states in English: X-Ray Card variants, Overdrive, Move Mode, High Contrast, and Minimal Strip" width="760">
 </p>
 
 <p align="center">
@@ -49,8 +53,22 @@ Or download the Apple-notarized Universal DMG directly:
 </p>
 
 <p align="center">
-  <img src="docs/assets/cydeck-processes.png" alt="Cydeck Kiroshi 3-tab Process module: SCAN top culprits, TRACE agent process tree and inspector, and ORPHAN danger card" width="760">
+  <img src="docs/assets/cydeck-processes.png" alt="Cydeck 3-tab Process module: SCAN top culprits, TRACE agent process tree and inspector, and ORPHAN danger card" width="760">
 </p>
+
+## Measured Performance (`Cydeck` vs `Stats v3.1.4`)
+
+Standalone mutually-isolated 15-second measurements (`top`, `ps`, `footprint` at 1s intervals after warmup, Apple M4 Pro 12-core, macOS 27.2.1; measured on the Swiftal 0.6.0 engine immediately prior to the `AIStats → Cydeck` rename):
+
+| Metric (15s standalone) | **Cydeck (Menu Bar Only, HUD OFF)** | **Stats v3.1.4 (Menu Bar Only)** | **Cydeck (X-Ray Metal HUD 30 FPS ON)** |
+|---|---:|---:|---:|
+| **CPU avg** *(1 core = 100%)* | **0.73%** | 4.21% | 5.05% |
+| **CPU median** | **0.70%** | 3.80% | 5.00% |
+| **Physical Footprint (`footprint`)** | **46 MB** | 74 MB | 160 MB *(~102 MB Metal surfaces)* |
+| **Malloc Heap (Large + Small)** | **40 MB** | 60 MB | 46 MB |
+| **Context Switches (CSW/s)** | **47.8 /s** | 286.5 /s | 900.9 /s |
+
+*Scope limits: open-panel / open-popover peak comparison was not measured; post-rename `v1.0.0` was not re-benchmarked against `Stats` (the `v1.0.0` external device probe runs only while the Main Panel is exposed).*
 
 Requires macOS 14 or later. Only the current user's processes are readable (others need root).
 
@@ -71,6 +89,7 @@ Requires macOS 14 or later. Only the current user's processes are readable (othe
 | `get_agent_sessions` | List live sessions, recent calls, and CPU leaders by their nearest agent process. Set `origin: true` for CPU, memory or disk rankings and launch chains |
 | `get_orphan_processes` | Live processes that an ended agent session left behind, such as a dev server started by a tool call. Never signals; terminate from the app UI after explicit confirmation |
 | `get_stats_history` | Trend over the last hour, recording state and recovery hints (recorded by the menu bar app) |
+| `get_external_devices` | Connected external hardware across 6 canonical implant slots (`dock`, `optics`, `audio`, `storage`, `link`, `uplink`) using zero-TCC IOKit, CoreGraphics, CoreAudio, and FileManager APIs |
 
 ## Register with an agent
 
@@ -90,6 +109,7 @@ Data (including backups) lives locally in `$CYDECK_HOME`, or `~/Library/Applicat
 
 ```sh
 cydeck stats                     # one-shot CPU, GPU, memory, disk, network, battery summary
+cydeck devices --json            # connected external hardware across 6 implant slots (0 TCC)
 cydeck top --sort memory --limit 10
 cydeck find --name Xcode --json
 cydeck diagnose --purpose heavy_work
