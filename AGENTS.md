@@ -23,3 +23,14 @@ Cydeck (`Cydeck.app`, `CydeckMenu`, `cydeck`, `CydeckCore`) is a pure-Swift macO
 - Use `eyebuild` and `/Volumes/InternalFast/build/cydeck/...` for builds and tests.
 - Run graphics/UI regression suite:
   `eyebuild lock "unit" -- swift test --build-path /Volumes/InternalFast/build/cydeck/unit --filter 'CydeckMenuTests\.(CRTTransitionTests|CyberStrainTests|HighLoadResponsivenessTests|LocalizationTests|MacAnatomyAndCRTHostTests|MenuBarPresentationTests|OverlayHUDTests|PanelLifecycleTests|PanelTests|ProcessModuleTests)'`
+
+## Release Trigger (`ship`)
+
+When the user says **`ship`** (optionally with a version like `ship v0.12.0`), execute the full release pipeline end-to-end without re-asking:
+
+1. **Pre-flight**: Verify clean target diff (leave pre-existing unrelated untracked/dirty files untouched) and pass Core (`ToolCatalogTests|ExternalDevicesTests|ResponseBudgetTests`) + Menu regression tests.
+2. **Version bump**: Increment version (default next patch for fixes, next minor for features) and `CFBundleVersion` (+1) across `Resources/Info.plist`, `Sources/CydeckCore/MCPServer.swift` (`CydeckVersion.current`), `README.md`, `docs/index.html`, and `server.json`, then commit locally.
+3. **Push & tag**: `git push origin main`, create annotated tag `v<ver>`, and `git push origin v<ver>`.
+4. **Universal signed & double-notarized DMG**: Run `scripts/release-dmg.sh v<ver> /Volumes/InternalFast/build/cydeck/release-v<ver>` (arm64 + x86_64 Universal build, Developer ID inside-out sign, notarize+staple `.app`, package/sign/notarize+staple `.dmg`, `spctl` + `syspolicy_check` verification, record SHA-256).
+5. **GitHub Release**: Publish `gh release create v<ver> <dmg> --title "Cydeck v<ver>" --notes "..."`.
+6. **Homebrew Tap & local verify**: Update `oozoofrog/homebrew-tap` `Casks/cydeck.rb` (`version` + `sha256`), push tap, run `brew update && brew upgrade --cask oozoofrog/tap/cydeck` (or `reinstall`), launch `/Applications/Cydeck.app`, and verify running PID + `cydeck version`.
