@@ -439,7 +439,8 @@ struct SwiftalMacAnatomySection: SwiftalView {
             Self.trace(&out, [p, p + d * 3.5], tick, 0.75)
         }
         let box = Self.reticleBox(geo: geo, aperture: r)
-        let title = L10n.text("anatomy.coreReturn")
+        // Canvas closures draw after `body` leaves its locale scope; resolve the label in the panel's language.
+        let title = L10n.withLocale(state.language.rawValue) { L10n.text("anatomy.coreReturn") }
         out.emit(TextRun(text: title, frame: box, font: Self.reticleFont(title, width: box.width),
                          color: detail.opacity(a), alignment: .center, lineLimit: 1))
         let y = box.maxY + 1.5

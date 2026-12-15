@@ -227,6 +227,7 @@
 "settings.soundOff" = ", sound off";
 "settings.soundOn" = ", sound on";
 "settings.style" = "HUD Style";
+"style.minimal" = "Minimal";
 "status.activity" = "Agent query in progress";
 "status.agents" = "Connected agents: %@";
 "status.disk" = "DISK %@ free%@";

@@ -282,7 +282,7 @@ MainActor.assumeIsolated {
         let language = arguments.count == 5 && arguments[3] == "--locale"
             ? L10n.Language(rawValue: arguments[4]) : nil
         guard arguments.count == 3 || language != nil else {
-            FileHandle.standardError.write(Data("Usage: --render-fixtures DIRECTORY [--locale en|ko]\n".utf8))
+            FileHandle.standardError.write(Data("Usage: --render-fixtures DIRECTORY [--locale \(L10n.Language.allCases.map(\.rawValue).joined(separator: "|"))]\n".utf8))
             exit(2)
         }
         do {
@@ -310,7 +310,7 @@ MainActor.assumeIsolated {
         let language = arguments.count == 5 && arguments[3] == "--locale"
             ? (L10n.Language(rawValue: arguments[4]) ?? .en) : .en
         guard arguments.count == 3 || (arguments.count == 5 && arguments[3] == "--locale") else {
-            FileHandle.standardError.write(Data("Usage: --render-demo DIRECTORY [--locale en|ko]\n".utf8))
+            FileHandle.standardError.write(Data("Usage: --render-demo DIRECTORY [--locale \(L10n.Language.allCases.map(\.rawValue).joined(separator: "|"))]\n".utf8))
             exit(2)
         }
         do {
