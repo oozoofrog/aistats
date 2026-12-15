@@ -28,7 +28,7 @@ struct ProcessTreeRows: Sendable {
     }
 
     private func id(_ pid: Int32) -> String { tree.nodes[pid]?.identity ?? String(pid) }
-    private func sessionID(_ s: ProcessTree.Session) -> String { "session/" + id(s.serverPid) }
+    private func sessionID(_ s: ProcessTree.Session) -> String { Self.sessionFilter(s, in: tree) }
 
     var items: [TreeItem] {
         var result: [TreeItem] = []
@@ -112,6 +112,32 @@ struct ProcessTreeRows: Sendable {
         return (cpu?.pid, memory?.pid)
     }
 
+    /// The top own-value node for one sort metric (the `L1` culprit jump target). Nil without a positive reading.
+    static func leader(_ tree: ProcessTree, metric: OriginMetric) -> Int32? {
+        switch metric {
+        case .cpu: return leaders(tree).cpu
+        case .memory: return leaders(tree).memory
+        case .disk:
+            var best: (pid: Int32, value: Double)?
+            for node in tree.nodes.values {
+                guard let value = node.own.diskBytesPerSecond, value > 0 else { continue }
+                if value > (best?.value ?? 0) || (value == best?.value && node.pid < best!.pid) { best = (node.pid, value) }
+            }
+            return best?.pid
+        }
+    }
+
+    /// TRACE filter key of one agent session (`session/…`).
+    static func sessionFilter(_ session: ProcessTree.Session, in tree: ProcessTree) -> String {
+        "session/" + (tree.nodes[session.serverPid]?.identity ?? String(session.serverPid))
+    }
+
+    /// Sessions in the tree that belong to an agent target, busiest (total CPU) first.
+    static func sessions(of target: AgentTarget, in tree: ProcessTree) -> [ProcessTree.Session] {
+        tree.sessions.filter { AppModel.target(client: $0.name) == target }
+            .sorted { (tree.total([$0.agentPid]).cpuPercent ?? 0) > (tree.total([$1.agentPid]).cpuPercent ?? 0) }
+    }
+
     static func fault(_ node: ProcessTree.Node, leaders: (cpu: Int32?, memory: Int32?), strain: SystemStrain) -> ComponentFault {
         ProcessHeat.fault(cpuPercent: node.own.cpuPercent, memoryBytes: node.own.memoryBytes, strain: strain,
                           cpuRank: leaders.cpu == node.pid ? 0 : nil, memoryRank: leaders.memory == node.pid ? 0 : nil)
@@ -171,6 +197,12 @@ struct ProcessOrigin {
             return "\(name) (PID \(owner))"
         }
         return originReasonText(node.reason)
+    }
+
+    /// Agent target owning this process (through its session name), for the `L2` jump. Nil when unattributed.
+    var agentTarget: AgentTarget? {
+        guard let owner = node.owner, let session = tree.sessions.first(where: { $0.agentPid == owner }) else { return nil }
+        return AppModel.target(client: session.name)
     }
 
     var uptime: String {

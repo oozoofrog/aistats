@@ -6,6 +6,9 @@ import Swiftal
 @MainActor
 class MainPanelWindow: NSWindow {
     nonisolated static let cornerRadius: CGFloat = 12
+    /// Panel shortcuts (`⌘1`–`⌘3`, `⌘,`, `⌘[`, `⌃Tab`), consulted before the key event reaches the Swiftal host
+    /// (which would otherwise treat `⌃Tab` as a plain focus move). Bare keys are never captured.
+    var shortcutHandler: ((NSEvent) -> Bool)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
@@ -30,6 +33,11 @@ class MainPanelWindow: NSWindow {
         }
     }
 
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, shortcutHandler?(event) == true { return }
+        super.sendEvent(event)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() else {
@@ -52,6 +60,8 @@ class MainPanelWindow: NSWindow {
 enum PanelTransitionChannel: Int, CaseIterable, Sendable {
     case warningReveal, implantBlend, selectionPulse, inspector, telemetry, processTab
     case traceReveal, orphanReveal, settingsReveal, starBlend, tierScramble, overload
+    /// Causal Z-strata switch (and the `0.12 s` Z0 return before a HUD collapse).
+    case stratum
 
     var duration: Double {
         switch self {
@@ -67,6 +77,7 @@ enum PanelTransitionChannel: Int, CaseIterable, Sendable {
         case .starBlend: Motion.starFlash
         case .tierScramble: Motion.tierScramble
         case .overload: CRTMath.impactDuration
+        case .stratum: Motion.stratum
         }
     }
 
@@ -105,7 +116,7 @@ struct PanelTransitionTimeline: Equatable, Sendable {
     mutating func start(_ channel: PanelTransitionChannel, from: Float, to: Float, at now: Double,
                         duration: Double? = nil) {
         tracks[channel] = Track(from: from, to: to, start: now, duration: duration ?? channel.duration,
-                                quintic: channel == .implantBlend)
+                                quintic: channel == .implantBlend || channel == .stratum)
     }
 
     func value(_ channel: PanelTransitionChannel, at now: Double) -> Float? { tracks[channel]?.value(at: now) }
@@ -159,7 +170,12 @@ final class PanelHost {
     private let traceClose: (String) -> Void
     private var updates: AnyCancellable?
     private var exposure: Exposure?
-    private var pendingScrollOffset: Float?
+    /// Per-stratum scroll memory, so a `Z1` offset never leaks onto `Z0` or `Z2` (also across host re-creation).
+    private var scrollOffsets: [PanelStratum: Float] = [:]
+    /// Causal drill-down breadcrumb (`L1`–`L4` push, `⌘[` pops).
+    private var crumbs: [PanelCrumb] = []
+    /// Runs once the running stratum rise settles (the HUD collapse waits on the Z0 return).
+    private var stratumCompletion: (@MainActor () -> Void)?
     private var focusRequest: FocusRequest?
     private var applicationHidden = false
     private var minimizing = false
@@ -182,7 +198,11 @@ final class PanelHost {
     private let clock: () -> Double
     private(set) var gitHubStarState: GitHubStarState
 
-    weak var window: NSWindow?
+    weak var window: NSWindow? {
+        didSet {
+            (window as? MainPanelWindow)?.shortcutHandler = { [weak self] event in self?.handleShortcut(event) ?? false }
+        }
+    }
     private(set) var shown = false
     private(set) var presentation: UInt64 = 0
     var isExposed: Bool { exposure?.isCurrent == true }
@@ -190,6 +210,16 @@ final class PanelHost {
     var selectedMetric: MetricID { selection.metric }
     var anatomyMode: AnatomyMode { selection.anatomyMode }
     var selectedImplant: ImplantSlotID { selection.selectedImplant }
+    var stratum: PanelStratum { selection.stratum }
+    var isSettingsSheetOpen: Bool { selection.showSettingsSheet }
+    var breadcrumbs: [PanelCrumb] { crumbs }
+    /// Remembered scroll offset of a stratum (live for the active one).
+    func scrollOffset(for stratum: PanelStratum) -> Float {
+        if stratum == selection.stratum, !selection.showSettingsSheet, let host = swiftalHostView {
+            return host.engine.scrollOffset(forRegion: stratum.scrollRegion).y
+        }
+        return scrollOffsets[stratum] ?? 0
+    }
     var currentImplantBlend: Float { implantBlend }
     var currentTransitions: SwiftalPanelTransitions { transitions }
     var processController: SwiftalProcessController { processes }
@@ -443,7 +473,8 @@ final class PanelHost {
         SwiftalPanelState(data: data, theme: theme, size: dimensions, selectedMetric: selection.metric,
                           anatomyMode: selection.anatomyMode, selectedImplant: selection.selectedImplant,
                           implantBlend: implantBlend,
-                          resultEpochs: resultEpochs, showMenuBarOptions: selection.showMenuBarOptions,
+                          resultEpochs: resultEpochs, stratum: selection.stratum,
+                          showSettingsSheet: selection.showSettingsSheet, canGoBack: !crumbs.isEmpty,
                           bootEpoch: bootEpoch, standalone: standalone, bezelless: bezelless,
                           hideSharedElements: hideSharedElements, gitHubStarState: gitHubStarState,
                           transitions: transitions)
@@ -483,7 +514,7 @@ final class PanelHost {
                         host.wantsLayer = true
                         host.layer?.cornerRadius = MainPanelWindow.cornerRadius
                         host.layer?.masksToBounds = true
-                        host.onEscape = { [weak self] in self?.window?.performClose(nil) }
+                        host.onEscape = { [weak self] in self?.handleEscape() }
                     }
                     processes.attach(to: host) { [weak self] in self?.appliedData?.screen.tree }
                     host.onScrollChange = { [weak self] _ in
@@ -495,12 +526,16 @@ final class PanelHost {
                     installParallaxTracking(on: host)
                     root = signal
                     if bezelless { window?.invalidateShadow() }
-                    if let offset = pendingScrollOffset {
+                    let offsets = scrollOffsets.filter { $0.value > 0 }
+                    for (stratum, offset) in offsets { Self.setScroll(host, stratum.scrollRegion, offset) }
+                    if !offsets.isEmpty {
+                        // Clamped by the first laid-out pass; re-applied once the content exists.
                         Task { @MainActor [weak self] in
                             await host.engine.waitUntilIdle()
-                            guard let self, self.exposure === exposure else { return }
-                            self.pendingScrollOffset = nil
-                            host.setScrollOffsetY(offset)
+                            guard let self, self.exposure === exposure, self.swiftalHostView === host else { return }
+                            for (stratum, offset) in offsets where self.scrollOffsets[stratum] == offset {
+                                Self.setScroll(host, stratum.scrollRegion, offset)
+                            }
                         }
                     }
                 } catch {
@@ -548,8 +583,14 @@ final class PanelHost {
             onClose: onClose,
             onQuit: { run { _ in NSApp.terminate(nil) } },
             onTerminateOrphan: { row in run { $0.terminate($0, row) } },
-            onToggleMenuBarOptions: { run { $0.toggleSettings() } },
-            onSetLaunchAtLogin: { enabled in run { $0.model.setLaunchAtLogin(enabled) } })
+            onToggleSettings: { run { $0.toggleSettings() } },
+            onSetLaunchAtLogin: { enabled in run { $0.model.setLaunchAtLogin(enabled) } },
+            onSelectStratum: { stratum in run { $0.selectStratum(stratum) } },
+            onBack: { run { $0.goBack() } },
+            onTraceProcess: { pid, token, metric in run { $0.traceProcess(pid, token: token, metric: metric) } },
+            onJumpToAgent: { target in run { $0.jumpToAgent(target) } },
+            onTraceAgent: { target in run { $0.traceAgent(target) } },
+            onWarningJump: { warning in run { $0.jumpToWarning(warning) } })
     }
 
     func setAnatomyMode(_ mode: AnatomyMode, animated: Bool = true) {
@@ -612,7 +653,8 @@ final class PanelHost {
     // MARK: - Shared transition driver
 
     /// Starts (or retargets) one channel. Snaps instantly under Reduce Motion, while hidden, or when not animated.
-    private func animate(_ channel: PanelTransitionChannel, from: Float, to: Float, animated: Bool = true) {
+    private func animate(_ channel: PanelTransitionChannel, from: Float, to: Float, animated: Bool = true,
+                         duration: Double? = nil) {
         if !animated || theme.options.reduceMotion || !isExposed {
             timeline.cancel(channel)
             write(channel, to)
@@ -620,7 +662,7 @@ final class PanelHost {
             return
         }
         let now = clock()
-        timeline.start(channel, from: from, to: to, at: now)
+        timeline.start(channel, from: from, to: to, at: now, duration: duration)
         write(channel, from)
         transitions.sandevistan = timeline.sandevistan(at: now)
         ensureTransitionTask()
@@ -682,6 +724,7 @@ final class PanelHost {
         case .starBlend: transitions.starBlend = value
         case .tierScramble: transitions.tierScramble = value
         case .overload: break
+        case .stratum: transitions.stratumReveal = value
         }
     }
 
@@ -719,6 +762,16 @@ final class PanelHost {
             transitions.starFromColor = nil
         case .tierScramble: transitions.tierScramble = 1
         case .overload: break
+        case .stratum:
+            transitions.stratumReveal = 1
+            transitions.stratumFrom = nil
+            resyncParallax()
+            if let done = stratumCompletion {
+                // Publish the settled stratum before the waiter reads the live scene (HUD morph targets).
+                stratumCompletion = nil
+                render()
+                done()
+            }
         }
         if timeline.isIdle { transitions.sandevistan = 0 }
     }
@@ -891,6 +944,20 @@ final class PanelHost {
         }
     }
 
+    /// Re-seats the hover parallax on viewports that mount with a stratum (the `Z0` anatomy stage only exists
+    /// at rest), so the cutaway never sits at a different head position than the panel after a switch.
+    private func resyncParallax() {
+        guard let host = swiftalHostView else { return }
+        Task { @MainActor [weak self] in
+            await host.engine.waitUntilIdle()
+            guard let self, self.swiftalHostView === host else { return }
+            for id in PanelSpatial.parallaxViewports {
+                guard let camera = host.camera(forViewport: id), camera.parallaxOffset != self.parallaxOffset else { continue }
+                host.setCamera3D(camera.withParallax(self.parallaxOffset), forViewport: id)
+            }
+        }
+    }
+
     func syncGitHubStarState() {
         guard gitHubStarState != .starring else { return }
         let next: GitHubStarState = starDefaults.bool(forKey: GitHubStarService.starredDefaultsKey) ? .starred : .idle
@@ -930,26 +997,230 @@ final class PanelHost {
         }
     }
 
+    // MARK: - Causal Z-strata navigation
+
+    /// `⚙` / `⌘,`: opens the `CFG` utility sheet (the only mounted body while open) or closes it back onto the
+    /// stratum underneath, which rises again with its scroll position intact.
     func toggleSettings() {
-        selection.showMenuBarOptions.toggle()
-        let expanding = selection.showMenuBarOptions
-        transitions.settingsClosing = !expanding
-        animate(.settingsReveal, from: expanding ? 0 : transitions.settingsReveal, to: expanding ? 1 : 0)
-        if !expanding && timeline.tracks[.settingsReveal] == nil { transitions.settingsClosing = false }
+        let opening = !selection.showSettingsSheet
+        if opening { rememberScroll() }
+        selection.showSettingsSheet = opening
+        transitions.settingsClosing = false
+        if opening {
+            if let host = swiftalHostView { Self.setScroll(host, PanelStratum.settingsScrollRegion, 0) }
+            animate(.settingsReveal, from: 0, to: 1)
+        } else {
+            timeline.cancel(.settingsReveal)
+            transitions.settingsReveal = 1
+            transitions.stratumFrom = nil
+            animate(.stratum, from: 0, to: 1)
+            restoreScroll(selection.stratum)
+        }
+        CyberSoundPlayer.shared.play(.toggle)
         render()
-        guard expanding, let host = swiftalHostView else { return }
-        let reduce = theme.options.reduceMotion
+    }
+
+    /// `Esc` closes the CFG sheet first, then the panel.
+    func handleEscape() {
+        if selection.showSettingsSheet { toggleSettings() } else { window?.performClose(nil) }
+    }
+
+    /// Rail click, `⌘1`–`⌘3` or `⌃Tab`: a manual switch starts a new causal chain (the breadcrumb clears).
+    func selectStratum(_ next: PanelStratum, animated: Bool = true) {
+        crumbs.removeAll()
+        switchStratum(to: next, animated: animated)
+    }
+
+    func cycleStratum(_ delta: Int) { selectStratum(selection.stratum.cycled(delta)) }
+
+    /// `⌘[`: pops the causal breadcrumb (restoring the earlier stratum, selection and focus), or steps up one
+    /// stratum (`Z2 → Z1 → Z0`). With the CFG sheet open it closes the sheet.
+    func goBack() {
+        if selection.showSettingsSheet {
+            toggleSettings()
+            return
+        }
+        guard let crumb = crumbs.popLast() else {
+            if let parent = selection.stratum.parent { switchStratum(to: parent) }
+            return
+        }
+        switch crumb.stratum {
+        case .system:
+            if selection.metric != crumb.selectedMetric { selectMetric(crumb.selectedMetric) }
+        case .processes:
+            let saved = crumb.process
+            processes.update {
+                $0.tab = saved.tab
+                $0.metric = saved.metric
+                $0.filter = saved.filter
+                $0.expanded = saved.expanded
+                $0.selected = saved.selected
+            }
+        case .agents:
+            break
+        }
+        switchStratum(to: crumb.stratum)
+        if let focus = crumb.focusID { focusAfterLayout(focus) }
+    }
+
+    /// `L1` (inspector culprit) and the SCAN glance: `Z0 → Z1/TRACE` revealing `pid`.
+    func traceProcess(_ pid: Int32, token: String?, metric: OriginMetric?) {
+        pushCrumb()
+        let tree = appliedData?.screen.tree
+        var next = processes.state.peek()
+        if let metric { next.metric = metric }
+        next.reveal(pid, token: token, in: tree)
+        processes.update { $0 = next }
+        switchStratum(to: .processes)
+        focusAfterLayout(next.selected.map { "process.tree." + $0 } ?? "process.tab.trace")
+    }
+
+    /// `L2`: TRACE origin → the owning agent's `Z2` row.
+    func jumpToAgent(_ target: AgentTarget) {
+        pushCrumb()
+        switchStratum(to: .agents)
+        focusAfterLayout(PanelFocus.row(target).id)
+    }
+
+    /// `L3`: agent row → `Z1/TRACE` filtered to the agent's busiest live session.
+    func traceAgent(_ target: AgentTarget) {
+        guard let tree = appliedData?.screen.tree,
+              let session = ProcessTreeRows.sessions(of: target, in: tree).first else { return }
+        pushCrumb()
+        let filter = ProcessTreeRows.sessionFilter(session, in: tree)
+        processes.update {
+            $0.tab = .trace
+            $0.filter = filter
+            $0.selected = nil
+            $0.expanded.formUnion(["agents"])
+        }
+        scrollOffsets[.processes] = 0
+        switchStratum(to: .processes)
+        focusAfterLayout("process.filter." + filter)
+    }
+
+    /// `L4`: pinned warning bar → `Z0` with the affected metric slot selected (INTERNAL, so the slot is visible).
+    func jumpToWarning(_ warning: PanelWarning) {
+        pushCrumb()
+        switchStratum(to: .system)
+        if selection.anatomyMode != .internal { setAnatomyMode(.internal) }
+        if selection.metric != warning.metric { selectMetric(warning.metric) }
+        focusAfterLayout(PanelFocus.metric(warning.metric).id)
+    }
+
+    /// HUD → Panel: always land on `Z0` at its top with the CFG sheet closed, before morph targets are extracted,
+    /// so every shared element starts on its live `Z0` node.
+    func prepareForHUDExpand() {
+        crumbs.removeAll()
+        stratumCompletion = nil
+        timeline.cancel(.stratum)
+        timeline.cancel(.settingsReveal)
+        selection.showSettingsSheet = false
+        selection.stratum = .system
+        transitions.stratumReveal = 1
+        transitions.stratumFrom = nil
+        transitions.settingsReveal = 1
+        transitions.settingsClosing = false
+        scrollOffsets[.system] = 0
+        if let host = swiftalHostView { Self.setScroll(host, PanelStratum.system.scrollRegion, 0) }
+        render()
+    }
+
+    /// Panel → HUD: a crisp `0.12 s` return to `Z0` (snapped under Reduce Motion or while hidden), then
+    /// `completion` with the settled `Z0` scene published, ready for `extractMorphTargets()`.
+    func returnToSystemStratum(completion: @escaping @MainActor () -> Void) {
+        crumbs.removeAll()
+        let away = selection.stratum != .system || selection.showSettingsSheet
+        if away { rememberScroll() }
+        scrollOffsets[.system] = 0
+        if let host = swiftalHostView { Self.setScroll(host, PanelStratum.system.scrollRegion, 0) }
+        guard away else {
+            render()
+            completion()
+            return
+        }
+        stratumCompletion?()
+        stratumCompletion = completion
+        switchStratum(to: .system, duration: Motion.zReturn)
+    }
+
+    /// Core switch shared by every path. Only the incoming stratum is mounted; it rises from `z = -22` while the
+    /// rail pill glides, and its own scroll offset comes back.
+    private func switchStratum(to next: PanelStratum, animated: Bool = true, duration: Double? = nil) {
+        let sheet = selection.showSettingsSheet
+        let from = selection.stratum
+        guard next != from || sheet else {
+            if let done = stratumCompletion, timeline.tracks[.stratum] == nil {
+                stratumCompletion = nil
+                render()
+                done()
+            }
+            return
+        }
+        rememberScroll()
+        if sheet {
+            selection.showSettingsSheet = false
+            timeline.cancel(.settingsReveal)
+            transitions.settingsReveal = 1
+            transitions.settingsClosing = false
+        }
+        selection.stratum = next
+        transitions.stratumFrom = next == from ? nil : Float(from.index)
+        CyberSoundPlayer.shared.play(.select)
+        restoreScroll(next)
+        animate(.stratum, from: 0, to: 1, animated: animated, duration: duration)
+        render()
+    }
+
+    private func pushCrumb() {
+        crumbs.append(PanelCrumb(stratum: selection.stratum, selectedMetric: selection.metric,
+                                 process: processes.state.peek(), focusID: swiftalHostView?.focusedID))
+        if crumbs.count > 16 { crumbs.removeFirst(crumbs.count - 16) }
+    }
+
+    /// Saves the active stratum's offset (never the CFG sheet's).
+    private func rememberScroll() {
+        guard !selection.showSettingsSheet, let host = swiftalHostView else { return }
+        scrollOffsets[selection.stratum] = host.engine.scrollOffset(forRegion: selection.stratum.scrollRegion).y
+    }
+
+    private func restoreScroll(_ stratum: PanelStratum) {
+        guard let host = swiftalHostView else { return }
+        Self.setScroll(host, stratum.scrollRegion, scrollOffsets[stratum] ?? 0)
+    }
+
+    static func setScroll(_ host: SwiftalHostView, _ region: String, _ offset: Float) {
+        host.engine.setScrollOffset(Point2D(x: 0, y: offset), forRegion: region)
+    }
+
+    /// Focuses (and, through Swiftal, scrolls into view) a control of the newly mounted stratum.
+    private func focusAfterLayout(_ id: String) {
+        guard let host = swiftalHostView else { return }
         Task { @MainActor [weak self] in
             await host.engine.waitUntilIdle()
-            guard self?.swiftalHostView === host else { return }
-            let target = host.scrollOverflow
-            if reduce {
-                host.setScrollOffsetY(target)
-            } else {
-                host.playScrollTransition(ScrollTransition(from: host.scrollOffsetY, to: target,
-                    timeline: GPUTimeline(duration: Float(Motion.settingsReveal), curve: .easeOut)))
-            }
+            guard let self, self.swiftalHostView === host else { return }
+            host.setFocus(id: id)
         }
+    }
+
+    /// Window-level panel shortcuts. Never bare digits, never vertical scroll.
+    func handleShortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, isExposed, !hideSharedElements else { return false }
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
+            cycleStratum(flags.contains(.shift) ? -1 : 1)
+            return true
+        }
+        guard flags == .command, let key = event.charactersIgnoringModifiers else { return false }
+        switch key {
+        case "1": selectStratum(.system)
+        case "2": selectStratum(.processes)
+        case "3": selectStratum(.agents)
+        case ",": toggleSettings()
+        case "[": goBack()
+        default: return false
+        }
+        return true
     }
 
     private func requestSampleIfNeeded(alreadyRequested: Bool = false) {
@@ -1006,8 +1277,8 @@ final class PanelHost {
         parallaxTracker?.detach()
         parallaxTracker = nil
         parallaxOffset = .zero
+        if swiftalHostView != nil { rememberScroll() }
         if let host = swiftalHostView {
-            if pendingScrollOffset == nil, host.scrollOffsetY > 0 { pendingScrollOffset = host.scrollOffsetY }
             swiftalHostView = nil
             host.retire()
         }

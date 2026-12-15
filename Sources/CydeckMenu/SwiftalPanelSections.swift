@@ -12,7 +12,7 @@ extension PanelFocus {
         case .metric(let metric): "metric." + metric.rawValue
         case .anatomyMode(let mode): "panel.mode." + mode.rawValue
         case .implant(let slot): "implant." + slot.rawValue
-        case .menuBarToggle: "cydeck.menuBarToggle"
+        case .menuBarToggle: "panel.settings"
         case .starGitHub: "panel.githubStar"
         case .quit: "panel.quit"
         }
@@ -72,6 +72,7 @@ extension SwiftalMainPanelView {
             + (sessions > 0 ? L10n.text("agent.sessions", sessions) : "")
         let help = [row.state?.detail, row.cliPath.map { L10n.text("agent.command", $0) }].compactMap { $0 }.joined(separator: "\n")
         let busy = row.busy || row.state == nil
+        let share = liveShare(target)
         let result: Ink = row.messageIsError ? .magenta : .green
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
@@ -84,11 +85,14 @@ extension SwiftalMainPanelView {
                 Spacer()
                 if !busy { agentActions(target, row) }
             }.frame(width: width - 16, height: 26)
-            Text([status, row.operation].compactMap { $0 }.joined(separator: " · "))
-                .font(FontSpec(size: 12)).foregroundColor(Ink.text.rgba)
-                .frame(width: width - 16, alignment: .leading)
-                .focusable(id: id)
-                .accessibility(identifier: id, label: target.displayName, value: row.operation ?? status, help: help, role: .group)
+            HStack(alignment: .top, spacing: 4) {
+                Text([status, row.operation].compactMap { $0 }.joined(separator: " · "))
+                    .font(FontSpec(size: 12)).foregroundColor(Ink.text.rgba)
+                    .frame(width: width - 16 - (share.map { Self.agentTraceWidth($0.cpu) + 4 } ?? 0), alignment: .leading)
+                    .focusable(id: id)
+                    .accessibility(identifier: id, label: target.displayName, value: row.operation ?? status, help: help, role: .group)
+                if let share { traceChip(target, share) }
+            }
             if let text = row.message {
                 Text((row.messageIsError ? "× " : "✓ ") + text).font(FontSpec(size: 12))
                     .foregroundColor(result.rgba).frame(width: width - 16, alignment: .leading)
@@ -106,6 +110,46 @@ extension SwiftalMainPanelView {
                     }
                 }
             }
+    }
+
+    /// Live CPU share of an agent's sessions in the process tree (`tree.total(pids)`). Nil while it has none.
+    func liveShare(_ target: AgentTarget) -> (sessions: Int, cpu: Double)? {
+        guard let tree = screen.tree else { return nil }
+        let sessions = ProcessTreeRows.sessions(of: target, in: tree)
+        guard !sessions.isEmpty else { return nil }
+        return (sessions.count, tree.total(sessions.map(\.agentPid)).cpuPercent ?? 0)
+    }
+
+    /// `L3`: `▸ TRACE · 48.2%` — opens `Z1/TRACE` filtered to the agent's busiest session.
+    private static let agentTraceFont = FontSpec(size: 11, weight: .semibold, monospacedDigits: true)
+
+    /// `48.2%`, or `148%` from 100 % up, so the chip stays compact on a busy multi-core agent.
+    static func agentTraceValue(_ cpu: Double) -> String {
+        String(format: cpu >= 100 ? "%.0f%%" : "%.1f%%", cpu)
+    }
+
+    /// Sized from the measured label, so the value is never truncated.
+    static func agentTraceWidth(_ cpu: Double) -> Float {
+        let measured = CoreTextMeasurer.shared.measure("▸ TRACE · " + agentTraceValue(cpu), font: agentTraceFont).width
+        return (measured + 16).rounded(.up)
+    }
+
+    private func traceChip(_ target: AgentTarget, _ share: (sessions: Int, cpu: Double)) -> some SwiftalView {
+        let id = "agent.trace." + target.rawValue
+        let focused = state.focusedID == id
+        let value = Self.agentTraceValue(share.cpu)
+        return Canvas { f, out in
+            out.chamferRect(f, cut: 4, fill: Ink.ground.rgba, border: focused ? Ink.focus.rgba : Ink.cyan.rgba,
+                            borderWidth: focused ? 2 : Float(state.theme.boundary))
+            out.fitted("▸ TRACE · " + value, Rect2D(x: f.x + 3, y: f.y + 5, width: f.width - 6, height: 16),
+                       Self.agentTraceFont, Ink.cyan.rgba, alignment: .center)
+        }
+        .frame(width: Self.agentTraceWidth(share.cpu), height: 26)
+        .onTap { actions.onTraceAgent(target) }
+        .focusable(id: id, action: { actions.onTraceAgent(target) })
+        .cursor(.pointingHand)
+        .accessibility(identifier: id, label: L10n.text("agent.traceLabel", target.displayName, value, share.sessions),
+                       help: L10n.text("rail.help"), role: .button)
     }
 
     @Swiftal.ViewBuilder private func agentActions(_ target: AgentTarget, _ row: AppModel.AgentRow) -> some SwiftalView {
@@ -153,27 +197,18 @@ extension SwiftalMainPanelView {
         }
     }
 
+    /// `CFG` utility sheet body (`⌘,`): every display and app setting on one focal plane.
     var settings: some SwiftalView {
         let options = screen.menuBarOptions
-        let expanded = state.showMenuBarOptions
-        let title = L10n.text("settings.menu")
         let summary = options.summaryText + L10n.text(screen.soundEnabled ? "settings.soundOn" : "settings.soundOff")
-        let reveal = SwiftalSharedComponents.clamp01(state.transitions.settingsReveal)
-        let drawer = expanded || state.transitions.settingsClosing
         return VStack(alignment: .leading, spacing: 6) {
-            control(PanelFocus.menuBarToggle.id, (expanded ? "▴ " : "▾ ") + title + " · " + summary, width,
-                    label: title, value: summary + L10n.text(expanded ? "control.expanded" : "control.collapsed"),
-                    action: actions.onToggleMenuBarOptions)
-            if drawer {
-                if reveal >= 1 {
-                    settingsDrawer(options)
-                } else {
-                    // Drawer slides down 8 pt while fading in; the GPU scroll transition follows on expand.
-                    settingsDrawer(options)
-                        .padding(EdgeInsets(top: 8 * (1 - reveal)))
-                        .opacity(reveal)
-                }
-            }
+            HStack(spacing: 0) {
+                heading("CFG", "settings.menu").frame(width: width - 64, alignment: .leading)
+                Text("⌘,  Esc", lineLimit: 1).font(FontSpec(family: "JetBrainsMono-Regular", size: 10))
+                    .foregroundColor(Ink.muted.rgba).frame(width: 64, alignment: .trailing)
+            }.frame(width: width)
+            message(summary, "settings.summary", ink: .cyan)
+            settingsDrawer(options)
         }
     }
 

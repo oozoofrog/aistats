@@ -66,14 +66,15 @@ struct PanelData {
         let cpuFraction: Double?
         let memFraction: Double?
         let fault: ComponentFault
-        /// The top CPU row while the CPU slot is `.critical`.
+        /// The CPU leader while the CPU slot is `.critical`, or the memory leader while the memory slot is.
         let isCulprit: Bool
         let logicalCores: Int
         let accessibilityLabel: String
 
-        /// `rank` is the row's position in the CPU-ordered Top Processes list.
-        init(_ process: ProcessUsage, rank: Int? = nil, logicalCores: Int = 0, memoryTotal: UInt64 = 0,
-             strain: SystemStrain = SystemStrain(nil)) {
+        /// `rank` is the row's CPU leadership (0 = the CPU leader) and `memoryRank` its memory leadership, with the
+        /// same leaders TRACE uses (`ProcessTreeRows.leaders`), so both views name the same culprit.
+        init(_ process: ProcessUsage, rank: Int? = nil, memoryRank: Int? = nil, logicalCores: Int = 0,
+             memoryTotal: UInt64 = 0, strain: SystemStrain = SystemStrain(nil)) {
             id = process.pid
             pid = process.pid
             startToken = process.startToken
@@ -83,8 +84,8 @@ struct PanelData {
             self.logicalCores = logicalCores
             cpuFraction = ProcessHeat.cpuFraction(process.cpuPercent, logicalCores: logicalCores)
             memFraction = ProcessHeat.memFraction(process.memoryBytes, total: memoryTotal)
-            // Top Processes is ranked by CPU only, so only the CPU culprit can be named here.
-            fault = ProcessHeat.fault(cpuPercent: process.cpuPercent, memoryBytes: process.memoryBytes, strain: strain, cpuRank: rank)
+            fault = ProcessHeat.fault(cpuPercent: process.cpuPercent, memoryBytes: process.memoryBytes, strain: strain,
+                                      cpuRank: rank, memoryRank: memoryRank)
             isCulprit = ProcessHeat.isCulprit(fault)
             let state = isCulprit ? L10n.text("scan.culprit") : fault == .none ? nil : "\(fault.label)"
             accessibilityLabel = [name, "PID \(pid)", "CPU \(cpu)", L10n.text("scan.memory", memory), state].compactMap { $0 }.joined(separator: ", ")
@@ -111,12 +112,32 @@ struct PanelData {
         self.strain = strain
         let cores = screen.sample?.cpu.logicalCores ?? 0
         let memoryTotal = screen.sample?.memory.totalBytes ?? screen.hardware.memoryBytes
-        processRows = screen.topProcesses.enumerated().map { i, process in
-            ProcessRow(process, rank: i, logicalCores: cores, memoryTotal: memoryTotal, strain: strain)
-        }
+        processRows = Self.processRows(screen, logicalCores: cores, memoryTotal: memoryTotal, strain: strain)
         guard let s = screen.sample else { return }
         warnings = PanelWarning.active(in: s)
         metrics = Self.readings(s)
+    }
+
+    /// Unified culprit rule: SCAN marks the CPU *and* memory leaders exactly as TRACE does. With a process tree the
+    /// leaders are the tree's top own-CPU / own-memory nodes (`ProcessTreeRows.leaders`); without one, the top
+    /// rows of this list by CPU and by memory.
+    static func processRows(_ screen: ScreenSnapshot, logicalCores: Int, memoryTotal: UInt64,
+                            strain: SystemStrain) -> [ProcessRow] {
+        let list = screen.topProcesses
+        let fallbackMemory = list.indices.max { (list[$0].memoryBytes, list[$1].pid) < (list[$1].memoryBytes, list[$0].pid) }
+        let leaders = screen.tree.map(ProcessTreeRows.leaders)
+        return list.enumerated().map { i, process in
+            let cpu: Int?, memory: Int?
+            if let leaders {
+                cpu = leaders.cpu == process.pid ? 0 : nil
+                memory = leaders.memory == process.pid ? 0 : nil
+            } else {
+                cpu = i
+                memory = fallbackMemory == i ? 0 : nil
+            }
+            return ProcessRow(process, rank: cpu, memoryRank: memory, logicalCores: logicalCores,
+                              memoryTotal: memoryTotal, strain: strain)
+        }
     }
 
     static func readings(_ s: Snapshot) -> [MetricID: MetricDisplay] {

@@ -207,8 +207,8 @@ enum PanelFixtures {
         return snapshot
     }
 
-    /// Scrolls the process fixtures so the module starts near the top of the viewport.
-    static let processOffset: CGFloat = 412
+    /// Scrolls the `Z1` TRACE fixture so the revealed row and its origin inspector are in view.
+    static let processOffset: CGFloat = 300
 
     /// Spark phase pinned for fault fixtures, so their arcs are the same in every render.
     static let sparkPhase = 0.37
@@ -272,12 +272,8 @@ enum PanelFixtures {
             "processes-narrow-accessible": .init(tab: .trace, tracePid: 4821, alerts: true),
             "processes-narrow-orphans": .init(tab: .orphan),
         ]
-        let offsets: [String: CGFloat] = [
-            "narrow-actions": 800,
-            "processes-scan": processOffset, "processes-trace": processOffset,
-            "processes-orphans": processOffset, "processes-narrow-accessible": processOffset,
-            "processes-narrow-orphans": processOffset,
-        ]
+        // Strata start at their own top; only the long TRACE tree is scrolled to its origin inspector.
+        let offsets: [String: CGFloat] = ["processes-trace": processOffset]
         let english = L10n.language == .en
         let panels = englishPreview ? fixtures.filter {
             ["normal", "implants", "implants-narrow", "cyberpsychosis", "processes-scan", "menubar-expanded-narrow",
@@ -339,7 +335,10 @@ enum PanelFixtures {
                                           anatomyMode: isImplants ? .implants : .internal,
                                           selectedImplant: .dock,
                                           implantBlend: isImplants ? 1 : 0,
-                                          showMenuBarOptions: expanded, pinnedBoot: fixture.frame, pinnedPhase: sparkPhase)
+                                          showSettingsSheet: expanded, pinnedBoot: fixture.frame, pinnedPhase: sparkPhase)
+            // Each fixture renders its own stratum at rest (the CFG sheet for the expanded settings).
+            if fixture.name.hasPrefix("processes-") { state.stratum = .processes }
+            if fixture.name == "narrow-actions" { state.stratum = .agents }
             if let pin = pins[fixture.name] {
                 state.processState.tab = pin.tab
                 state.processState.metric = pin.metric
@@ -349,7 +348,7 @@ enum PanelFixtures {
                 }
             }
             if let time = fixture.frame { state.pinnedPhase = time.truncatingRemainder(dividingBy: Motion.chart) / Motion.chart }
-            let offset = expanded ? Float.greatestFiniteMagnitude : Float(offsets[fixture.name] ?? 0)
+            let offset = Float(offsets[fixture.name] ?? 0)
             let image = try renderPanel(state, phase: phase, effect: effect, offset: offset)
             guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
                 throw CocoaError(.fileWriteUnknown)

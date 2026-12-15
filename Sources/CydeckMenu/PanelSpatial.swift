@@ -16,6 +16,8 @@ enum PanelSpatial {
     static let gridLayer = "panel.grid"
     static let coreLayer = "anatomy.core"
     static let processLayer = "process.content"
+    /// The rising stratum body (or CFG sheet) during a `Z0 ↔ Z1 ↔ Z2` switch.
+    static let stratumLayer = "panel.stratum"
     /// Viewports whose camera follows the pointer.
     static let parallaxViewports = [viewportID, stageViewportID]
 
@@ -81,17 +83,37 @@ enum PanelSpatial {
     }
 
     /// Process tab body elevating from `z = -22` to the focal plane as `reveal` goes `0 → 1` (identity at 1).
-    static func processTransform(reveal: Float) -> Transform3D {
+    /// `panelHeight` is the live panel height: the camera distance follows `S.fit` on small displays.
+    static func processTransform(reveal: Float, panelHeight: Float = Float(S.panelHeight)) -> Transform3D {
+        rising(reveal: reveal, panelHeight: panelHeight, shrink: 0.04)
+    }
+
+    /// Incoming stratum (or the CFG sheet) rising from `z = -22` (`depthBrightness 0.55 → 1`, opacity `0 → 1`).
+    /// Identity at `reveal == 1`, so a settled stratum is flat.
+    static func stratumTransform(reveal: Float, panelHeight: Float) -> Transform3D {
+        rising(reveal: reveal, panelHeight: panelHeight, shrink: 0.03)
+    }
+
+    /// Keeps the projected size at `k` (no extra perspective shrink): the content converges toward the camera axis
+    /// as it rises, then lands exactly on its flat layout.
+    private static func rising(reveal: Float, panelHeight: Float, shrink: Float) -> Transform3D {
         let r = SwiftalSharedComponents.clamp01(reveal)
         guard r < 1 else { return .identity }
         let z = processZ * (1 - r)
-        // Keeps the projected size at `k` (no extra perspective shrink); the content converges toward the
-        // camera axis as it rises, then lands exactly on its flat layout.
-        let d = distance(panelHeight: Float(S.panelHeight))
-        let k = 1 - 0.04 * (1 - r)
+        let d = distance(panelHeight: panelHeight)
+        let k = 1 - shrink * (1 - r)
         return Transform3D(translation: SIMD3(0, 0, z), scale: SIMD3(k * (d - z) / d, k * (d - z) / d, 1),
                            opacity: SwiftalSharedComponents.smoothstep(0, 0.7, r),
                            depthBrightness: SwiftalSharedComponents.lerp(processBrightness, 1, r))
+    }
+
+    /// The anatomy core plane flattened onto its zero-parallax projection (scale `k` about the chassis pivot).
+    /// Used while `Z0` itself rides the rising stratum plane: a nested `Viewport3D` re-projects from its flat frame
+    /// and would detach the cutaway from its cards, whereas a nested `Surface3D` composes with the parent plane.
+    static func flatCore(_ geo: AnatomyStageGeometry, _ phases: AnatomyChoreography) -> Transform3D {
+        let k = phases.coreScale
+        return Transform3D(scale: SIMD3(k, k, 1), anchor: SIMD3(geo.anchor.x, geo.anchor.y, 0),
+                           depthBrightness: phases.coreBrightness)
     }
 }
 
@@ -361,7 +383,7 @@ struct AnatomyStageGeometry: Equatable, Sendable {
         let left = ImplantSlotID.left.contains(slot)
         let rows = left ? ImplantSlotID.left : ImplantSlotID.right
         let row = rows.firstIndex(of: slot) ?? 0
-        let metric = slot.pairedMetric
+        let metric = slot.slotContainer
         let card = self.slot(metric)
         let sign: Float = left ? 1 : -1
         let edge = left ? card.maxX : card.x

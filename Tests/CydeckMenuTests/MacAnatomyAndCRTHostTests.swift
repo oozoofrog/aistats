@@ -247,7 +247,10 @@ extension MacAnatomyAndCRTHostTests {
                                 #expect(nodes.allSatisfy { $0.frame.x >= 0 && $0.frame.maxX <= viewport.width })
                                 #expect(!scene.primitives.contains { $0.motion.isAnimated || ($0.effect?.speed ?? 0) != 0 })
                                 let labels = scene.textRuns.map(\.text)
-                                #expect(labels.contains("// SYSTEM  " + L10n.text("section.system")))
+                                // The fixed Z-depth rail replaces the old `// SYSTEM` eyebrow: Z0 SYS is the selected stratum.
+                                #expect(PanelStratum.allCases.allSatisfy { labels.contains($0.tag) })
+                                #expect(nodes.contains { $0.identifier == PanelStratum.system.focusID && $0.isSelected })
+                                #expect(nodes.contains { $0.identifier == "panel.header" && $0.label?.contains(L10n.text("stratum.system")) == true })
                                 #expect(labels.contains(data.hardwareContext(.cpu)))
                                 #expect(data.inspectorLines(.cpu).allSatisfy(labels.contains))
                                 #expect(data.warnings.allSatisfy { labels.contains($0.text) })
@@ -284,7 +287,12 @@ extension MacAnatomyAndCRTHostTests {
                 let size = CGSize(width: width - S.panelInset - columns.column - left, height: MacAnatomyLayout.stageHeight)
                 let top = CGFloat(gauge.frame.y)
                 #expect(!tap(Point2D(x: Float(left + 1), y: Float(top + 1))))
-                // Advance past the two anatomy mode radio buttons (INTERNAL | IMPLANTS).
+                // Advance past the fixed Z-depth rail (SYS | PROC | AGT | ⚙), then the two anatomy mode radio
+                // buttons (INTERNAL | IMPLANTS).
+                for id in PanelStratum.allCases.map(\.focusID) + [PanelFocus.menuBarToggle.id] {
+                    #expect(host.engine.moveFocus())
+                    #expect(host.focusedID == id)
+                }
                 #expect(host.engine.moveFocus())
                 #expect(host.focusedID == "panel.mode.internal")
                 #expect(host.engine.moveFocus())
@@ -367,21 +375,32 @@ extension MacAnatomyAndCRTHostTests {
             let scrollGroups = Set(scene.effectiveScrollRegions.map(\.groupId))
             func scrolls(_ node: AccessibilityNode) -> Bool { scene.spaceChain(node.scrollGroup).contains { scrollGroups.contains($0) } }
             #expect(fixed.count == 2 && fixed.allSatisfy { !scrolls($0) })
-            #expect(scene.accessibilityNodes.contains { $0.identifier == "cydeck.menuBarToggle" && scrolls($0) })
-            #expect(host.scrollOverflow > 240)
-            let scroll = ScrollTransition(from: 0, to: 140, timeline: GPUTimeline(startTime: 0, duration: 1))
+            // The Z-depth rail is fixed chrome; the `Z0 SYS` body (slots, glance) scrolls inside its own region.
+            let rail = scene.accessibilityNodes.filter { $0.identifier?.hasPrefix("stratum.") == true }
+            #expect(rail.count == 3 && rail.allSatisfy { !scrolls($0) })
+            #expect(scene.accessibilityNodes.contains { $0.identifier == "metric.cpu" && scrolls($0) })
+            #expect(scene.accessibilityNodes.contains { $0.identifier?.hasPrefix("glance.") == true && scrolls($0) })
+            #expect(scene.effectiveScrollRegions.map(\.id) == [PanelStratum.system.scrollRegion])
+            // Z0 scrolls only by its warning card here (zero overflow at 760 pt without warnings).
+            #expect(host.scrollOverflow >= 60)
+            let scroll = ScrollTransition(from: 0, to: 60, timeline: GPUTimeline(startTime: 0, duration: 1))
             host.playScrollTransition(scroll)
-            #expect(try pixels(0.5, scroll: scroll) == pixels(0.5, offset: 70))
+            #expect(try pixels(0.5, scroll: scroll) == pixels(0.5, offset: 30))
             host.setScrollOffsetY(0)
-            host.scrollBy(deltaY: 70)
-            #expect(host.scrollOffsetY == 70)
-            #expect(try pixels(0, offset: 70) != updated)
+            host.scrollBy(deltaY: 50)
+            #expect(host.scrollOffsetY == 50)
+            #expect(try pixels(0, offset: 50) != updated)
             let cpu = try #require(scene.accessibilityNodes.first { $0.identifier == "metric.cpu" })
-            #expect(host.engine.handleTap(at: Point2D(x: cpu.frame.midX, y: cpu.frame.midY - 70)))
+            #expect(host.engine.handleTap(at: Point2D(x: cpu.frame.midX, y: cpu.frame.midY - 50)))
             #expect(selected.value == .cpu)
             host.setScrollOffsetY(10000)
             #expect(host.scrollOffsetY == host.scrollOverflow)
-            #expect(!host.engine.handleTap(at: Point2D(x: cpu.frame.midX, y: cpu.frame.midY)))
+            // Scrolled to the end, the CPU slot has moved out from under its resting point.
+            selected.value = nil
+            let rest = host.engine.hitRegion(at: Point2D(x: cpu.frame.midX, y: cpu.frame.midY))?.nodeID
+            #expect(rest != cpu.id)
+            _ = host.engine.handleTap(at: Point2D(x: cpu.frame.midX, y: cpu.frame.midY))
+            #expect(selected.value != .cpu)
             await host.engine.waitUntilIdle()
             #expect(host.engine.layoutPassCount == passes)
         }

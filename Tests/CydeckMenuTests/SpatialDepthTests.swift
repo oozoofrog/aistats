@@ -138,7 +138,18 @@ import Testing
             #expect(scene.viewports3D.allSatisfy { $0.depthBuffer == .automatic })
             let layers = Set(scene.spatialLayers.map(\.id))
             #expect(layers.isSuperset(of: [PanelSpatial.gridLayer, PanelSpatial.coreLayer]))
-            #expect(layers.contains(PanelSpatial.processLayer) == (blend != 1))
+            // Z0 is the only mounted stratum: no process plane, no rising stratum plane at rest.
+            #expect(!layers.contains(PanelSpatial.processLayer) && !layers.contains(PanelSpatial.stratumLayer))
+            // The process tab body rises on `Z1 PROC` (which mounts no anatomy stage viewport).
+            state.stratum = .processes
+            let process = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
+                                        viewport: Size2D(width: Float(state.size.width), height: Float(state.size.height)))
+                .buildSceneSync()
+            #expect(process.meshes3D.isEmpty)
+            #expect(Set(process.viewports3D.map(\.id)) == [PanelSpatial.viewportID])
+            let processLayers = Set(process.spatialLayers.map(\.id))
+            #expect(processLayers.contains(PanelSpatial.processLayer) == (blend != 1))
+            #expect(!processLayers.contains(PanelSpatial.coreLayer))
         }
     }
 
@@ -215,7 +226,8 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let model = AppModel(directory: directory)
         let panel = PanelHost(id: "parallax", model: model, theme: Theme(), confirm: { _, _ in })
-        let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
+        // Warnings give `Z0 SYS` scroll room (it fits a 760 pt panel without them).
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen(warning: true))
         panel.open(on: nil)
         panel.crt.snapOpen()
         panel.attachExposedContent(from: source.eraseToAnyPublisher())
@@ -223,6 +235,7 @@ import Testing
         let host = try #require(panel.swiftalHostView)
         await host.engine.waitUntilIdle()
         let scene = try #require(host.engine.latestScene)
+        try #require(scene.scrollOverflow >= 40)
         let cpu = try #require(scene.accessibilityNodes.first { $0.identifier == "metric.cpu" })
         let probe = Point2D(x: cpu.frame.midX, y: cpu.frame.midY)
         let restingHit = host.engine.hitRegion(at: probe)?.nodeID
@@ -276,6 +289,7 @@ import Testing
         let size = Size2D(width: Float(S.panelWidth), height: Float(S.panelHeight))
         func scene(_ reveal: Float) -> RenderScene {
             var s = state(screen)
+            s.stratum = .processes
             s.transitions.processTabReveal = reveal
             return SwiftalEngine(root: SwiftalMainPanelView(state: s, streams: .init(screen)), viewport: size).buildSceneSync()
         }
@@ -290,6 +304,7 @@ import Testing
         #expect(rising.spaceChain(row.scrollGroup).contains(layer.groupId))
         let engine = SwiftalEngine(root: SwiftalMainPanelView(state: {
             var s = state(screen)
+            s.stratum = .processes
             s.transitions.processTabReveal = 0.5
             return s
         }(), streams: .init(screen)), viewport: size)

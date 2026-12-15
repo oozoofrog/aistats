@@ -40,6 +40,7 @@
 "agent.restart" = "Restart Claude Desktop";
 "agent.retry" = "Check Again";
 "agent.sessions" = " · Sessions: %@";
+"agent.traceLabel" = "Trace %@ processes in PROC, CPU %@, sessions: %@";
 "agent.unreadable" = "Couldn’t read settings. No changes made.";
 "alerts.allow" = "Allow notifications for Cydeck, then turn alerts back on.";
 "alerts.count" = "%@, at risk: %@";
@@ -106,6 +107,8 @@
 "fixture.client" = "Test Client";
 "fixture.fonts" = "Memory 10% / 88% · Battery 09%";
 "fixture.process" = "Long Process Name";
+"glance.hint" = "Opens this process in the PROC trace tree";
+"glance.title" = "Top 3";
 "gpu.render" = "Render %@";
 "gpu.tiler" = "Tiler %@";
 "hud.active" = ", active";
@@ -127,6 +130,8 @@
 "implant.vacant" = "No Device";
 "implant.vacantBadge" = "--";
 "implant.vendor" = "Vendor";
+"inspector.trace" = "▸ TRACE PID %@";
+"inspector.traceLabel" = "Trace the top %@ process, %@, PID %@, in PROC";
 "login.approval" = "Allow Cydeck in System Settings › Login Items.";
 "login.disableFailed" = "Couldn’t disable Launch at Login. Check System Settings › Login Items.";
 "login.enableFailed" = "Couldn’t enable Launch at Login. Check System Settings › Login Items.";
@@ -162,6 +167,7 @@
 "metric.total" = "Total %@";
 "metric.unavailable" = "Unavailable";
 "network.ports" = "Active ports: %@";
+"origin.agentJump" = "Open the %@ agent in AGT";
 "origin.launchd" = "Trace ended at launchd";
 "origin.limit" = "Parent process limit reached";
 "origin.loading" = "Reading process tree…";
@@ -192,6 +198,9 @@
 "process.trace" = "TRACE ORIGIN";
 "process.traceShort" = "TRACE";
 "process.view" = "Process View";
+"rail.back" = "Back to the previous layer";
+"rail.help" = "⌘1 SYS · ⌘2 PROC · ⌘3 AGT · ⌃Tab next · ⌘[ back";
+"rail.warnings" = "Warnings: %@";
 "replace.confirm" = "Replace";
 "replace.current" = "Current entry: ";
 "replace.fingerprint" = "Fingerprint: ";
@@ -245,6 +254,9 @@
 "strain.overload" = "Overload";
 "strain.score" = "System load %@ · %@";
 "strain.threshold" = "Overload starts at 80.";
+"stratum.agents" = "Agents";
+"stratum.processes" = "Processes";
+"stratum.system" = "System";
 "termination.action" = "Quit…";
 "termination.agent" = "Agent still running. No signal sent.";
 "termination.ancestor" = "A running agent owns this process. No signal sent.";
@@ -305,4 +317,5 @@
 "unit.percent" = "percent";
 "unit.rate" = "mebibytes per second";
 "warning.disk" = "Less than 10 GiB of disk space left";
+"warning.jump" = "Opens SYS with the affected metric selected";
 "warning.thermal" = "High temperatures are limiting performance";

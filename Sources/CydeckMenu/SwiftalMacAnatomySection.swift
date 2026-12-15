@@ -201,20 +201,28 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let distance = PanelSpatial.distance(panelHeight: Float(state.size.height))
         let size = geo.size
         let scene = schematicScene(phases)
+        let core = Canvas { frame, out in
+            guard !state.hideSharedElements else { return }
+            var local = PrimitiveEmitter(bounds: Rect2D(x: 0, y: 0, width: size.width, height: size.height))
+            drawCore(&local, geo: geo, phases: phases, scene: scene)
+            out.emitTranslated(local, dx: frame.x, dy: frame.y)
+        }
+        .frame(width: size.width, height: size.height)
+        // While `Z0` rides the rising `panel.stratum` plane, a nested `Viewport3D` would re-project the cutaway from
+        // its flat frame (detached from its cards). The core then rides the parent plane as a nested `Surface3D` at
+        // its exact zero-parallax projection; settled, it returns to its own parallax viewport.
+        let rising = state.transitions.stratumReveal < 1
         return AnySwiftalView(ZStack(alignment: .topLeading) {
-            Viewport3D(id: PanelSpatial.stageViewportID, camera: PanelSpatial.nestedCamera(size, distance: distance),
-                       depthBuffer: .automatic) {
-                Surface3D(id: PanelSpatial.coreLayer, transform: geo.coreTransform(phases, distance: distance)) {
-                    Canvas { frame, out in
-                        guard !state.hideSharedElements else { return }
-                        var local = PrimitiveEmitter(bounds: Rect2D(x: 0, y: 0, width: size.width, height: size.height))
-                        drawCore(&local, geo: geo, phases: phases, scene: scene)
-                        out.emitTranslated(local, dx: frame.x, dy: frame.y)
-                    }
+            if rising {
+                Surface3D(id: PanelSpatial.coreLayer, transform: PanelSpatial.flatCore(geo, phases)) { core }
                     .frame(width: size.width, height: size.height)
+            } else {
+                Viewport3D(id: PanelSpatial.stageViewportID, camera: PanelSpatial.nestedCamera(size, distance: distance),
+                           depthBuffer: .automatic) {
+                    Surface3D(id: PanelSpatial.coreLayer, transform: geo.coreTransform(phases, distance: distance)) { core }
                 }
+                .frame(width: size.width, height: size.height)
             }
-            .frame(width: size.width, height: size.height)
             HStack(spacing: 0) {
                 gauge.frame(width: stage.gaugeWidth, height: stage.stageHeight)
                     .padding(EdgeInsets(trailing: Float(MacAnatomyLayout.gaugeGap)))
@@ -594,8 +602,56 @@ struct SwiftalMacAnatomySection: SwiftalView {
                     .frame(width: inner, height: Float(S.slotHeight))
             }
             if id == .cpu || id == .gpu { chart(id) }
+            if let trace = traceLeader(id) { traceChip(trace) }
         }
         return InspectorParts(body: AnySwiftalView(body), ink: Ink.cyan.rgba, label: ax)
+    }
+
+    // MARK: L1 causal jump (Z0 → Z1)
+
+    struct TraceLeader: Equatable {
+        let pid: Int32
+        let token: String?
+        let name: String
+        let metric: OriginMetric
+    }
+
+    /// The process leading `id`'s per-process metric in the live tree. Nil for GPU, network and power (no
+    /// per-process data) and whenever the tree has no positive reading: the jump is never offered dishonestly.
+    func traceLeader(_ id: MetricID) -> TraceLeader? {
+        guard let metric = id.originMetric, let tree = data.screen.tree,
+              let pid = ProcessTreeRows.leader(tree, metric: metric), let node = tree.nodes[pid] else { return nil }
+        return TraceLeader(pid: pid, token: node.startToken, name: node.name, metric: metric)
+    }
+
+    private func traceChip(_ leader: TraceLeader) -> some SwiftalView {
+        let id = "inspector.trace"
+        let focused = state.focusedID == id
+        let title = L10n.text("inspector.trace", Int(leader.pid))
+        let boundary = Float(state.theme.boundary)
+        let inner = self.inner
+        return Canvas { f, out in
+            out.chamferRect(f, cut: 4, fill: Ink.ground.rgba, border: focused ? Ink.focus.rgba : Ink.yellow.rgba,
+                            borderWidth: focused ? 2 : boundary)
+            let tagWidth: Float = min(150, CoreTextMeasurer.shared.measure(title, font: FontSpec(size: 11, weight: .bold)).width + 4)
+            out.fitted(title, Rect2D(x: f.x + 8, y: f.y + 4, width: tagWidth, height: 14),
+                       FontSpec(size: 11, weight: .bold), Ink.yellow.rgba)
+            let hint = PanelStratum.processes.tag + " " + PanelStratum.processes.shortcut
+            let hintFont = FontSpec(family: "Orbitron-Bold", size: 7.5, tracking: 0.3)
+            let hintWidth = CoreTextMeasurer.shared.measure(hint, font: hintFont).width + 2
+            out.emit(TextRun(text: "· " + leader.name, frame: Rect2D(x: f.x + 12 + tagWidth, y: f.y + 4,
+                                                                     width: max(10, f.width - tagWidth - hintWidth - 26), height: 14),
+                             font: FontSpec(size: 11, monospacedDigits: true), color: Ink.text.rgba,
+                             alignment: .leading, lineLimit: 1, truncationMode: .middle))
+            out.fitted(hint, Rect2D(x: f.maxX - hintWidth - 8, y: f.y + 5, width: hintWidth, height: 12),
+                       hintFont, Ink.muted.rgba, alignment: .trailing)
+        }
+        .frame(width: inner, height: 22)
+        .onTap { actions.onTraceProcess(leader.pid, leader.token, leader.metric) }
+        .focusable(id: id, action: { actions.onTraceProcess(leader.pid, leader.token, leader.metric) })
+        .cursor(.pointingHand)
+        .accessibility(identifier: id, label: L10n.text("inspector.traceLabel", leader.metric.label, leader.name, Int(leader.pid)),
+                       help: L10n.text("glance.hint"), role: .button)
     }
 
     private func implantInspector(_ slotID: ImplantSlotID) -> some SwiftalView {

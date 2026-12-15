@@ -1,7 +1,7 @@
 import AppKit
 import Combine
 import UserNotifications
-import CydeckCore
+@preconcurrency import CydeckCore
 
 struct CPUPoint: Equatable, Sendable {
     let id: UInt64
@@ -801,13 +801,18 @@ final class AppModel {
 
     /// Which agent target a connected session belongs to (from its handshake name), if any.
     nonisolated static func target(of p: ActivityStore.Presence) -> AgentTarget? {
-        let c = (p.client ?? p.name).lowercased()
+        target(client: p.client ?? p.name, agentName: p.agentName)
+    }
+
+    /// Agent target of a client or session name (`claude-code`, `codex`, …), if any.
+    nonisolated static func target(client: String, agentName: String? = nil) -> AgentTarget? {
+        let c = client.lowercased()
         if c.contains("claude-code") || c == "claude code" { return .claudeCode }
         if c.contains("codex") { return .codex }
         if c.contains("antigravity") || c == "agy" { return .antigravity }
         if c.contains("claude-ai") || c.contains("claude desktop") { return .claudeDesktop }
         if c.contains("cursor") { return .cursor }
-        if p.agentName?.lowercased() == "agy" { return .antigravity }
+        if agentName?.lowercased() == "agy" { return .antigravity }
         return nil
     }
 

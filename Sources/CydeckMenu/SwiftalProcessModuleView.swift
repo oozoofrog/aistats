@@ -141,6 +141,8 @@ struct SwiftalProcessModuleView: SwiftalView {
     let panel: SwiftalPanelState
     let controller: SwiftalProcessController
     let terminate: @Sendable (OrphanReport.Row) -> Void
+    /// `L2`: TRACE origin → `Z2 AGT` row of the owning agent.
+    var jumpToAgent: (@Sendable (AgentTarget) -> Void)? = nil
 
     private var screen: ScreenSnapshot { panel.data.screen }
     private var width: Float { panel.contentWidth - 2 * Float(S.cardInset) }
@@ -148,13 +150,29 @@ struct SwiftalProcessModuleView: SwiftalView {
     private var detail: Ink { panel.theme.options.increaseContrast ? .text : .muted }
     private var boundary: Float { Float(panel.theme.boundary) }
 
+    /// Whole module (heading, sort, tabs, body and danger card) in one column; used by fixtures and probes.
     var body: some SwiftalView {
-        L10n.withLocale(panel.language.rawValue) { module(controller.state.value) }
+        L10n.withLocale(panel.language.rawValue) {
+            AnySwiftalView(VStack(alignment: .leading, spacing: Float(S.rowGap)) {
+                pinnedBar(controller.state.value)
+                scrollingBody(controller.state.value)
+            })
+        }
+    }
+
+    /// `Z1` pinned top bar: heading, `SORT [CPU|MEM|DISK]` and the `SCAN | TRACE | ORPHAN` tabs.
+    var pinned: some SwiftalView {
+        L10n.withLocale(panel.language.rawValue) { pinnedBar(controller.state.value) }
+    }
+
+    /// `Z1` local scroll content: the tab body and the ORPHAN danger card.
+    var scrolling: some SwiftalView {
+        L10n.withLocale(panel.language.rawValue) { scrollingBody(controller.state.value) }
     }
 
     // Keep compound view values bounded on Swiftal’s background layout stack.
-    private func module(_ value: SwiftalProcessPanelState) -> AnySwiftalView {
-        return AnySwiftalView(VStack(alignment: .leading, spacing: Float(S.rowGap)) {
+    private func pinnedBar(_ value: SwiftalProcessPanelState) -> AnySwiftalView {
+        AnySwiftalView(VStack(alignment: .leading, spacing: Float(S.rowGap)) {
             HStack(spacing: 4) {
                 line(narrow ? "// PROCESSES" : "// PROCESSES  " + L10n.text("section.processes"),
                      panel.contentWidth - 165, .cyan, bold: true)
@@ -166,18 +184,21 @@ struct SwiftalProcessModuleView: SwiftalView {
                          adjust: { delta in selectMetric(adjacent(value.metric, delta)) }) { selectMetric(metric) }
                 }
             }
-            ChamferCard(cut: 12, fill: Ink.surface.rgba, border: Ink.cyan.rgba, borderWidth: boundary) {
-                VStack(alignment: .leading, spacing: 8) {
-                    ZStack(alignment: .topLeading) {
-                        tabTrack(value)
-                        HStack(spacing: 3) {
-                            ProcessTab.allCases.map { tab in
-                                tabChip(tab, value)
-                            }
-                        }
+            ZStack(alignment: .topLeading) {
+                tabTrack(value)
+                HStack(spacing: 3) {
+                    ProcessTab.allCases.map { tab in
+                        tabChip(tab, value)
                     }
-                    tabContent(value)
-                }.padding(Float(S.cardInset))
+                }
+            }
+        }.frame(width: panel.contentWidth, alignment: .leading))
+    }
+
+    private func scrollingBody(_ value: SwiftalProcessPanelState) -> AnySwiftalView {
+        AnySwiftalView(VStack(alignment: .leading, spacing: Float(S.rowGap)) {
+            ChamferCard(cut: 12, fill: Ink.surface.rgba, border: Ink.cyan.rgba, borderWidth: boundary) {
+                tabContent(value).padding(Float(S.cardInset))
             }
             if let report = screen.orphans, OrphanDangerCard.isShown(report, results: screen.terminations) {
                 revealed(dangerCard(report), progress: panel.transitions.orphanReveal, slide: 10)
@@ -187,7 +208,7 @@ struct SwiftalProcessModuleView: SwiftalView {
 
     // MARK: Transitions
 
-    private var tabWidth: Float { (width - 6) / 3 }
+    private var tabWidth: Float { (panel.contentWidth - 6) / 3 }
 
     /// Track chamfers plus the active yellow chamfer pill. The pill glides between tabs while
     /// `processTabPosition` interpolates, and rests on the selected tab otherwise.
@@ -203,7 +224,7 @@ struct SwiftalProcessModuleView: SwiftalView {
             }
             out.chamferRect(Rect2D(x: f.x + position * (w + 3), y: f.y, width: w, height: 24),
                             cut: 4, fill: Ink.yellow.rgba)
-        }.frame(width: width, height: 24)
+        }.frame(width: panel.contentWidth, height: 24)
     }
 
     private func tabContent(_ value: SwiftalProcessPanelState) -> AnySwiftalView {
@@ -219,7 +240,8 @@ struct SwiftalProcessModuleView: SwiftalView {
         // reveal. Settled, the plane would be exactly identity, so the body returns to the flat scroll content:
         // Swiftal 0.8.0 does not clip a `Surface3D` to its enclosing `ScrollView` viewport.
         guard reveal < 1 else { return content }
-        return AnySwiftalView(Surface3D(id: PanelSpatial.processLayer, transform: PanelSpatial.processTransform(reveal: reveal)) {
+        let transform = PanelSpatial.processTransform(reveal: reveal, panelHeight: Float(panel.size.height))
+        return AnySwiftalView(Surface3D(id: PanelSpatial.processLayer, transform: transform) {
             content
         })
     }
@@ -506,12 +528,38 @@ struct SwiftalProcessModuleView: SwiftalView {
                 .foregroundColor(Ink.cyan.rgba).frame(width: width - 16, alignment: .leading)
             line("UP  " + origin.uptime, width - 16, detail)
             line("ORIGIN  " + origin.origin, width - 16, detail)
+            if let target = origin.agentTarget, let jumpToAgent { agentChip(target, jump: jumpToAgent) }
             OriginMetric.allCases.map { metric in
                 inspectorMetric(node, metric, scale, fault)
             }
         }.padding(8).background(Ink.ground.rgba).chamfer(6, border: ink.rgba, borderWidth: boundary)
             .accessibility(identifier: "process.inspector", label: [L10n.text("tree.selected"), heading, route,
                             origin.uptime, origin.origin].joined(separator: ", "), role: .group))
+    }
+
+    /// `L2` jump chip: only when the owning session maps to a known agent target.
+    private func agentChip(_ target: AgentTarget, jump: @escaping @Sendable (AgentTarget) -> Void) -> AnySwiftalView {
+        let id = "process.originAgent"
+        let focused = panel.focusedID == id
+        let title = "▸ AGENT · " + target.displayName
+        return AnySwiftalView(Canvas { f, out in
+            out.chamferRect(f, cut: 4, fill: Ink.surface.rgba, border: focused ? Ink.focus.rgba : Ink.green.rgba,
+                            borderWidth: focused ? 2 : boundary)
+            let hint = PanelStratum.agents.tag + " " + PanelStratum.agents.shortcut
+            let hintFont = FontSpec(family: "Orbitron-Bold", size: 7.5, tracking: 0.3)
+            let hintWidth = CoreTextMeasurer.shared.measure(hint, font: hintFont).width + 2
+            out.emit(TextRun(text: title, frame: Rect2D(x: f.x + 7, y: f.y + 4, width: f.width - hintWidth - 22, height: 14),
+                             font: FontSpec(size: 11, weight: .bold), color: Ink.green.rgba,
+                             alignment: .leading, lineLimit: 1, truncationMode: .tail))
+            out.fitted(hint, Rect2D(x: f.maxX - hintWidth - 8, y: f.y + 5, width: hintWidth, height: 12),
+                       hintFont, detail.rgba, alignment: .trailing)
+        }
+        .frame(width: width - 16, height: 22)
+        .onTap { jump(target) }
+        .focusable(id: id, action: { jump(target) })
+        .cursor(.pointingHand)
+        .accessibility(identifier: id, label: L10n.text("origin.agentJump", target.displayName),
+                       help: L10n.text("rail.help"), role: .button))
     }
 
     private func inspectorMetric(_ node: ProcessTree.Node, _ metric: OriginMetric, _ scale: ProcessScale,

@@ -254,7 +254,7 @@ extension ProcessModuleTests {
         _ = PanelFonts.shared
         let screen = try PanelFixtures.processScreen()
         func scene(_ edit: (inout SwiftalPanelState) -> Void) -> RenderScene {
-            var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 380, height: 1400))
+            var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 380, height: 1400), stratum: .processes)
             edit(&state)
             return SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(screen)),
                                  viewport: Size2D(width: 380, height: 1400)).buildSceneSync()
@@ -264,7 +264,8 @@ extension ProcessModuleTests {
         }
         let resting = try #require(pills(scene { _ in }).first)
         let sliding = try #require(pills(scene { $0.transitions.processTabPosition = 1.5 }).first)
-        let width = (380 - 2 * Float(S.panelInset) - 2 * Float(S.cardInset) - 6) / 3
+        // The tabs are pinned `Z1` chrome spanning the full content width.
+        let width = (380 - 2 * Float(S.panelInset) - 6) / 3
         #expect(abs((sliding.frame.x - resting.frame.x) - 1.5 * (width + 3)) < 0.01)
         let tabs = scene { _ in }.accessibilityNodes.filter { $0.identifier?.hasPrefix("process.tab.") == true }
         #expect(tabs.count == 3 && tabs.filter(\.isSelected).count == 1)

@@ -40,6 +40,7 @@
 "agent.restart" = "Claude Desktop을 다시 시작하세요";
 "agent.retry" = "다시 확인";
 "agent.sessions" = " · 세션 %@개";
+"agent.traceLabel" = "PROC에서 %@ 프로세스 추적, CPU %@, 세션 %@개";
 "agent.unreadable" = "설정을 읽지 못해 바꾸지 않았습니다";
 "alerts.allow" = "Cydeck 알림을 허용한 뒤 다시 켜세요.";
 "alerts.count" = "%@, 위험 %@개";
@@ -106,6 +107,8 @@
 "fixture.client" = "테스트 클라이언트";
 "fixture.fonts" = "메모리 10% / 88% · 배터리 09%";
 "fixture.process" = "이름이 긴 테스트 프로세스";
+"glance.hint" = "PROC 추적 트리에서 이 프로세스를 엽니다";
+"glance.title" = "상위 3개";
 "gpu.render" = "렌더 %@";
 "gpu.tiler" = "타일러 %@";
 "hud.active" = ", 활동 중";
@@ -127,6 +130,8 @@
 "implant.vacant" = "미연결";
 "implant.vacantBadge" = "--";
 "implant.vendor" = "제조사";
+"inspector.trace" = "▸ 추적 PID %@";
+"inspector.traceLabel" = "%@ 상위 프로세스 %@(PID %@)를 PROC에서 추적";
 "login.approval" = "시스템 설정 › 로그인 항목에서 Cydeck을 허용하세요.";
 "login.disableFailed" = "로그인 시 자동 실행을 끄지 못했습니다. 시스템 설정 › 로그인 항목에서 확인하세요.";
 "login.enableFailed" = "로그인 시 자동 실행을 켜지 못했습니다. 시스템 설정 › 로그인 항목에서 확인하세요.";
@@ -162,6 +167,7 @@
 "metric.total" = "전체 %@";
 "metric.unavailable" = "사용 불가";
 "network.ports" = "활성 포트/연결 %@";
+"origin.agentJump" = "AGT에서 %@ 에이전트 열기";
 "origin.launchd" = "launchd에서 추적 종료";
 "origin.limit" = "상위 프로세스 추적 한도 도달";
 "origin.loading" = "프로세스 계보를 읽는 중…";
@@ -192,6 +198,9 @@
 "process.trace" = "TRACE 출처";
 "process.traceShort" = "TRACE 출처";
 "process.view" = "프로세스 보기";
+"rail.back" = "이전 층으로 돌아가기";
+"rail.help" = "⌘1 SYS · ⌘2 PROC · ⌘3 AGT · ⌃Tab 다음 · ⌘[ 뒤로";
+"rail.warnings" = "경고 %@개";
 "replace.confirm" = "덮어쓰기";
 "replace.current" = "현재 항목: ";
 "replace.fingerprint" = "항목 지문: ";
@@ -245,6 +254,9 @@
 "strain.overload" = "과부하 구역";
 "strain.score" = "시스템 부하 %@ · %@";
 "strain.threshold" = "80 이상은 과부하 구역입니다.";
+"stratum.agents" = "에이전트";
+"stratum.processes" = "프로세스";
+"stratum.system" = "시스템";
 "termination.action" = "종료…";
 "termination.agent" = "에이전트가 실행 중이어서 보내지 않았습니다";
 "termination.ancestor" = "실행 중인 에이전트 아래에 있어 보내지 않았습니다";
@@ -305,4 +317,5 @@
 "unit.percent" = "퍼센트";
 "unit.rate" = "메비바이트/초";
 "warning.disk" = "디스크 여유 10 GiB 미만";
+"warning.jump" = "해당 지표를 선택한 채로 SYS를 엽니다";
 "warning.thermal" = "발열로 성능이 제한되고 있습니다";

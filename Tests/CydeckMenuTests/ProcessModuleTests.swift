@@ -18,7 +18,8 @@ struct ProcessModuleTests {
         screen.tree = tree
         for width: CGFloat in [320, 380] {
             func height(expanded: Bool) -> Float {
-                var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760))
+                var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760),
+                                              stratum: .processes)
                 state.processState.tab = .trace
                 state.processState.expanded = expanded ? ["unknown", "other"] : []
                 let panel = SwiftalMainPanelView(state: state, streams: .init(screen))
@@ -171,9 +172,10 @@ struct ProcessHarness {
     let controller: SwiftalProcessController
 
     init(_ screen: ScreenSnapshot, width: CGFloat = 320, process: SwiftalProcessPanelState = .init(),
-         actions: SwiftalPanelActions = .init(), defaults: UserDefaults? = nil) async throws {
+         actions: SwiftalPanelActions = .init(), defaults: UserDefaults? = nil,
+         stratum: PanelStratum = .processes) async throws {
         let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 600),
-                                      processState: process, pinnedPhase: 0)
+                                      stratum: stratum, processState: process, pinnedPhase: 0)
         controller = SwiftalProcessController(process, defaults: defaults, changed: actions.onProcessChange)
         let root = SwiftalMainPanelView(state: state, actions: actions, streams: .init(screen), processes: controller)
         host = try root.makeHost(context: SwiftalMetalContext.shared())
@@ -195,10 +197,14 @@ struct ProcessHarness {
 
     func tap(_ id: String) async throws {
         let scene = try #require(host.engine.latestScene)
-        let frame = try #require(scene.accessibilityNodes.first { $0.identifier == id }).frame
-        host.setScrollOffsetY(frame.midY - scene.scrollViewport.midY)
+        let node = try #require(scene.accessibilityNodes.first { $0.identifier == id })
+        // Scroll content is centered first; pinned stratum chrome (sort, tabs) never scrolls.
+        if let region = scene.primaryScrollRegion, UInt32(region.groupId) == node.scrollGroup {
+            host.setScrollOffsetY(node.frame.midY - scene.scrollViewport.midY)
+        }
+        let rect = host.engine.viewRect(for: node.frame, group: node.scrollGroup)
         let tap = try #require(host.metalView.onPointerTap)
-        try #require(tap(Point2D(x: frame.midX, y: frame.midY - host.scrollOffsetY)))
+        try #require(tap(Point2D(x: rect.midX, y: rect.midY)))
         await host.engine.waitUntilIdle()
     }
 

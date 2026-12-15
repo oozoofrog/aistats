@@ -182,6 +182,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         standaloneMode = .hoverExpanded(restHUDFrame: restHUDFrame, initialOrigin: panelFrame.origin, corner: corner)
 
         let reduceMotion = theme.options.reduceMotion
+        // HUD hover always lands on `Z0 SYS` at its top (CFG closed), so the morph meets live Z0 nodes 1:1.
+        windowHost.prepareForHUDExpand()
         if !reduceMotion { windowHost.setHideSharedElements(true) }
         windowHost.open(on: screen, suppressCRTTransition: true)
         if window.isMiniaturized { window.deminiaturize(nil) }
@@ -290,6 +292,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         morphGeneration &+= 1
         let generation = morphGeneration
         window.hasShadow = false
+        // From `Z1`, `Z2` or CFG: a crisp 0.12 s Z-return to `Z0` first (snapped under Reduce Motion), so the
+        // collapse extracts fresh Z0 morph targets.
+        windowHost.returnToSystemStratum { [weak self, weak window] in
+            guard let self, let window, self.morphGeneration == generation, case .collapsing = self.standaloneMode else { return }
+            self.morphPanelToHUD(window, restHUDFrame: restHUDFrame, corner: corner, requireExit: requireExit,
+                                 generation: generation)
+        }
+    }
+
+    private func morphPanelToHUD(_ window: NSWindow, restHUDFrame: CGRect, corner: OverlayCorner, requireExit: Bool,
+                                 generation: UInt64) {
         let reduceMotion = theme.options.reduceMotion
         if !reduceMotion && window.isVisible {
             let targetHUDFrame = overlayHost.panel.frame.isEmpty ? restHUDFrame : overlayHost.panel.frame
@@ -768,7 +781,7 @@ private enum PanelBenchmark {
         var sample = try PanelFixtures.cyberpsychosisScreen()
         let streams = SwiftalPanelChartStreams(sample)
         let state = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: S.panelWidth, height: S.panelHeight),
-                                      showMenuBarOptions: true)
+                                      showSettingsSheet: true)
         let root = SwiftalMainPanelView(state: state, streams: streams)
         let host = try root.makeHost(context: SwiftalMetalContext.shared())
         host.engine.setViewport(host.engine.viewport, scale: 2)

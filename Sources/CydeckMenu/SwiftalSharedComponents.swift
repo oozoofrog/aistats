@@ -349,8 +349,10 @@ extension ImplantSlotID {
         L10n.text("implant." + rawValue)
     }
 
-    /// Paired internal metric occupying the exact same physical slot container in Concept B (0pt layout shift).
-    var pairedMetric: MetricID {
+    /// The internal metric slot whose card container this implant reuses in Concept B (0 pt layout shift).
+    /// Layout only: an implant and the metric sharing its container are unrelated (a dock is not a CPU), so no
+    /// causal jump, culprit or inspector line may ever be derived from this mapping.
+    var slotContainer: MetricID {
         switch self {
         case .dock: return .cpu
         case .optics: return .gpu
@@ -361,6 +363,10 @@ extension ImplantSlotID {
         }
     }
 
+    /// Compatibility alias of `slotContainer` (layout container, not a semantic pairing).
+    var pairedMetric: MetricID { slotContainer }
+
+    /// The implant whose card shares `id`'s slot container (layout only, see `slotContainer`).
     static func forMetric(_ id: MetricID) -> ImplantSlotID {
         switch id {
         case .cpu: return .dock

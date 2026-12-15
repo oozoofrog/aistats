@@ -85,18 +85,27 @@ struct LocalizationTests {
         try L10n.withLocale("en") {
             var screen = try PanelFixtures.screen()
             screen.sample?.battery = nil
-            let data = PanelData(screen)
-            let state = SwiftalPanelState(data: data, size: CGSize(width: width, height: S.panelHeight),
-                                          showMenuBarOptions: true, pinnedPhase: 0)
-            let root = SwiftalMainPanelView(state: state, streams: .init(screen))
-            let result = try SwiftalSnapshot.render(root: root, viewport: .init(width: Float(width), height: Float(S.panelHeight)))
-            let image = result.image
-            for run in result.scene.textRuns {
-                expectEnglish(run.text)
-                #expect(run.frame.x >= 0 && run.frame.maxX <= Float(width), "\(run.text)")
+            // Every body the panel can mount: the three strata (Z1 with its process fixtures) and the CFG sheet.
+            var process = try PanelFixtures.processScreen()
+            process.menuBarOptions.metrics = MenuBarMetric.allCases
+            process.overlayOptions.isEnabled = true
+            let bodies: [(PanelStratum, Bool)] = PanelStratum.allCases.map { ($0, false) } + [(.system, true)]
+            for (stratum, sheet) in bodies {
+                var state = SwiftalPanelState(data: PanelData(stratum == .system && !sheet ? screen : process),
+                                              size: CGSize(width: width, height: S.panelHeight),
+                                              stratum: stratum, showSettingsSheet: sheet, pinnedPhase: 0)
+                state.processState.tab = .trace
+                state.processState.reveal(4821, token: process.tree?.nodes[4821]?.startToken, in: process.tree)
+                let root = SwiftalMainPanelView(state: state, streams: .init(state.data.screen))
+                let result = try SwiftalSnapshot.render(root: root, viewport: .init(width: Float(width), height: Float(S.panelHeight)))
+                let image = result.image
+                for run in result.scene.textRuns {
+                    expectEnglish(run.text)
+                    #expect(run.frame.x >= 0 && run.frame.maxX <= Float(width), "\(run.text) in \(stratum) sheet \(sheet)")
+                }
+                #expect(image.width == Int(width * 2))
+                #expect(image.height == Int(S.panelHeight * 2))
             }
-            #expect(image.width == Int(width * 2))
-            #expect(image.height == Int(S.panelHeight * 2))
 
             for style in OverlayStyle.allCases {
                 screen.overlayOptions.style = style
@@ -127,23 +136,30 @@ extension LocalizationTests {
             screen.overlayOptions.isEnabled = true
             screen.overlayUnlocked = true
             screen.launchAtLogin.offerSettings = true
-            let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760),
-                                          showMenuBarOptions: true, pinnedPhase: 0)
-            let root = SwiftalMainPanelView(state: state, streams: .init(screen))
-            let scene = SwiftalEngine(root: root, viewport: .init(width: Float(width), height: 760)).buildSceneSync()
-            let nodes = scene.accessibilityNodes.filter {
-                $0.focusID?.hasPrefix("cydeck.") == true || $0.focusID?.hasPrefix("agent.action.") == true
+            // Settings controls live on the CFG sheet and agent actions on `Z2 AGT`; each is checked where it mounts.
+            func scene(_ stratum: PanelStratum, sheet: Bool) -> RenderScene {
+                let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 760),
+                                              stratum: stratum, showSettingsSheet: sheet, pinnedPhase: 0)
+                let root = SwiftalMainPanelView(state: state, streams: .init(screen))
+                return SwiftalEngine(root: root, viewport: .init(width: Float(width), height: 760)).buildSceneSync()
             }
+            let sheet = scene(.system, sheet: true), agents = scene(.agents, sheet: false)
+            let all = [(sheet, "cydeck."), (agents, "agent.action.")].map { scene, prefix in
+                (scene, scene.accessibilityNodes.filter { $0.focusID?.hasPrefix(prefix) == true })
+            }
+            let nodes = all.flatMap(\.1)
             #expect(nodes.contains { $0.label == L10n.text("settings.login") })
             #expect(nodes.contains { $0.label == L10n.text("login.settings") })
             #expect(nodes.contains { $0.label == L10n.text("hud.lock") })
-            #expect(scene.textRuns.contains { $0.text == (language == "ko" ? "미니멀" : "Minimal") })
-            for node in nodes {
-                #expect(node.frame.x >= 0 && node.frame.maxX <= Float(width))
-                let run = try #require(scene.textRuns.first { $0.frame.midY == node.frame.midY && $0.frame.x >= node.frame.x
-                    && $0.frame.maxX <= node.frame.maxX })
-                let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font)
-                #expect(measured.width <= run.frame.width + 1, "\(run.text) at \(width)")
+            #expect(sheet.textRuns.contains { $0.text == (language == "ko" ? "미니멀" : "Minimal") })
+            for (scene, nodes) in all {
+                for node in nodes {
+                    #expect(node.frame.x >= 0 && node.frame.maxX <= Float(width))
+                    let run = try #require(scene.textRuns.first { $0.frame.midY == node.frame.midY && $0.frame.x >= node.frame.x
+                        && $0.frame.maxX <= node.frame.maxX })
+                    let measured = CoreTextMeasurer.shared.measure(run.text, font: run.font)
+                    #expect(measured.width <= run.frame.width + 1, "\(run.text) at \(width)")
+                }
             }
         }
     }

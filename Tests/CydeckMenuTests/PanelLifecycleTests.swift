@@ -388,6 +388,13 @@ struct PanelLifecycleTests {
             view.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "metric.gpu" && $0.isSelected } == true
         }
         try await waitUntil { selected(old) }
+        // Scroll memory is per stratum: scroll `Z1 PROC` (the TRACE tree overflows), keep `Z0` at its top.
+        let token = try #require(source.value.tree?.nodes[4821]?.startToken)
+        panel.traceProcess(4821, token: token, metric: nil)
+        try await waitUntil { old.engine.latestScene?.scrollRegions.first?.id == PanelStratum.processes.scrollRegion }
+        // L1 focuses the revealed TRACE row (which may scroll); scroll only after that settles.
+        try await waitUntil { old.focusedID?.hasPrefix("process.tree.") == true }
+        try #require(old.scrollOverflow > 80)
         old.setScrollOffsetY(80)
         let offset = old.scrollOffsetY
         try #require(offset > 0)
@@ -399,11 +406,20 @@ struct PanelLifecycleTests {
         #expect(panel.swiftalHostView == nil && panel.appliedData == nil && old.superview == nil)
         let current = try open()
         try await waitForPurge(old)
-        try await waitUntil { selected(current) && current.scrollOffsetY == offset }
+        try await waitUntil { panel.stratum == .processes && current.scrollOffsetY == offset }
         #expect(current !== old && panel.swiftalHostView === current && panel.isExposed)
+        // Back on Z0 the selection survived and Z1's offset never leaked onto it.
+        panel.selectStratum(.system)
+        try await waitUntil { selected(current) }
+        #expect(current.scrollOffsetY == 0)
+        #expect(panel.scrollOffset(for: .processes) == offset)
     }
 
     @Test func hundredCyclesReturnSharedResourcesToBaseline() async throws {
+        try await SharedGPUBaseline.exclusive { try await hundredCycles() }
+    }
+
+    private func hundredCycles() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let sample = try #require(PanelFixtures.screen().sample)

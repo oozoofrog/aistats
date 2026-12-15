@@ -123,6 +123,9 @@ struct Theme: Equatable {
         static let xxl: CGFloat = 20
         static let displayMargin: CGFloat = 24
         static let panelInset = xl
+        /// Fixed header: the 42 pt `CYDECK` slab, a 4 pt gap and the 22 pt Z-depth rail.
+        static let headerHeight: CGFloat = 68
+        static let railHeight: CGFloat = 22
         static let sectionGap = lg
         static let cardInset = lg
         static let rowGap = sm
@@ -243,6 +246,10 @@ struct Theme: Equatable {
         static let traceReveal = 0.20
         static let orphanReveal = 0.24
         static let settingsReveal = 0.22
+        /// Causal Z-strata: the incoming stratum (or CFG sheet) rises from `z = -22` (quintic in-out).
+        static let stratum = 0.24
+        /// Crisp return to `Z0 SYS` before a Panel → HUD collapse extracts its morph targets.
+        static let zReturn = 0.12
         static let starFlash = 0.24
         static let hudFrame = 0.24
         static let tierScramble = 0.28

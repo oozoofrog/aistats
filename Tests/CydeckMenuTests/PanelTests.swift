@@ -387,7 +387,7 @@ func toolLabelsMatchBaseline(input: (tool: String, detail: String?, label: Strin
         perform: { action, _ in actions.update { $0.append(action) } },
         confirm: { target in confirmations.update { $0.append(target) } },
         refreshRegistrations: { retries.value += 1 })
-    let panel = try await ProcessHarness(screen, actions: callbacks)
+    let panel = try await ProcessHarness(screen, actions: callbacks, stratum: .agents)
     for target in AgentTarget.allCases {
         let key = PanelFocus.row(target).id
         panel.host.setFocus(id: key)
@@ -404,7 +404,7 @@ func toolLabelsMatchBaseline(input: (tool: String, detail: String?, label: Strin
     screen.registrations[.codex]?.operation = "Checking"
     screen.registrations[.cursor]?.state = nil
     screen.recentCalls = Array(repeating: screen.recentCalls[0], count: 12)
-    let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: 600))
+    let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: 600), stratum: .agents)
     let root = SwiftalMainPanelView(state: state, streams: .init(screen))
     let scene = SwiftalEngine(root: root, viewport: .init(width: 320, height: 600)).buildSceneSync()
     let ids = scene.accessibilityNodes.compactMap(\.identifier)
@@ -428,7 +428,7 @@ func toolLabelsMatchBaseline(input: (tool: String, detail: String?, label: Strin
                                           toggleOverlayMoveMode: { move.value = true }, setCRT: { crt.value = $0 },
                                           setSound: { sound.value = $0 })
         let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 600),
-                                      showMenuBarOptions: true, pinnedPhase: 0)
+                                      showSettingsSheet: true, pinnedPhase: 0)
         let panel = SwiftalMainPanelView(state: state, actions: actions, streams: .init(screen))
         let host = try panel.makeHost(context: SwiftalMetalContext.shared())
         await host.engine.waitUntilIdle()

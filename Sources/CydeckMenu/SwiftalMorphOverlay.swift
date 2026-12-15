@@ -16,9 +16,12 @@ struct MorphTargets: Equatable, Sendable {
         let size = Size2D(width: Float(panelSize.width), height: Float(panelSize.height))
         let inset = Float(S.panelInset)
         let contentWidth = max(120, size.width - 2 * inset)
-        let fallbackHeader = Rect2D(x: inset, y: inset, width: contentWidth, height: 66)
+        let headerHeight = Float(S.headerHeight)
+        let fallbackHeader = Rect2D(x: inset, y: inset, width: contentWidth, height: headerHeight)
         let columns = MacAnatomyLayout.columns(for: CGFloat(contentWidth))
-        let stageTop = inset + 66 + Float(S.sectionGap) + Float(S.xs) + 24 + Float(S.rowGap)
+        // `Z0 SYS` at rest with zero scroll: header (CYDECK slab + Z-depth rail), the stratum scroll's top inset,
+        // then the INTERNAL ↔ IMPLANTS mode bar.
+        let stageTop = inset + headerHeight + Float(S.sectionGap) + Float(S.xs) + 24 + Float(S.rowGap)
         let stageH = Float(MacAnatomyLayout.stageHeight)
         let fallbackGauge = Rect2D(x: inset, y: stageTop, width: Float(columns.gauge), height: stageH)
 
@@ -41,7 +44,7 @@ struct MorphTargets: Equatable, Sendable {
                 } else if ident.hasPrefix("implant.") {
                     let raw = String(ident.dropFirst("implant.".count))
                     if let slot = ImplantSlotID(rawValue: raw) {
-                        metrics[slot.pairedMetric] = node.frame
+                        metrics[slot.slotContainer] = node.frame
                     }
                 }
             }
