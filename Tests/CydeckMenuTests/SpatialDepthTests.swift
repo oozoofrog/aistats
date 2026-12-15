@@ -226,13 +226,16 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let model = AppModel(directory: directory)
         let panel = PanelHost(id: "parallax", model: model, theme: Theme(), confirm: { _, _ in })
-        // Warnings give `Z0 SYS` scroll room (it fits a 760 pt panel without them).
         let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen(warning: true))
         panel.open(on: nil)
         panel.crt.snapOpen()
         panel.attachExposedContent(from: source.eraseToAnyPublisher())
         defer { panel.close() }
         let host = try #require(panel.swiftalHostView)
+        // `Z0 SYS` fits a 760 pt panel even with warnings (no banner); a short 640 pt panel (a small display)
+        // gives it scroll room.
+        panel.resize(to: CGSize(width: S.panelWidth, height: 640))
+        host.frame.size = panel.size
         await host.engine.waitUntilIdle()
         let scene = try #require(host.engine.latestScene)
         try #require(scene.scrollOverflow >= 40)
@@ -343,7 +346,7 @@ import Testing
 
     // MARK: Single HUD ↔ Panel bezel
 
-    private func morphState(bloom: Float) throws -> SwiftalMorphState {
+    private func morphState() throws -> SwiftalMorphState {
         let screen = try PanelFixtures.screen()
         let panelData = PanelData(screen)
         let panelSize = CGSize(width: S.panelWidth, height: S.panelHeight)
@@ -353,12 +356,11 @@ import Testing
                                                                                             height: Float(panelSize.height))).buildSceneSync(),
                                            panelSize: panelSize)
         let hud = OverlayPresentation(screen: screen, agentActiveRecently: false, options: .init())
-        let size = hud.estimatedSize(unlocked: false)
-        let hudRect = Rect2D(x: Float(panelSize.width - size.width * CGFloat(bloom)) - 4,
-                             y: Float(panelSize.height - size.height * CGFloat(bloom)) - 4,
-                             width: Float(size.width) * bloom, height: Float(size.height) * bloom)
+        let size = hud.estimatedSize()
+        let hudRect = Rect2D(x: Float(panelSize.width - size.width) - 4, y: Float(panelSize.height - size.height) - 4,
+                             width: Float(size.width), height: Float(size.height))
         return SwiftalMorphState(hud: hud, panel: panelData, theme: Theme(), corner: .bottomRight, hudRectInPanel: hudRect,
-                                 targets: targets, fanRotors: [], progress: 0, handoffBloomScale: bloom)
+                                 targets: targets, fanRotors: [], progress: 0)
     }
 
     private static func brackets(_ style: SwiftalBezelFrame.Style) -> [RenderPrimitive] {
@@ -373,14 +375,13 @@ import Testing
         }
     }
 
-    @Test func bezelEndpointsAreTheBloomedHUDAndTheRestingPanel() throws {
-        let morph = try morphState(bloom: 1.07)
-        let hud = SwiftalBezelFrame.hud(rect: morph.hudRectInPanel, presentation: morph.hud, theme: morph.theme,
-                                        bloomScale: 1.07)
+    @Test func bezelEndpointsAreTheRestingHUDAndTheRestingPanel() throws {
+        let morph = try morphState()
+        let hud = SwiftalBezelFrame.hud(rect: morph.hudRectInPanel, presentation: morph.hud, theme: morph.theme)
         let panel = SwiftalBezelFrame.panel(rect: morph.panelBounds, strain: morph.panel.strain, theme: morph.theme)
         #expect(morph.bezel(at: 0) == hud && morph.bezel(at: 1) == panel)
-        #expect(abs(hud.cornerRadius - Float(morph.hud.style.cornerRadius) * 1.07) < 1e-4)
-        #expect(hud.bracketInset == 7.5 * 1.07 && hud.bracketArm == 5 * 1.07)
+        #expect(hud.cornerRadius == Float(morph.hud.style.cornerRadius))
+        #expect(hud.bracketInset == 7.5 && hud.bracketArm == 5)
         #expect(panel.cornerRadius == 12 && panel.bracketInset == 9 && panel.bracketArm == 7 && panel.fill == Ink.ground.rgba)
         var lastRadius = hud.cornerRadius
         for t in Self.samples {
@@ -393,7 +394,7 @@ import Testing
             let layers = morph.fillLayers(at: t)
             #expect(abs(1 - (1 - layers.backdrop) * (1 - layers.veil) - style.fill.a) < 1e-4, "t=\(t)")
         }
-        // The morph draws exactly the bloomed HUD rim and brackets at t = 0 and the panel's at t = 1.
+        // The morph draws exactly the resting HUD rim and brackets at t = 0 and the panel's at t = 1.
         for (t, style) in [(Float(0), hud), (1, panel)] {
             var state = morph
             state.progress = t
@@ -410,21 +411,18 @@ import Testing
         for style in OverlayStyle.allCases {
             var screen = try PanelFixtures.screen()
             screen.overlayOptions.style = style
-            for unlocked in [false, true] {
-                let p = OverlayPresentation(screen: screen, agentActiveRecently: true, options: .init())
-                let state = SwiftalOverlayState(presentation: p, theme: Theme(), unlocked: unlocked)
-                let scene = SwiftalEngine(root: SwiftalOverlayHUDView(state: state) {}, viewport: state.viewport).buildSceneSync()
-                let backdrop = try #require(scene.primitives.first { $0.kind == .roundedRect && $0.borderWidth > 0 })
-                let expected = SwiftalBezelFrame.hud(rect: backdrop.frame, presentation: p, theme: Theme(), unlocked: unlocked)
-                #expect(backdrop.fill == expected.fill && backdrop.borderColor == expected.rim)
-                #expect(backdrop.cornerRadius == expected.cornerRadius && backdrop.borderWidth == expected.borderWidth)
-                #expect(Self.contains(scene.primitives, Self.brackets(expected)), "\(style) \(unlocked)")
-            }
+            let p = OverlayPresentation(screen: screen, agentActiveRecently: true, options: .init())
+            let state = SwiftalOverlayState(presentation: p, theme: Theme())
+            let scene = SwiftalEngine(root: SwiftalOverlayHUDView(state: state) {}, viewport: state.viewport).buildSceneSync()
+            let backdrop = try #require(scene.primitives.first { $0.kind == .roundedRect && $0.borderWidth > 0 })
+            let expected = SwiftalBezelFrame.hud(rect: backdrop.frame, presentation: p, theme: Theme())
+            #expect(backdrop.fill == expected.fill && backdrop.borderColor == expected.rim)
+            #expect(backdrop.cornerRadius == expected.cornerRadius && backdrop.borderWidth == expected.borderWidth)
+            #expect(Self.contains(scene.primitives, Self.brackets(expected)), "\(style)")
         }
         // Rim colour rules shared by both surfaces.
         #expect(SwiftalBezelFrame.rimColor(worstFault: .critical, options: .init()) == ColorRGBA(r: 1, g: 0.19, b: 0.32))
         #expect(SwiftalBezelFrame.rimColor(worstFault: .warning, options: .init()) == Ink.amber.rgba)
-        #expect(SwiftalBezelFrame.rimColor(worstFault: .critical, unlocked: true, options: .init()) == Ink.yellow.rgba)
         #expect(SwiftalBezelFrame.rimColor(worstFault: .none, agentActive: true, options: .init()) == Ink.cyan.rgba)
         #expect(SwiftalBezelFrame.rimColor(worstFault: .none, options: .init()) == Ink.cyan.rgba.opacity(0.35))
         #expect(SwiftalBezelFrame.rimColor(worstFault: .critical, options: .init(increaseContrast: true)) == Ink.focus.rgba)

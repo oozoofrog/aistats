@@ -113,9 +113,8 @@
 "gpu.tiler" = "타일러 %@";
 "hud.active" = ", 활동 중";
 "hud.agents" = "에이전트 %@개";
+"hud.help" = "클릭하면 패널이 열리고, 드래그하면 이동합니다";
 "hud.label" = "Cydeck 오버레이 HUD";
-"hud.lock" = "고정";
-"hud.openPanel" = "패널 열기";
 "hud.strip" = "스트립";
 "implant.audio" = "오디오";
 "implant.bus" = "버스";
@@ -130,6 +129,7 @@
 "implant.vacant" = "미연결";
 "implant.vacantBadge" = "--";
 "implant.vendor" = "제조사";
+"inspector.nominal" = "활성 하드웨어 경고 없음";
 "inspector.trace" = "▸ 추적 PID %@";
 "inspector.traceLabel" = "%@ 상위 프로세스 %@(PID %@)를 PROC에서 추적";
 "login.approval" = "시스템 설정 › 로그인 항목에서 Cydeck을 허용하세요.";
@@ -149,7 +149,6 @@
 "menu.chip" = "칩 아이콘";
 "menu.help" = "Cydeck 팝오버를 열거나 닫습니다.";
 "menu.items" = "표시 항목";
-"menu.move" = "오버레이 위치 이동";
 "menu.open" = "Cydeck 열기";
 "menu.popover" = "Cydeck 팝오버";
 "metric.battery" = "배터리";
@@ -224,7 +223,6 @@
 "settings.hud" = "오버레이 HUD";
 "settings.login" = "로그인 시 자동 실행";
 "settings.menu" = "메뉴 막대";
-"settings.move" = "위치 이동";
 "settings.sound" = "사운드 효과";
 "settings.soundOff" = ", 사운드 꺼짐";
 "settings.soundOn" = ", 사운드 켜짐";
@@ -317,5 +315,11 @@
 "unit.percent" = "퍼센트";
 "unit.rate" = "메비바이트/초";
 "warning.disk" = "디스크 여유 10 GiB 미만";
-"warning.jump" = "해당 지표를 선택한 채로 SYS를 엽니다";
 "warning.thermal" = "발열로 성능이 제한되고 있습니다";
+"settings.ice" = "ICE 완충";
+"settings.iceHelp" = "과부하 시각 효과를 얼마나 그대로 보여 줄지 정합니다. 측정값은 바뀌지 않습니다.";
+"ice.seal" = "차단";
+"ice.damp" = "완충";
+"ice.standard" = "표준";
+"ice.raw" = "직결";
+"rail.strain" = "부하 %@";

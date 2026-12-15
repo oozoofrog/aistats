@@ -59,7 +59,7 @@ struct LocalizationTests {
                 let hud = OverlayPresentation(screen: screen, agentActiveRecently: true, options: .init())
                 let status = StatusPresentation(sample: screen.sample, options: .init(metrics: MenuBarMetric.allCases),
                     glyphs: .init(activity: true, warning: true), agentCount: screen.agents.count)
-                var labels = [panel.strain.helpText, panel.strain.accessibilityLabel, hud.telemetry, hud.lockTitle,
+                var labels = [panel.strain.helpText, panel.strain.accessibilityLabel, hud.telemetry, L10n.text("hud.help"),
                               status.title, status.tooltip, status.accessibilityLabel]
                 labels += panel.warnings.map(\.text) + panel.processRows.map(\.accessibilityLabel)
                 labels += panel.processRows.compactMap(\.faultText) + hud.cells.map(\.spoken)
@@ -110,13 +110,15 @@ struct LocalizationTests {
             for style in OverlayStyle.allCases {
                 screen.overlayOptions.style = style
                 let presentation = OverlayPresentation(screen: screen, agentActiveRecently: true, options: .init())
-                let state = SwiftalOverlayState(presentation: presentation, theme: Theme(), unlocked: true, availableWidth: width)
+                let state = SwiftalOverlayState(presentation: presentation, theme: Theme(), availableWidth: width)
                 let viewport = state.viewport
                 let result = try SwiftalSnapshot.render(root: SwiftalOverlayHUDView(state: state), viewport: viewport)
                 #expect(result.image.width == Int(width * 2))
                 let runs = result.scene.textRuns
-                let lock = try #require(runs.first { $0.text == "Lock" })
-                #expect(lock.frame.width <= 40 && lock.frame.height <= 26)
+                // Always-draggable HUD: no Lock button and no grip dots.
+                #expect(!runs.contains { $0.text == "Lock" || $0.text.contains("⠿") })
+                let button = try #require(result.scene.accessibilityNodes.first { $0.identifier == "cydeck.overlay" })
+                #expect(button.role == .button && button.help == L10n.text("hud.help"))
                 for run in runs {
                     expectEnglish(run.text)
                     #expect(run.frame.x >= 0 && run.frame.maxX <= viewport.width, "\(run.text)")
@@ -134,7 +136,6 @@ extension LocalizationTests {
             var screen = try PanelFixtures.screen()
             screen.menuBarOptions.metrics = MenuBarMetric.allCases
             screen.overlayOptions.isEnabled = true
-            screen.overlayUnlocked = true
             screen.launchAtLogin.offerSettings = true
             // Settings controls live on the CFG sheet and agent actions on `Z2 AGT`; each is checked where it mounts.
             func scene(_ stratum: PanelStratum, sheet: Bool) -> RenderScene {
@@ -150,7 +151,8 @@ extension LocalizationTests {
             let nodes = all.flatMap(\.1)
             #expect(nodes.contains { $0.label == L10n.text("settings.login") })
             #expect(nodes.contains { $0.label == L10n.text("login.settings") })
-            #expect(nodes.contains { $0.label == L10n.text("hud.lock") })
+            #expect(nodes.contains { $0.label == L10n.text("settings.hud") })
+            #expect(!nodes.contains { $0.focusID == "cydeck.overlayMove" })
             #expect(sheet.textRuns.contains { $0.text == (language == "ko" ? "미니멀" : "Minimal") })
             for (scene, nodes) in all {
                 for node in nodes {

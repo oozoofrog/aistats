@@ -11,6 +11,9 @@ import class Swiftal.SwiftalHostView
 import class Swiftal.SwiftalEngine
 import class Swiftal.SwiftalMetalContext
 import class Swiftal.Signal
+import struct Swiftal.Size2D
+import struct Swiftal.Rect2D
+import struct Swiftal.ColorRGBA
 
 enum PanelFixtures {
     static func screen(warning: Bool = false, formFactor: MacFormFactor = .macMini,
@@ -359,6 +362,83 @@ enum PanelFixtures {
         }
     }
 
+    /// Desktop-like backdrop for the unified deck snapshots, so the transparent deck window edge stays visible.
+    static let deckBackdrop = ColorRGBA(r: 0.10, g: 0.11, b: 0.14, a: 1)
+
+    /// One deck view at fixed expansions (`--render-unified DIR`): the compact HUD (X-Ray, Minimal), two flight
+    /// frames and the settled panel on `Z0` (Overload) and `Z1 PROC`, all without warning banners. 2× Retina.
+    @MainActor
+    static func renderUnifiedSnapshots(to directory: URL) throws {
+        _ = PanelFonts.shared
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var overload = try cyberpsychosisScreen()
+        overload.revision = 6
+        overload.overlayOptions = OverlayHUDOptions(isEnabled: true, style: .xray)
+        var minimal = overload
+        minimal.overlayOptions.style = .strip
+        var proc = try processScreen()
+        proc.sample?.thermalState = "critical"
+        proc.sample?.memory.pressure = "warning"
+        let size = CGSize(width: S.panelWidth, height: S.panelHeight)
+        let panelViewport = Size2D(width: Float(size.width), height: Float(size.height))
+
+        func write(_ image: CGImage, _ name: String) throws {
+            guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let file = directory.appendingPathComponent(name)
+            try png.write(to: file, options: .atomic)
+            print(file.path)
+        }
+        func hudState(_ screen: ScreenSnapshot) -> SwiftalOverlayState {
+            let presentation = OverlayPresentation(screen: screen, agentActiveRecently: true, options: .init())
+            return SwiftalOverlayState(presentation: presentation, theme: Theme(), sparkPhaseOverride: presentation.sparkPhase)
+        }
+        func panelState(_ screen: ScreenSnapshot, stratum: PanelStratum = .system) -> SwiftalPanelState {
+            var state = SwiftalPanelState(data: PanelData(screen), size: size)
+            state.standalone = true
+            state.bezelless = true
+            state.stratum = stratum
+            return state
+        }
+        func panelView(_ state: SwiftalPanelState, streams: SwiftalPanelChartStreams) -> SwiftalMainPanelView {
+            var actions = SwiftalPanelActions()
+            actions.onClose = {}
+            return SwiftalMainPanelView(state: state, actions: actions, streams: streams)
+        }
+        func render(_ layer: SwiftalDeckLayer, panel: SwiftalMainPanelView?, viewport: Size2D,
+                    streams: SwiftalPanelChartStreams?) throws -> CGImage {
+            try SwiftalSnapshot.render(root: SwiftalDeckView(layer: layer, panel: panel), viewport: viewport, scale: 2,
+                                       clearColor: deckBackdrop, streams: streams.map { [$0.cpu, $0.gpu] } ?? []).image
+        }
+
+        for (screen, name) in [(overload, "01_hud_xray_rest.png"), (minimal, "02_hud_minimal_rest.png")] {
+            let hud = hudState(screen)
+            try write(render(SwiftalDeckLayer(expansion: 0, hud: hud), panel: nil, viewport: hud.viewport, streams: nil), name)
+        }
+
+        let streams = SwiftalPanelChartStreams(overload)
+        let z0 = panelState(overload)
+        let targets = MorphTargets.extract(from: SwiftalEngine(root: panelView(z0, streams: streams), viewport: panelViewport)
+            .buildSceneSync(), panelSize: size)
+        let hud = hudState(overload)
+        let hudSize = hud.presentation.estimatedSize()
+        let hudRect = Rect2D(x: Float(size.width - hudSize.width), y: Float(size.height - hudSize.height),
+                             width: Float(hudSize.width), height: Float(hudSize.height))
+        var flying = z0
+        flying.hideSharedElements = true
+        for (expansion, name) in [(Float(0.35), "03_morph_035.png"), (0.75, "04_morph_075.png")] {
+            let layer = SwiftalDeckLayer(expansion: expansion, hud: hud, hudRectInPanel: hudRect, corner: .bottomRight,
+                                         targets: targets)
+            try write(render(layer, panel: panelView(flying, streams: streams), viewport: panelViewport, streams: streams), name)
+        }
+        try write(render(SwiftalDeckLayer(), panel: panelView(z0, streams: streams), viewport: panelViewport,
+                         streams: streams), "05_panel_z0_overload_no_banner.png")
+        let procStreams = SwiftalPanelChartStreams(proc)
+        try write(render(SwiftalDeckLayer(), panel: panelView(panelState(proc, stratum: .processes), streams: procStreams),
+                         viewport: panelViewport, streams: procStreams), "06_panel_z1_proc_no_banner.png")
+    }
+
     static func renderPanel(_ state: SwiftalPanelState, phase: CRTPhase = .on, effect: CRTScreenEffect = .off,
                             offset: Float = 0, animationClock: Double = 0, scale: Float = 2,
                             transition: CRTTransition? = nil) throws -> CGImage {
@@ -400,11 +480,11 @@ enum PanelFixtures {
         let dark = Ink.ground.color
 
         func row(_ title: String, _ screen: ScreenSnapshot, background: Color = Ink.surface.color,
-                 active: Bool = false, unlocked: Bool = false, width: CGFloat? = nil, options: DisplayOptions = .init()) throws -> AnyView {
+                 active: Bool = false, width: CGFloat? = nil, options: DisplayOptions = .init()) throws -> AnyView {
             let presentation = OverlayPresentation(screen: screen, agentActiveRecently: active, options: options)
             let image: CGImage?
             if swiftal {
-                let state = SwiftalOverlayState(presentation: presentation, theme: Theme(options: options), unlocked: unlocked, availableWidth: width,
+                let state = SwiftalOverlayState(presentation: presentation, theme: Theme(options: options), availableWidth: width,
                                                 sparkPhaseOverride: presentation.sparkPhase)
                 image = try SwiftalSnapshot.render(root: SwiftalOverlayHUDView(state: state),
                                                    viewport: state.viewport, clearColor: .clear,
@@ -422,8 +502,7 @@ enum PanelFixtures {
                 if let image {
                     Image(decorative: image, scale: 2)
                 } else {
-                    OverlayHUDView(presentation: presentation, theme: Theme(options: options),
-                                   isUnlocked: unlocked, fixtureBackdrop: true, onLock: {})
+                    OverlayHUDView(presentation: presentation, theme: Theme(options: options), fixtureBackdrop: true)
                 }
             }
             .padding(.horizontal, 24)
@@ -443,12 +522,11 @@ enum PanelFixtures {
             row("X-RAY / AGENT + ANE", agents, active: true),
             row("X-RAY / WARNING + SWAP", warning, background: dark),
             row("X-RAY / OVERDRIVE", overload),
-            row("X-RAY / MOVE MODE", agents, background: dark, unlocked: true),
             row("X-RAY / HIGH CONTRAST", accessible, background: light,
                 options: .init(reduceMotion: true, increaseContrast: true, reduceTransparency: true)),
             row("STRIP / COMPACT", strip, background: dark),
-            row("STRIP / MOVE", hotStrip, unlocked: true),
-            row("STRIP / 320 PT", hotStrip, unlocked: true, width: 320)
+            row("STRIP / HOT", hotStrip),
+            row("STRIP / 320 PT", hotStrip, width: 320)
         ]
         let sheet = VStack(spacing: 0) {
             ForEach(rows.indices, id: \.self) { rows[$0] }
@@ -828,7 +906,7 @@ extension PanelFixtures {
             sample.revision = UInt64(i)
             sample.overlayOptions.style = (i / 4).isMultiple(of: 2) ? .xray : .strip
             let p = OverlayPresentation(screen: sample, agentActiveRecently: i % 4 == 1, options: .init())
-            return SwiftalOverlayState(presentation: p, theme: Theme(), unlocked: false, sparkPhaseOverride: p.sparkPhase)
+            return SwiftalOverlayState(presentation: p, theme: Theme(), sparkPhaseOverride: p.sparkPhase)
         }
 
         let signal = Signal(states[0])
@@ -836,8 +914,7 @@ extension PanelFixtures {
         enum BenchmarkError: Error { case invalidLayout(Int), emptyMetalFrame, invalidSwiftUIImage }
         let controller = CRTController(now: { 0 })
         func stage(_ state: SwiftalOverlayState) -> OverlayBenchmarkStage {
-            let hud = OverlayHUDView(presentation: state.presentation, theme: state.theme,
-                                     isUnlocked: false, fixtureBackdrop: false, onLock: {})
+            let hud = OverlayHUDView(presentation: state.presentation, theme: state.theme, fixtureBackdrop: false)
             return OverlayBenchmarkStage(controller: controller, hud: hud)
         }
         let host = BenchmarkHostingView(rootView: stage(states[0]))
@@ -858,7 +935,7 @@ extension PanelFixtures {
         }
 
         func frame(_ state: SwiftalOverlayState, phase: CRTPhase? = nil, into times: inout Times) async throws {
-            let size = state.presentation.estimatedSize(unlocked: false)
+            let size = state.presentation.estimatedSize()
             let before = metal.engine.layoutPassCount
             let start = CACurrentMediaTime()
             if let phase {

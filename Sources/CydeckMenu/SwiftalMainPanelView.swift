@@ -40,7 +40,7 @@ enum PanelStratum: String, CaseIterable, Sendable {
         return all[((index + delta) % all.count + all.count) % all.count]
     }
 
-    /// Focus-ID prefixes owned by this stratum's body (the header rail, warning bar and footer belong to none).
+    /// Focus-ID prefixes owned by this stratum's body (the header rail and footer belong to none).
     var focusPrefixes: [String] {
         switch self {
         case .system: ["metric.", "implant.", "panel.mode.", "glance.", "inspector."]
@@ -60,7 +60,7 @@ struct PanelCrumb: Equatable, Sendable {
 }
 
 extension PanelWarning {
-    /// `L4`: the Z0 metric slot a pinned warning bar jumps to.
+    /// `L4`: the Z0 metric slot this hardware warning belongs to (the `Z0 SYS` rail auto-selects it).
     var metric: MetricID {
         switch self {
         case .thermal: .cpu
@@ -108,13 +108,11 @@ struct SwiftalProcessPanelState: Equatable, Sendable {
     }
 }
 
-/// Interpolated values for the 11 panel screen transitions. `.settled` renders exactly the static
+/// Interpolated values for the panel screen transitions. `.settled` renders exactly the static
 /// layout, so fixtures, snapshots and tests that never animate stay pixel-stable.
-/// `PanelHost` drives every channel from one short-lived interpolation task.
+/// `PanelHost` drives every channel from one short-lived interpolation task. Hardware warnings have no banner
+/// transition: they live on the `Z0 SYS` rail badge and the inspector cause line (0 pt layout shift).
 struct SwiftalPanelTransitions: Equatable, Sendable {
-    /// 1. Warning banner reveal `0...1`. `exitingWarnings` keeps the cleared texts alive while it collapses.
-    var warningReveal: Float = 1
-    var exitingWarnings: [String] = []
     /// 3. Slot selection crossfade `0...1` with a traveling energy dot along the selected leader.
     var selectionPulse: Float = 1
     var previousMetric: MetricID?
@@ -198,6 +196,13 @@ struct SwiftalPanelState: Equatable, Sendable {
 
     var contentWidth: Float { Float(size.width - 2 * S.panelInset) }
     var animated: Bool { !theme.options.reduceMotion && pinnedPhase == nil }
+    /// The hardware cutaway is off screen (`Z1 PROC`, `Z2 AGT` or the `CFG` sheet): the load moves onto the
+    /// rail readout pulse and the `z = -36` grid heat.
+    var cutawayHidden: Bool { stratum != .system || showSettingsSheet }
+    /// Multi-device cascade × ICE Shield × accessibility.
+    var overloadVFX: OverloadVFX { OverloadVFX(data.strain, ice: data.screen.iceShield, options: theme.options) }
+    /// Static `z = -36` grid heat `0...1`: only while the cutaway is hidden (on `Z0` the dies carry the heat).
+    var gridHeat: Float { cutawayHidden ? OverloadVFX.gridHeat(stage: overloadVFX.stage, load: data.deckLoad) : 0 }
     var readings: CutawayReadings {
         // The overlay's static fallback derives a blade step from revision. Panel fans
         // always have RPM rotors, so history writes must not change the cutaway.
@@ -213,8 +218,9 @@ struct SwiftalPanelState: Equatable, Sendable {
             && a.screen.registrations == b.screen.registrations && a.screen.agents == b.screen.agents
             && a.screen.recentCalls == b.screen.recentCalls && a.screen.recordingError == b.screen.recordingError
             && a.screen.menuBarOptions == b.screen.menuBarOptions && a.screen.overlayOptions == b.screen.overlayOptions
-            && a.screen.overlayUnlocked == b.screen.overlayUnlocked && a.screen.soundEnabled == b.screen.soundEnabled
-            && a.screen.crtEffectEnabled == b.screen.crtEffectEnabled && a.metrics == b.metrics
+            && a.screen.soundEnabled == b.screen.soundEnabled
+            && a.screen.crtEffectEnabled == b.screen.crtEffectEnabled
+            && a.screen.iceShield == b.screen.iceShield && a.metrics == b.metrics
             && lhs.theme == rhs.theme && lhs.size == rhs.size
             && lhs.selectedMetric == rhs.selectedMetric && lhs.anatomyMode == rhs.anatomyMode
             && lhs.selectedImplant == rhs.selectedImplant && lhs.implantBlend == rhs.implantBlend
@@ -252,8 +258,8 @@ struct SwiftalPanelActions: Sendable {
     var refreshRegistrations: @Sendable () -> Void = {}
     var setMenuBarOptions: @Sendable (MenuBarOptions) -> Void = { _ in }
     var setOverlayOptions: @Sendable (OverlayHUDOptions) -> Void = { _ in }
-    var toggleOverlayMoveMode: @Sendable () -> Void = {}
     var setCRT: @Sendable (Bool) -> Void = { _ in }
+    var setICEShield: @Sendable (ICEShieldLevel) -> Void = { _ in }
     var setSound: @Sendable (Bool) -> Void = { _ in }
     var openLoginItemsSettings: @Sendable () -> Void = {}
     var onStarGitHub: @Sendable () -> Void = {}
@@ -264,7 +270,7 @@ struct SwiftalPanelActions: Sendable {
     /// `⚙` / `⌘,`: opens or closes the `CFG` utility sheet.
     var onToggleSettings: @Sendable () -> Void = {}
     var onSetLaunchAtLogin: @Sendable (Bool) -> Void = { _ in }
-    /// Z-depth rail (`⌘1`–`⌘3`).
+    /// Z-depth rail (`⌘1`–`⌘3`). The `Z0 SYS` segment also selects the most severe faulted slot (`L4`).
     var onSelectStratum: @Sendable (PanelStratum) -> Void = { _ in }
     /// `‹` / `⌘[`: one step back along the causal breadcrumb.
     var onBack: @Sendable () -> Void = {}
@@ -274,8 +280,6 @@ struct SwiftalPanelActions: Sendable {
     var onJumpToAgent: @Sendable (AgentTarget) -> Void = { _ in }
     /// `L3`: agent row → `Z1/TRACE` filtered to its session.
     var onTraceAgent: @Sendable (AgentTarget) -> Void = { _ in }
-    /// `L4`: pinned warning bar → `Z0` with the affected metric selected.
-    var onWarningJump: @Sendable (PanelWarning) -> Void = { _ in }
 }
 
 /// Retain one pair per host. Ring writes notify the renderer independently of the view tree.
@@ -361,7 +365,8 @@ struct SwiftalMainPanelView: SwiftalView {
                     Canvas { frame, out in
                         guard !state.hideSharedElements else { return }
                         Self.drawGrid(&out, frame: frame, theme: state.theme, animated: state.animated,
-                                      pinnedPhase: state.pinnedPhase, rounded: state.hasRoundedFrame, alpha: 1)
+                                      pinnedPhase: state.pinnedPhase, rounded: state.hasRoundedFrame, alpha: 1,
+                                      heat: state.gridHeat)
                     }
                     .frame(width: size.width, height: size.height)
                 }
@@ -370,7 +375,9 @@ struct SwiftalMainPanelView: SwiftalView {
                     // Above the header / footer bands (z-index 1), so the rim and its brackets stay whole.
                     Canvas { frame, out in
                         guard !state.hideSharedElements else { return }
-                        SwiftalBezelFrame.drawRim(&out, bezel(frame))
+                        let style = bezel(frame)
+                        SwiftalBezelFrame.drawRim(&out, style)
+                        SwiftalBezelFrame.drawOverload(&out, style, vfx: state.overloadVFX, pinnedPhase: state.pinnedPhase)
                     }
                     .frame(width: size.width, height: size.height)
                     .zIndex(2)
@@ -383,7 +390,8 @@ struct SwiftalMainPanelView: SwiftalView {
 
     /// Resting bezel of this panel; square and rimless for the popover drop-down.
     private func bezel(_ frame: Rect2D) -> SwiftalBezelFrame.Style {
-        var style = SwiftalBezelFrame.panel(rect: frame, strain: state.data.strain, theme: state.theme)
+        var style = SwiftalBezelFrame.panel(rect: frame, strain: state.data.strain, theme: state.theme,
+                                            alerts: state.data.alertSeverity)
         if !state.hasRoundedFrame { style.cornerRadius = 0 }
         return style
     }
@@ -444,10 +452,10 @@ struct SwiftalMainPanelView: SwiftalView {
         }
     }
 
-    /// `Z0 SYS`: warnings, the Mac anatomy (INTERNAL ↔ IMPLANTS) with its inspector, and the SCAN Top 3 glance.
+    /// `Z0 SYS`: the Mac anatomy (INTERNAL ↔ IMPLANTS) with its inspector, and the SCAN Top 3 glance. Hardware
+    /// warnings never add a banner here: the rail badge and the inspector cause line carry them (0 pt shift).
     private var systemStratum: AnySwiftalView {
         AnySwiftalView(stratumScroll(PanelStratum.system.scrollRegion) {
-            if !state.data.warnings.isEmpty || !state.transitions.exitingWarnings.isEmpty { warnings }
             if state.data.screen.sample != nil {
                 SwiftalMacAnatomySection(state: state, actions: actions, streams: streams)
             } else {
@@ -462,7 +470,6 @@ struct SwiftalMainPanelView: SwiftalView {
         let module = SwiftalProcessModuleView(panel: state, controller: processes, terminate: actions.onTerminateOrphan,
                                               jumpToAgent: actions.onJumpToAgent)
         return AnySwiftalView(VStack(alignment: .leading, spacing: Float(S.rowGap)) {
-            if !state.data.warnings.isEmpty { warningBar.padding(horizontal: Float(S.panelInset)) }
             if ProcessModule.isShown(state.data.screen) {
                 module.pinned.padding(EdgeInsets(top: Float(S.xs), leading: Float(S.panelInset), trailing: Float(S.panelInset)))
                 stratumScroll(PanelStratum.processes.scrollRegion) { module.scrolling }
@@ -478,7 +485,6 @@ struct SwiftalMainPanelView: SwiftalView {
     /// `Z2 AGT`: agent targets (with live CPU `L3` jumps), other clients and recent calls.
     private var agentStratum: AnySwiftalView {
         AnySwiftalView(VStack(alignment: .leading, spacing: Float(S.rowGap)) {
-            if !state.data.warnings.isEmpty { warningBar.padding(horizontal: Float(S.panelInset)) }
             stratumScroll(PanelStratum.agents.scrollRegion) {
                 registrations
                 activity
@@ -503,17 +509,23 @@ struct SwiftalMainPanelView: SwiftalView {
             SwiftalBezelFrame.drawFill(&local, bezel(panel))
             Self.drawGrid(&local, frame: panel, theme: state.theme, animated: state.animated,
                           pinnedPhase: state.pinnedPhase, rounded: state.hasRoundedFrame,
-                          alpha: PanelSpatial.gridBrightness)
+                          alpha: PanelSpatial.gridBrightness, heat: state.gridHeat)
             out.emitTranslated(local, dx: 0, dy: 0, clip: frame)
         }
     }
 
     /// Oscilloscope grid, gutter shimmer and registration crosshairs (drawn on the `z = -36` stratum, and flat
     /// by the morph backdrop while it fades in). Outset so the edges stay covered under parallax.
+    ///
+    /// `heat` (`0...1`, see `OverloadVFX.gridHeat`) is the thermal shift while the cutaway is hidden: grid, gutter
+    /// shimmer and crosshairs tint cyan → amber → deep crimson at a restrained alpha, and the shimmer runs faster.
+    /// It is a static color (kept under Reduce Motion and a sealed ICE); Increase Contrast draws no grid at all.
     static func drawGrid(_ out: inout PrimitiveEmitter, frame: Rect2D, theme: Theme, animated: Bool,
-                         pinnedPhase: Double?, rounded: Bool, alpha: Float) {
+                         pinnedPhase: Double?, rounded: Bool, alpha: Float, heat: Float = 0) {
         let options = theme.options
         guard options.gutterEffects, alpha > 0.001 else { return }
+        let heat = SwiftalSharedComponents.clamp01(heat)
+        let ink = DeckLoad.heatInk(heat)
         func effect(_ kind: GPUProceduralEffect, period: Double, pitch: Float = 0, stroke: Float = 0) -> GPUEffectDescriptor {
             GPUEffectDescriptor(kind: kind, parameters: SIMD4(pitch, stroke, 0, 0),
                                 speed: animated ? Float(1 / period) : 0, phase: Float(pinnedPhase ?? 0))
@@ -521,21 +533,23 @@ struct SwiftalMainPanelView: SwiftalView {
         let pad: Float = 4
         let outer = Rect2D(x: frame.x - pad, y: frame.y - pad, width: frame.width + 2 * pad, height: frame.height + 2 * pad)
         out.effect(effect(.grid, period: Motion.grid, pitch: Float(S.gridTile), stroke: 1),
-                   in: outer, color: Ink.cyan.rgba.opacity(Float(FX.gridAlpha) * alpha),
+                   in: outer, color: ink.opacity(Float(FX.gridAlpha) * (1 + 0.9 * heat) * alpha),
                    cornerRadius: rounded ? 12 + pad : 0)
+        // Elevated / overloaded gutters shimmer faster (up to 2.5×).
+        let shimmerPeriod = Motion.shimmer / Double(1 + 1.5 * heat)
         for x in [frame.x + 2, frame.maxX - 8] {
-            out.effect(effect(.shimmer, period: Motion.shimmer, pitch: Float(FX.shimmerLength)),
+            out.effect(effect(.shimmer, period: shimmerPeriod, pitch: Float(FX.shimmerLength)),
                        in: Rect2D(x: x, y: frame.y, width: 6, height: frame.height),
-                       color: Ink.cyan.rgba.opacity(Float(FX.shimmerAlpha) * alpha))
+                       color: ink.opacity(Float(FX.shimmerAlpha) * (1 + 0.4 * heat) * alpha))
         }
         // Registration crosshairs on a coarse lattice (visible only in the gutters between cards).
-        let ink = Ink.cyan.rgba.opacity(0.16 * alpha)
+        let cross = ink.opacity((0.16 + 0.14 * heat) * alpha)
         var y = frame.y + 60
         while y < frame.maxY - 20 {
             var x = frame.x + 70
             while x < frame.maxX - 20 {
-                out.line(from: Point2D(x: x - 4, y: y), to: Point2D(x: x + 4, y: y), color: ink, width: 0.75, glow: 0)
-                out.line(from: Point2D(x: x, y: y - 4), to: Point2D(x: x, y: y + 4), color: ink, width: 0.75, glow: 0)
+                out.line(from: Point2D(x: x - 4, y: y), to: Point2D(x: x + 4, y: y), color: cross, width: 0.75, glow: 0)
+                out.line(from: Point2D(x: x, y: y - 4), to: Point2D(x: x, y: y + 4), color: cross, width: 0.75, glow: 0)
                 x += 120
             }
             y += 120
@@ -617,13 +631,25 @@ struct SwiftalMainPanelView: SwiftalView {
 
     /// Cross-domain badges that stay visible on the rail whichever stratum is active.
     struct RailBadges: Equatable {
-        var warnings = 0
+        /// Active hardware warning / fault texts, most severe first (the `Z0 SYS` dot and its spoken label).
+        var warnings: [String] = []
+        /// Worst active hardware severity: an amber dot for `.warning`, a crimson (`#FF3052`) dot for `.critical`.
+        var severity = ComponentFault.none
+        /// Semantic load and score of the `Z0 SYS` readout (`SYS 84` from overload, `OVR 96` in cyberpsychosis).
+        var load = DeckLoad.normal
+        var score = 0
         var orphans = 0
         var culprit = false
         var agents = 0
 
         init(_ data: PanelData) {
-            warnings = data.warnings.count
+            let alerts = data.hardwareAlerts
+            // Strain causes first, then every `PanelWarning` text they do not already say.
+            warnings = alerts.map(\.text)
+            warnings += data.warnings.map(\.text).filter { !warnings.contains($0) }
+            severity = alerts.map(\.fault).max() ?? .none
+            load = data.deckLoad
+            score = data.strain.score
             orphans = data.screen.orphans?.matched ?? 0
             culprit = data.processRows.contains { $0.isCulprit }
             agents = data.screen.agents.count
@@ -633,7 +659,11 @@ struct SwiftalMainPanelView: SwiftalView {
             var parts = [stratum.depth + " " + stratum.title, stratum.shortcut]
             switch stratum {
             case .system:
-                if warnings > 0 { parts.append(L10n.text("rail.warnings", warnings)) }
+                // VoiceOver announces the load readout and every active warning, not just a count.
+                if load >= .elevated { parts.append(L10n.text("rail.strain", score)) }
+                if load == .cyberpsychosis { parts.append(L10n.text("strain.overload")) }
+                if !warnings.isEmpty { parts.append(L10n.text("rail.warnings", warnings.count)) }
+                parts += warnings
             case .processes:
                 if orphans > 0 { parts.append(L10n.text("orphan.count", orphans)) }
                 if culprit { parts.append(L10n.text("scan.culprit")) }
@@ -658,6 +688,9 @@ struct SwiftalMainPanelView: SwiftalView {
         let boundary = Float(state.theme.boundary)
         let contrast = state.theme.options.increaseContrast
         let detail = (contrast ? Ink.text : Ink.muted).rgba
+        let pulse = badges.load >= .overload && (state.stratum != .system || sheet)
+            && state.overloadVFX.gain > 0 && !state.theme.options.reduceMotion
+        let pulseFX = state.effect(.pulse, period: 1.1)
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             Canvas { f, out in
                 func local(_ r: Rect2D) -> Rect2D { Rect2D(x: f.x + r.x, y: f.y + r.y, width: r.width, height: r.height) }
@@ -673,26 +706,41 @@ struct SwiftalMainPanelView: SwiftalView {
                 for stratum in PanelStratum.allCases {
                     let rect = segments[stratum.index]
                     let covered = !sheet && abs(pill - Float(stratum.index)) < 0.5
-                    let ink = covered ? Ink.ground.rgba : stratum.index == active && sheet ? Ink.cyan.rgba : Ink.text.rgba
+                    let overloaded = stratum == .system && badges.load == .cyberpsychosis
+                    let ink = covered ? Ink.ground.rgba : stratum.index == active && sheet ? Ink.cyan.rgba
+                        : overloaded ? (contrast ? Ink.text.rgba : SwiftalBezelFrame.criticalRim) : Ink.text.rgba
+                    if stratum == .system && pulse {
+                        // Overload while `Z0` is not on screen: a subtle crimson GPU heartbeat on the segment.
+                        out.effect(pulseFX, in: rect, color: SwiftalBezelFrame.criticalRim.opacity(0.32), cornerRadius: 4)
+                    }
                     let depthInk = covered ? Ink.ground.rgba.opacity(0.7) : detail
                     out.emit(TextRun(text: stratum.depth, frame: Rect2D(x: rect.x + 5, y: rect.y + 5, width: 16, height: 12),
                                      font: FontSpec(family: "JetBrainsMono-Bold", size: 7.5, monospaced: true),
                                      color: depthInk, alignment: .leading, lineLimit: 1))
                     let badge = Self.railBadge(stratum, badges)
-                    let badgeWidth: Float = badge.map { Self.railBadgeWidth($0.text) } ?? 0
+                    let badgeWidth: Float = badge.map { Self.railBadgeWidth($0.text, readout: stratum == .system) } ?? 0
                     let dot: Bool = stratum == .processes && badges.culprit
                     let trailing = badgeWidth + (dot ? 8 : 0)
-                    out.fitted(stratum.tag, Rect2D(x: rect.x + 20, y: rect.y + 4, width: max(16, rect.width - 24 - trailing), height: 14),
-                               FontSpec(family: "Orbitron-Bold", size: 9.5, tracking: 0.4), ink, alignment: .center)
+                    out.fitted(Self.railTag(stratum, badges), Rect2D(x: rect.x + 20, y: rect.y + 4, width: max(16, rect.width - 24 - trailing), height: 14),
+                               Self.railTagFont, ink, alignment: .center)
                     var bx = rect.maxX - 3
                     if let badge {
                         bx -= badgeWidth
                         let box = Rect2D(x: bx, y: rect.y + 4, width: badgeWidth, height: 14)
                         if badge.dot {
-                            out.circle(Rect2D(x: box.x + box.width / 2 - 3, y: box.y + 4, width: 6, height: 6), fill: badge.ink.rgba)
+                            let cx = box.x + box.width / 2, cy = box.y + 7
+                            if badges.severity == .critical && !contrast {
+                                // Crimson halo: the critical dot reads apart from the amber warning dot at a glance.
+                                out.circle(Rect2D(x: cx - 5, y: cy - 5, width: 10, height: 10), fill: badge.ink.opacity(0.3))
+                            }
+                            out.circle(Rect2D(x: cx - 3, y: cy - 3, width: 6, height: 6), fill: badge.ink)
                         } else {
-                            out.chamferRect(box, cut: 3, fill: badge.ink.rgba)
-                            out.fitted(badge.text, box, .caption, Ink.ground.rgba, alignment: .center)
+                            let readout = stratum == .system
+                            out.chamferRect(box, cut: 3, fill: badge.ink, border: readout && contrast ? Ink.text.rgba : .clear,
+                                            borderWidth: readout && contrast ? 2 : 0)
+                            out.fitted(badge.text, box, readout ? Self.railBadgeFont : .caption,
+                                       readout && badges.load == .cyberpsychosis ? Ink.text.rgba : Ink.ground.rgba,
+                                       alignment: .center)
                         }
                     }
                     if dot {
@@ -741,15 +789,42 @@ struct SwiftalMainPanelView: SwiftalView {
             .padding(EdgeInsets(leading: rect.x)))
     }
 
-    static func railBadge(_ stratum: PanelStratum, _ badges: RailBadges) -> (text: String, ink: Ink, dot: Bool)? {
+    /// `Z0 SYS` carries a dot: amber for hardware warnings / `.warning` faults, crimson (`#FF3052`, the critical
+    /// bezel rim) as soon as any of them is `.critical`.
+    ///
+    /// From overload up (`score ≥ 80` or a critical fault) the dot becomes the numeric readout: `SYS 84` on a
+    /// crimson badge, `OVR 96` (high-contrast crimson) in cyberpsychosis.
+    static func railBadge(_ stratum: PanelStratum, _ badges: RailBadges) -> (text: String, ink: ColorRGBA, dot: Bool)? {
         switch stratum {
-        case .system: badges.warnings > 0 ? ("", .amber, true) : nil
-        case .processes: badges.orphans > 0 ? ("▲\(badges.orphans)", .danger, false) : nil
-        case .agents: badges.agents > 0 ? ("\(badges.agents)", .green, false) : nil
+        case .system:
+            if let readout = badges.load.readout(score: badges.score) {
+                return (readout, SwiftalBezelFrame.criticalRim, false)
+            }
+            switch max(badges.severity, badges.load == .elevated ? .warning : .none) {
+            case .none: return nil
+            case .warning: return ("", Ink.amber.rgba, true)
+            case .critical: return ("", SwiftalBezelFrame.criticalRim, true)
+            }
+        case .processes: return badges.orphans > 0 ? ("▲\(badges.orphans)", Ink.danger.rgba, false) : nil
+        case .agents: return badges.agents > 0 ? ("\(badges.agents)", Ink.green.rgba, false) : nil
         }
     }
 
-    static func railBadgeWidth(_ text: String) -> Float { text.isEmpty ? 8 : 8 + 6 * Float(text.count) }
+    static let railBadgeFont = FontSpec(family: "JetBrainsMono-Bold", size: 9, monospaced: true)
+    static let railTagFont = FontSpec(family: "Orbitron-Bold", size: 9.5, tracking: 0.4)
+
+    /// Count badges (`▲15`, `3`) keep their fixed pitch; the `Z0` strain readout (`84`, `96`, `100`) is measured in
+    /// its own font so it never truncates and leaves the `OVR` tag room on a 320 pt rail with the back button.
+    static func railBadgeWidth(_ text: String, readout: Bool = false) -> Float {
+        if text.isEmpty { return 8 }
+        return readout ? (CoreTextMeasurer.shared.measure(text, font: railBadgeFont).width + 5).rounded(.up)
+            : 8 + 6 * Float(text.count)
+    }
+
+    /// `Z0` reads `OVR` in cyberpsychosis; every other tag is the stratum's own.
+    static func railTag(_ stratum: PanelStratum, _ badges: RailBadges) -> String {
+        stratum == .system ? badges.load.railTag(stratum) : stratum.tag
+    }
 
     /// Label-only decode for decorative tags. Digits in the tag stay as-is and numeric readouts never pass here.
     static func scrambledTag(_ tag: String, progress: Float) -> String {
@@ -759,68 +834,6 @@ struct SwiftalMainPanelView: SwiftalView {
         return String(tag.enumerated().map { index, character in
             character.isLetter ? MotionMath.decode(character, letter: index + 1, elapsed: elapsed) : character
         })
-    }
-
-    /// Natural height of the warning card, used only while it slides in or out.
-    static func warningCardHeight(_ messages: [String], width: Float) -> Float {
-        let body = FontSpec(size: 12)
-        var height = Float(2 * S.cardInset) + Float(S.hazardHeight)
-        for message in messages {
-            let text = CoreTextMeasurer.shared.measure(message, font: body, maxWidth: width - 50).height
-            let glyph = CoreTextMeasurer.shared.measure("⚠", font: .body).height
-            height += Float(S.rowGap) + max(text, glyph)
-        }
-        return height
-    }
-
-    @Swiftal.ViewBuilder private var warnings: some SwiftalView {
-        let reveal = SwiftalSharedComponents.clamp01(state.transitions.warningReveal)
-        let messages = state.data.warnings.isEmpty ? state.transitions.exitingWarnings : state.data.warnings.map(\.text)
-        let label = ([L10n.text("fault.warning")] + messages).joined(separator: ", ")
-        if reveal >= 1 && !state.data.warnings.isEmpty {
-            warningCard(messages)
-                .accessibility(identifier: "panel.warnings", label: label, role: .group)
-        } else {
-            // Slides in from its top edge: the clip height grows while the card stays bottom-aligned.
-            let height = Self.warningCardHeight(messages, width: state.contentWidth) * reveal
-            warningCard(messages)
-                .frame(width: state.contentWidth, height: max(0, height), alignment: .bottom)
-                .clipped()
-                .opacity(reveal)
-                .accessibility(identifier: "panel.warnings", label: label, role: .group)
-        }
-    }
-
-    /// `L4`: collapsed one-line warning bar pinned above `Z1` / `Z2`. It never switches strata by itself;
-    /// a click returns to `Z0` with the affected metric selected.
-    private var warningBar: some SwiftalView {
-        let warnings = state.data.warnings
-        let first = warnings[0]
-        let more = warnings.count > 1 ? " +\(warnings.count - 1)" : ""
-        let hint = "‹ " + PanelStratum.system.tag
-        let width = state.contentWidth
-        let focused = state.focusedID == "panel.warningBar"
-        let label = ([L10n.text("fault.warning")] + warnings.map(\.text)).joined(separator: ", ")
-        let contrast = state.theme.options.increaseContrast
-        return Canvas { f, out in
-            out.chamferRect(f, cut: 5, fill: Ink.surface.rgba, border: focused ? Ink.focus.rgba : Ink.amber.rgba,
-                            borderWidth: focused ? 2 : Float(state.theme.boundary))
-            out.effect(state.effect(.stripes, period: Motion.hazard, pitch: 12, stroke: 6),
-                       in: Rect2D(x: f.x + 4, y: f.y + 4, width: 3, height: f.height - 8),
-                       color: Ink.amber.rgba.opacity(contrast ? 1 : 0.8))
-            let hintWidth: Float = 46
-            out.emit(TextRun(text: "⚠ " + first.text + more,
-                             frame: Rect2D(x: f.x + 12, y: f.y + 5, width: f.width - 18 - hintWidth, height: 14),
-                             font: FontSpec(size: 11, weight: .semibold), color: Ink.amber.rgba,
-                             alignment: .leading, lineLimit: 1, truncationMode: .tail))
-            out.fitted(hint, Rect2D(x: f.maxX - hintWidth - 4, y: f.y + 5, width: hintWidth, height: 14),
-                       FontSpec(family: "Orbitron-Bold", size: 8.5, tracking: 0.3), Ink.amber.rgba, alignment: .trailing)
-        }
-        .frame(width: width, height: 24)
-        .onTap { actions.onWarningJump(first) }
-        .focusable(id: "panel.warningBar", action: { actions.onWarningJump(first) })
-        .cursor(.pointingHand)
-        .accessibility(identifier: "panel.warningBar", label: label, help: L10n.text("warning.jump"), role: .button)
     }
 
     /// Read-only SCAN Top 3 under the inspector. Each row drills straight into `Z1/TRACE`.
@@ -868,25 +881,5 @@ struct SwiftalMainPanelView: SwiftalView {
         .focusable(id: id, action: { actions.onTraceProcess(pid, token, nil) })
         .cursor(.pointingHand)
         .accessibility(identifier: id, label: tag + row.accessibilityLabel, help: L10n.text("glance.hint"), role: .button)
-    }
-
-    private func warningCard(_ messages: [String]) -> some SwiftalView {
-        let contrast = state.theme.options.increaseContrast
-        return ChamferCard(cut: 12, fill: Ink.surface.rgba, border: Ink.amber.rgba,
-                           borderWidth: Float(state.theme.boundary), glow: contrast ? 0 : 3) {
-            VStack(alignment: .leading, spacing: Float(S.rowGap)) {
-                Canvas { frame, out in
-                    out.effect(state.effect(.stripes, period: Motion.hazard, pitch: 16, stroke: 8),
-                               in: frame, color: Ink.amber.rgba.opacity(contrast ? 1 : 0.7))
-                }.frame(width: state.contentWidth - 24, height: Float(S.hazardHeight))
-                for message in messages {
-                    HStack(alignment: .top, spacing: 6) {
-                        Text("⚠").foregroundColor(Ink.amber.rgba)
-                        Text(message).font(FontSpec(size: 12)).foregroundColor(Ink.text.rgba)
-                            .frame(width: state.contentWidth - 50, alignment: .leading)
-                    }
-                }
-            }.padding(Float(S.cardInset))
-        }
     }
 }

@@ -2,117 +2,197 @@ import AppKit
 import Combine
 import Swiftal
 
-class OverlayHUDPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-    var didOrderOut: (() -> Void)?
+/// The ONE Cydeck window. A borderless, non-activating floating panel that is the compact HUD at
+/// `expansion = 0` and the full Main Panel at `expansion = 1`; it never swaps for another window.
+/// It becomes key (Spotlight-style, without activating the app) only once the deck is more than half open.
+class CydeckDeckPanel: NSPanel {
+    nonisolated static let cornerRadius: CGFloat = 12
+    /// Mirrors the deck's `expansion`; `canBecomeKey` follows it.
+    var expansion: Float = 0
+    /// Panel shortcuts (`⌘1`–`⌘3`, `⌘,`, `⌘[`, `⌃Tab`), consulted before the key event reaches the Swiftal host.
+    var shortcutHandler: ((NSEvent) -> Bool)?
+    /// Compact HUD click / drag gesture, consulted before AppKit dispatches left-mouse events. Returns `true` when
+    /// the deck consumed the event.
+    var pointerHandler: ((NSEvent) -> Bool)?
 
-    override func orderOut(_ sender: Any?) {
-        super.orderOut(sender)
-        didOrderOut?()
-    }
+    override var canBecomeKey: Bool { expansion > 0.5 }
+    override var canBecomeMain: Bool { false }
 
     init() {
-        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                   backing: .buffered, defer: true)
+        super.init(contentRect: CGRect(x: 0, y: 0, width: 1, height: 1),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        title = "Cydeck"
         isFloatingPanel = true
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         hidesOnDeactivate = false
         canHide = false
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = false
+        hasShadow = true
         isReleasedWhenClosed = false
         animationBehavior = .none
-        level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         acceptsMouseMovedEvents = true
-        ignoresMouseEvents = true
-        setAccessibilityElement(false)
+        ignoresMouseEvents = false
+        isMovableByWindowBackground = true
+        becomesKeyOnlyIfNeeded = false
+        appearance = NSAppearance(named: .darkAqua)
+        setAccessibilityIdentifier("cydeck.deck")
+    }
+
+    /// Borderless windows have no close button: route `performClose` (× / `Esc` / `⌘W`) through the delegate.
+    override func performClose(_ sender: Any?) {
+        if delegate?.windowShouldClose?(self) ?? true { close() }
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
+            if pointerHandler?(event) == true { return }
+        case .keyDown:
+            if shortcutHandler?(event) == true { return }
+        default:
+            break
+        }
+        super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard expansion > 0.5, flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() else {
+            return super.performKeyEquivalent(with: event)
+        }
+        switch key {
+        case "w":
+            performClose(nil)
+            return true
+        case "q":
+            NSApp.terminate(nil)
+            return true
+        default:
+            return super.performKeyEquivalent(with: event)
+        }
     }
 }
 
+/// Compact HUD pointer gesture: a press that travels less than `dragThreshold` is a click (expand), anything
+/// further is a window drag that snaps magnetically to a corner on release.
+struct HUDPointerGesture: Equatable, Sendable {
+    static let dragThreshold: CGFloat = 4
+
+    enum Outcome: Equatable, Sendable {
+        case click
+        case drag(CGRect)
+    }
+
+    let start: CGPoint
+    let startFrame: CGRect
+    private(set) var dragging = false
+
+    init(at point: CGPoint, frame: CGRect) {
+        start = point
+        startFrame = frame
+    }
+
+    /// The dragged window frame, or `nil` while the press is still a click.
+    mutating func move(to point: CGPoint) -> CGRect? {
+        let dx = point.x - start.x, dy = point.y - start.y
+        if !dragging, hypot(dx, dy) >= Self.dragThreshold { dragging = true }
+        return dragging ? startFrame.offsetBy(dx: dx, dy: dy) : nil
+    }
+
+    mutating func end(at point: CGPoint) -> Outcome {
+        move(to: point).map(Outcome.drag) ?? .click
+    }
+}
+
+/// One window, one host, one view. `DeckHost` owns the `CydeckDeckPanel` and the single `PanelHost` whose one
+/// `SwiftalHostView` renders `SwiftalDeckView` across `expansion ∈ [0, 1]`:
+/// - compact (`0`): the window is the exact HUD frame; no panel exposure, no process sampling;
+/// - flight (`0 < e < 1`): the window is the panel frame, one bezel and the shared components interpolate;
+/// - expanded (`1`): the full interactive Main Panel.
+/// With the HUD off the deck is hidden (host retired, `0 B` GPU) or opened from the menu bar at `expansion = 1`.
 @MainActor
-final class OverlayHost: NSObject, NSWindowDelegate {
-    let panel: OverlayHUDPanel
+final class DeckHost: NSObject, NSWindowDelegate {
+    enum Mode: Equatable, Sendable { case hidden, compact, expanding, expanded, collapsing }
+    enum Origin: Equatable, Sendable { case hud, menuBar }
+
+    let window: CydeckDeckPanel
+    let panel: PanelHost
     private let model: AppModel
-    private(set) var transition: CRTTransitionKind?
-    private var transitionID: UInt64 = 0
-    private var pendingLaunch = false
     private var theme: Theme
-    private var observers = Set<AnyCancellable>()
-    private(set) var hostingView: SwiftalHostView?
-    private var signal: Signal<SwiftalOverlayState>?
-    private var presentation: OverlayPresentation?
+    private let container = NSView()
+    private(set) var glassView: NSView?
+    private(set) var mode: Mode = .hidden
+    private(set) var origin: Origin = .hud
+    private(set) var expansion: Float = 0
+    private(set) var presentation: OverlayPresentation?
+    private(set) var transition: CRTTransitionKind?
     private var placement: OverlayHUDOptions?
     private var enabled = false
-    private var unlocked = false
-    var onOpenPanel: ((CGRect, CGRect, OverlayCorner, NSScreen) -> Void)?
-    var hoverDwellDuration: Duration = .milliseconds(500)
-    var pointerButtons: () -> Int = { Int(NSEvent.pressedMouseButtons) }
-    private(set) var hovered = false
-    private(set) var bloomScale: CGFloat = 1
-    private(set) var suppressedForPanel = false
-    private var requirePointerExitBeforeCharge = false
-    private var hoverDwellTask: Task<Void, Never>?
-    private var bloomDisplayLink: CADisplayLink?
-    private var bloomRestFrame: CGRect?
-    private var bloomStartTime: CFTimeInterval = 0
-    private var bloomDuration: CFTimeInterval = 0.5
-    private var bloomFrom: CGFloat = 0
-    private var bloomTo: CGFloat = 0
-    private var bloomProgress: CGFloat = 0
-    private var suppressGeneration: UInt64 = 0
-    // 11. Animated HUD frame resize (Minimal ↔ X-Ray, Move ↔ Lock, agent badge). The window lands on its
-    // final frame at once (one layout pass); Core Animation then eases the Metal layer from the old size,
-    // anchored on the fixed corner, so the transition costs zero layout passes and zero main-thread timers.
-    static let frameAnimationKey = "cydeck.hudFrame"
-    var isFrameAnimating: Bool { hostingView?.metalView.layer?.animation(forKey: Self.frameAnimationKey) != nil }
-    private var lastPointerLocation: NSPoint?
-    var currentFanRotors: [GPURotor] { fanRotors.rotors }
-    var currentPresentation: OverlayPresentation? { presentation }
-    private static let maxBloomScale: CGFloat = 1.07
-    private var pointerMonitors: AnyCancellable?
-    var isMonitoringPointer: Bool { pointerMonitors != nil }
     private var suspended = false
     private var asleep = false
     private var inactive = false
-    private var awaitingOcclusion = true
-    private var positioning = false
-    private var positionedFrame: CGRect?
-    private var dragSettle: Task<Void, Never>?
-    private var fanRotors = FanRotorBank()
     private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-    private var allowsMotion: Bool { !theme.options.reduceMotion && !lowPower && !inactive && !asleep }
-    var isMotionRunning: Bool { hostingView?.isAnimating ?? false }
-    var isSparkTimerRunning: Bool { false }
+    private var positioning = false
+    private var pendingLaunch = false
+    private var transitionID: UInt64 = 0
+    private var generation: UInt64 = 0
+    private var gesture: HUDPointerGesture?
+    private var expandedFrame: CGRect?
+    private var flight: Flight?
+    private var link: CADisplayLink?
+    private var observers = Set<AnyCancellable>()
+    private var outsideClickMonitor: AnyCancellable?
+    /// Screen point of a pointer event (live: the global mouse location, immune to the window moving under it).
+    var pointerLocation: (NSEvent) -> CGPoint = { _ in NSEvent.mouseLocation }
+    /// Status item button frame in screen coordinates (an outside click there toggles instead of dismissing).
+    var statusItemFrame: () -> CGRect? = { nil }
 
-    deinit {
-        dragSettle?.cancel()
-        hoverDwellTask?.cancel()
-        bloomDisplayLink?.invalidate()
+    private struct Flight {
+        let from: Float
+        let to: Float
+        let start: CFTimeInterval
+        let duration: CFTimeInterval
+        let completion: @MainActor () -> Void
     }
 
-    init(model: AppModel, theme: Theme, panel: OverlayHUDPanel? = nil) {
-        self.panel = panel ?? OverlayHUDPanel()
+    /// Animated HUD frame resize (Minimal ↔ X-Ray, agent badge). The window lands on its final frame at once;
+    /// Core Animation eases the Metal layer from the old size anchored on the fixed corner (zero layout passes).
+    static let frameAnimationKey = "cydeck.hudFrame"
+    var isFrameAnimating: Bool { panel.swiftalHostView?.metalView.layer?.animation(forKey: Self.frameAnimationKey) != nil }
+    var hostingView: SwiftalHostView? { panel.swiftalHostView }
+    var isFlightRunning: Bool { flight != nil }
+    var isMotionRunning: Bool { mode == .compact && (hostingView?.isAnimating ?? false) }
+    var currentFanRotors: [GPURotor] { panel.currentFanRotors }
+    private var allowsMotion: Bool { !theme.options.reduceMotion && !lowPower && !inactive && !asleep }
+    private var isCompactVisible: Bool {
+        enabled && mode == .compact && !asleep && !inactive && window.isVisible && window.occlusionState.contains(.visible)
+    }
+
+    init(model: AppModel, theme: Theme, panel: PanelHost? = nil, window: CydeckDeckPanel? = nil) {
         self.model = model
         self.theme = theme
+        self.window = window ?? CydeckDeckPanel()
+        self.panel = panel ?? PanelHost(id: "deck", model: model, theme: theme, standalone: true, confirm: { _, _ in })
         super.init()
-        self.panel.delegate = self
-        self.panel.didOrderOut = { [weak self] in self?.updateInteraction() }
-        self.panel.appearance = NSAppearance(named: .darkAqua)
+        self.window.delegate = self
+        container.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        container.wantsLayer = true
+        self.window.contentView = container
+        let content = self.panel.controller.view
+        content.frame = container.bounds
+        content.autoresizingMask = [.width, .height]
+        container.addSubview(content)
+        self.panel.managesWindowSize = false
+        self.panel.window = self.window
+        self.panel.onOpenPanel = { [weak self] in self?.expand() }
+        self.window.pointerHandler = { [weak self] event in self?.handlePointer(event) ?? false }
         model.statusUpdates.sink { [weak self] in self?.sync() }.store(in: &observers)
-        NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: self.panel)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                self.awaitingOcclusion = false
-                if self.panel.isVisible { self.sync() }
-                else { self.updateInteraction() }
-            }.store(in: &observers)
+        NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: self.window)
+            .sink { [weak self] _ in self?.occlusionChanged() }.store(in: &observers)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
-            .sink { [weak self] _ in
-                self?.positionedFrame = nil
-                self?.sync(reposition: true)
-            }.store(in: &observers)
+            .sink { [weak self] _ in self?.sync(reposition: true) }.store(in: &observers)
         NotificationCenter.default.publisher(for: NSNotification.Name.NSProcessInfoPowerStateDidChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -136,365 +216,202 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         }
     }
 
+    // MARK: - Public entry points
+
     func restore() { sync(restoring: true) }
 
     func settings(_ theme: Theme) {
         self.theme = theme
-        if !allowsMotion {
-            finishFrameAnimation()
-            resetBloomImmediate()
-        }
+        panel.settings(theme)
+        if theme.options.reduceMotion, flight != nil { completeFlight() }
+        if !allowsMotion { finishFrameAnimation() }
         presentation = nil
         sync()
     }
 
-    func toggleMoveMode() {
-        guard !suspended else { return }
-        model.toggleOverlayMoveMode()
-    }
-
+    /// A consent dialog is up: the deck ignores clicks, drags, the status item and dismissal.
     func setModalSuspended(_ suspended: Bool) {
         self.suspended = suspended
-        updateInteraction()
+        if suspended { gesture = nil }
     }
 
-    private var visible: Bool {
-        enabled && !suppressedForPanel && !asleep && !inactive && panel.isVisible && panel.occlusionState.contains(.visible)
-    }
-
-    private func updateInteraction() {
-        let active = enabled && !suppressedForPanel && panel.isVisible && !suspended && !asleep && !inactive
-        let exposed = panel.occlusionState.contains(.visible)
-        if exposed { awaitingOcclusion = false }
-        // Keep Move usable immediately after orderFront, before the first occlusion notification.
-        let movable = active && unlocked && (exposed || awaitingOcclusion)
-        let monitor = active && !unlocked && exposed
-        guard monitor != isMonitoringPointer || movable != panel.isMovableByWindowBackground else { return }
-        if monitor {
-            startMonitoringPointer()
+    /// Status item click. HUD on: compact ↔ expanded in place. HUD off: open under the status item ↔ hidden.
+    func toggle(statusItemFrame buttonFrame: CGRect?, screen: NSScreen?) {
+        guard !suspended else { return }
+        if enabled {
+            switch mode {
+            case .compact, .hidden: expand(menuBarFallback: buttonFrame, screen: screen)
+            case .expanding, .expanded: collapse()
+            case .collapsing: break
+            }
         } else {
-            pointerMonitors = nil
-            cancelHoverCharge()
-        }
-        panel.ignoresMouseEvents = !movable
-        panel.isMovableByWindowBackground = movable
-        updateAccessibility(movable)
-    }
-
-    private func startMonitoringPointer() {
-        let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
-            self?.handlePointerLocation(NSEvent.mouseLocation)
-        }
-        let local = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
-            self?.handlePointerLocation(NSEvent.mouseLocation)
-            return event
-        }
-        pointerMonitors = AnyCancellable {
-            if let global { NSEvent.removeMonitor(global) }
-            if let local { NSEvent.removeMonitor(local) }
-        }
-    }
-
-    private func updateAccessibility(_ interactive: Bool) {
-        panel.setAccessibilityElement(interactive)
-        panel.setAccessibilityIdentifier(interactive ? "cydeck.overlay" : nil)
-        panel.setAccessibilityLabel(interactive ? L10n.text("hud.label") : nil)
-        hostingView?.setAccessibilityElement(interactive)
-    }
-
-    func handlePointerLocation(_ screenPoint: NSPoint) {
-        guard isMonitoringPointer else { return }
-        lastPointerLocation = screenPoint
-        let inside = panel.frame.contains(screenPoint)
-        if !inside {
-            requirePointerExitBeforeCharge = false
-            if hovered { cancelHoverCharge() }
-            return
-        }
-        guard !requirePointerExitBeforeCharge, pointerButtons() == 0 else {
-            if hovered { cancelHoverCharge() }
-            return
-        }
-        guard !hovered else { return }
-        startHoverCharge()
-    }
-
-    /// Begins a 0.5s in-place hover bloom directly on the HUD panel (zero window swap, zero relayout).
-    /// If the pointer remains over the HUD throughout, hands off seamlessly to the Main Panel morph.
-    private func startHoverCharge() {
-        guard panel.screen != nil else { return }
-        finishFrameAnimation()
-        hovered = true
-        panel.ignoresMouseEvents = true
-        if allowsMotion {
-            if bloomRestFrame == nil { bloomRestFrame = panel.frame }
-            let seconds = Double(hoverDwellDuration.components.seconds)
-                + Double(hoverDwellDuration.components.attoseconds) / 1e18
-            startBloomAnimation(to: 1, duration: max(0.08, seconds))
-        }
-        hoverDwellTask?.cancel()
-        let dwell = hoverDwellDuration
-        hoverDwellTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: dwell) } catch { return }
-            self?.completeHoverCharge()
-        }
-    }
-
-    private func completeHoverCharge() {
-        hoverDwellTask = nil
-        guard hovered, visible, !unlocked, !suspended, !suppressedForPanel, pointerButtons() == 0,
-              let screen = panel.screen else {
-            cancelHoverCharge()
-            return
-        }
-        if let last = lastPointerLocation, !panel.frame.contains(last) {
-            cancelHoverCharge()
-            return
-        }
-        let currentFrame = panel.frame
-        let restFrame = bloomRestFrame ?? currentFrame
-        let corner = model.overlayOptions.corner
-        hovered = false
-        stopBloomDisplayLink()
-        onOpenPanel?(currentFrame, restFrame, corner, screen)
-    }
-
-    private func cancelHoverCharge(immediate: Bool = false) {
-        hovered = false
-        hoverDwellTask?.cancel()
-        hoverDwellTask = nil
-        if immediate || !allowsMotion || bloomProgress <= 0 {
-            resetBloomImmediate()
-        } else {
-            startBloomAnimation(to: 0, duration: 0.16)
-        }
-    }
-
-    private func startBloomAnimation(to target: CGFloat, duration: CFTimeInterval) {
-        stopBloomDisplayLink()
-        guard let rest = bloomRestFrame, let host = hostingView else { return }
-        host.metalView.autoresizingMask = []
-        host.metalView.frame = CGRect(origin: .zero, size: rest.size)
-        bloomFrom = bloomProgress
-        bloomTo = target
-        bloomDuration = max(0.01, duration)
-        bloomStartTime = CACurrentMediaTime()
-        let link = panel.displayLink(target: self, selector: #selector(stepBloom(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        link.add(to: .main, forMode: .common)
-        bloomDisplayLink = link
-    }
-
-    @objc private func stepBloom(_ link: CADisplayLink) {
-        guard let rest = bloomRestFrame, let screen = panel.screen ?? NSScreen.main else {
-            resetBloomImmediate()
-            return
-        }
-        let raw = min(1.0, max(0.0, (CACurrentMediaTime() - bloomStartTime) / bloomDuration))
-        let eased = CGFloat(1 - pow(1 - raw, 3))
-        bloomProgress = bloomFrom + (bloomTo - bloomFrom) * eased
-        let scale = 1 + (Self.maxBloomScale - 1) * bloomProgress
-        bloomScale = scale
-        let targetFrame = HUDElementGeometry.bloomedScreenFrame(rest, corner: model.overlayOptions.corner,
-                                                                scale: scale, visibleFrame: screen.visibleFrame)
-        applyBloomGeometry(frame: targetFrame, restSize: rest.size)
-        if raw >= 1.0 {
-            stopBloomDisplayLink()
-            if bloomTo == 0 {
-                resetBloomImmediate()
+            switch mode {
+            case .hidden: openFromMenuBar(under: buttonFrame ?? .zero, screen: screen)
+            case .expanded, .expanding: hide()
+            case .compact, .collapsing: break
             }
         }
     }
 
-    private func applyBloomGeometry(frame: CGRect, restSize: CGSize) {
-        guard restSize.width > 0, restSize.height > 0 else { return }
-        let sx = frame.width / restSize.width
-        let sy = frame.height / restSize.height
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        positioning = true
-        panel.setFrame(frame, display: true)
-        positioning = false
-        if let metal = hostingView?.metalView, let layer = metal.layer {
-            metal.frame = CGRect(origin: .zero, size: restSize)
-            let anchor = layer.anchorPoint
-            let tx = (frame.width - restSize.width) * anchor.x
-            let ty = (frame.height - restSize.height) * anchor.y
-            var transform = CATransform3DMakeTranslation(tx, ty, 0)
-            transform = CATransform3DScale(transform, sx, sy, 1)
-            layer.transform = transform
+    /// Open the full panel (menu item, app reopen): expands the HUD in place, or opens under the status item.
+    func open(statusItemFrame buttonFrame: CGRect?, screen: NSScreen?) {
+        guard !suspended else { return }
+        switch mode {
+        case .expanded, .expanding:
+            window.orderFrontRegardless()
+        case .compact, .hidden:
+            if enabled { expand(menuBarFallback: buttonFrame, screen: screen) }
+            else { openFromMenuBar(under: buttonFrame ?? .zero, screen: screen) }
+        case .collapsing:
+            break
         }
-        CATransaction.commit()
     }
 
-    private func stopBloomDisplayLink() {
-        bloomDisplayLink?.invalidate()
-        bloomDisplayLink = nil
+    /// × / `Esc` (CFG closed) / `⌘W`: collapse to the compact HUD, or hide when the HUD is off.
+    func dismiss() {
+        guard !suspended else { return }
+        if enabled { collapse() } else { hide() }
     }
 
-    private func resetBloomImmediate() {
-        stopBloomDisplayLink()
-        let rest = bloomRestFrame
-        bloomRestFrame = nil
-        bloomProgress = 0
-        bloomScale = 1
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if let metal = hostingView?.metalView {
-            metal.layer?.transform = CATransform3DIdentity
-            metal.autoresizingMask = [.width, .height]
-            if let host = hostingView { metal.frame = host.bounds }
-        }
-        if let rest, panel.frame != rest {
-            positioning = true
-            panel.setFrame(rest, display: true)
-            positioning = false
-            if let host = hostingView { host.metalView.frame = host.bounds }
-        }
-        CATransaction.commit()
-    }
-
-    /// Suppresses the HUD while the Main Panel occupies its place during a seamless morph transition,
-    /// without altering the persisted `overlayOptions`.
-    func setSuppressedForPanel(_ suppressed: Bool, animated: Bool, requireExit: Bool = false) {
-        suppressGeneration &+= 1
-        if suppressed {
-            guard !suppressedForPanel else { return }
-            finishFrameAnimation()
-            suppressedForPanel = true
-            cancelHoverCharge(immediate: true)
-            updateInteraction()
-            guard panel.isVisible else { return }
-            panel.orderOut(nil)
-            panel.alphaValue = 1
-            stopMotion()
-            return
-        }
-
-        guard suppressedForPanel else { return }
-        suppressedForPanel = false
-        requirePointerExitBeforeCharge = requireExit
-        guard enabled else { return }
-        resetBloomImmediate()
-        panel.alphaValue = 1
-        sync(reposition: true, suppressLaunch: true)
-        updateInteraction()
-    }
+    // MARK: - HUD state
 
     // Reconcile visibility before checking occlusion. An ordered-out panel is always occluded.
-    private func sync(restoring: Bool = false, reposition: Bool = false, suppressLaunch: Bool = false) {
+    private func sync(restoring: Bool = false, reposition: Bool = false) {
         let options = model.overlayOptions
         let toggled = enabled != options.isEnabled
         enabled = options.isEnabled
-        let modeChanged = unlocked != model.screen.overlayUnlocked
-        unlocked = model.screen.overlayUnlocked
-        if modeChanged { presentation = nil }
-        if toggled { awaitingOcclusion = enabled }
-        updateInteraction()
         if toggled && !restoring && model.soundEnabled {
             CyberSoundPlayer.shared.play(enabled ? .crtOn : .crtOff)
         }
-        guard enabled else {
-            suppressedForPanel = false
-            model.setOverlayVisible(false)
-            if toggled {
-                pendingLaunch = false
-                close()
-            } else if transition == .powerOff && !allowsMotion {
-                finishClosing()
+        switch mode {
+        case .hidden:
+            guard enabled else {
+                model.setOverlayVisible(false)
+                return
             }
-            return
-        }
-        if suppressedForPanel {
-            presentation = nil
-            stopMotion()
+            showCompact(launch: true)
+        case .compact:
+            guard enabled else {
+                powerOffCompact()
+                return
+            }
+            if toggled || !allowsMotion { cancelHUDTransition() }
+            // Re-enabled during its power-off: the HUD powers back on in place.
+            if toggled { pendingLaunch = true }
+            refreshCompact(reposition: reposition)
+        case .expanding, .expanded, .collapsing:
             model.setOverlayVisible(false)
-            return
         }
-        if toggled || !allowsMotion { cancelTransition() }
-        if asleep || inactive || !panel.occlusionState.contains(.visible) {
-            stopMotion()
-            model.setOverlayVisible(false)
-        }
-        guard !asleep, !inactive else { return }
-        // Do not resize under the pointer, even if a sample changes the visible metrics.
-        if unlocked, dragSettle != nil {
-            if let presentation { updateEffect(presentation) }
-            return
-        }
-        let opening = toggled || !panel.isVisible
-        // Explicit settings changes must apply even before AppKit delivers its first occlusion update.
-        guard opening || modeChanged || placement != options || panel.occlusionState.contains(.visible) else {
-            if reposition, let presentation { position(presentation.estimatedSize(unlocked: unlocked)) }
-            return
-        }
+    }
 
-        // The revision drives the fixture blade step and spark phase. Live motion
-        // comes from the GPU clock, so identical samples must reuse the scene.
+    private func makePresentation() -> OverlayPresentation {
+        // The revision drives the fixture blade step and spark phase. Live motion comes from the GPU clock, so
+        // identical samples must reuse the scene.
         var screen = model.screen
         screen.revision = 0
-        let next = OverlayPresentation(screen: screen, agentActiveRecently: model.agentActiveRecently,
-                                       options: theme.options)
-        if let hostingView {
-            hostingView.engine.withBatchedUpdates {
-                apply(next, opening: opening, reposition: reposition, suppressLaunch: suppressLaunch)
-            }
-        } else {
-            apply(next, opening: opening, reposition: reposition, suppressLaunch: suppressLaunch)
-        }
+        return OverlayPresentation(screen: screen, agentActiveRecently: model.agentActiveRecently, options: theme.options)
     }
 
-    private func apply(_ next: OverlayPresentation, opening: Bool, reposition: Bool, suppressLaunch: Bool = false) {
+    private func makeState(_ next: OverlayPresentation, width: CGFloat) -> SwiftalOverlayState {
+        let fans = next.style == .xray ? MacAnatomyLayout(next.formFactor).fans.count : 0
+        let bank = panel.hudFanRotors(fanCount: fans, readings: next.cutaway, allowMotion: allowsMotion)
+        let rotors: [GPURotor] = (next.style == .xray && !theme.options.reduceMotion) ? bank : []
+        return SwiftalOverlayState(presentation: next, theme: theme, availableWidth: width, fanRotors: rotors,
+                                   sparkPhaseOverride: allowsMotion ? nil : next.sparkPhase)
+    }
+
+    private func compactLayer(_ next: OverlayPresentation, width: CGFloat) -> SwiftalDeckLayer {
+        SwiftalDeckLayer(expansion: 0, hud: makeState(next, width: width), corner: model.overlayOptions.corner)
+    }
+
+    /// The persisted compact HUD frame for `size` (corner + inward offset on the saved display).
+    private func compactFrame(for size: CGSize) -> CGRect? {
         let options = model.overlayOptions
-        let size = next.estimatedSize(unlocked: unlocked)
-        if opening || reposition || placement != options || positionedFrame?.size != size {
-            // Style, lock and badge changes resize in place; corner, display and offset moves stay instant.
-            let samePlace = placement.map { var anchored = $0; anchored.style = options.style; return anchored == options } ?? false
-            position(size, animated: !opening && !reposition && samePlace && positionedFrame != nil)
-        }
-        if opening || presentation != next {
-            guard install(next) else { return }
-            presentation = next
-        }
-        if opening {
-            pendingLaunch = !suppressLaunch
-            panel.orderFrontRegardless()
-            updateInteraction()
-        }
-        updateEffect(next)
+        guard let screen = NSScreen.screens.first(where: { $0.overlayID == options.displayID })
+                ?? NSScreen.main ?? NSScreen.screens.first else { return nil }
+        return OverlayPlacement.frame(size: size, corner: options.corner,
+                                      offset: CGPoint(x: options.offsetX, y: options.offsetY),
+                                      visibleFrame: screen.visibleFrame)
     }
 
-    private func updateEffect(_ next: OverlayPresentation) {
+    private func showCompact(launch: Bool) {
+        guard enabled, !asleep, !inactive else { return }
+        let next = makePresentation()
+        guard let frame = compactFrame(for: next.estimatedSize()), let host = panel.attachCompactSurface() else { return }
+        generation &+= 1
+        origin = .hud
+        mode = .compact
+        setExpansion(0)
+        host.engine.withBatchedUpdates {
+            setWindowFrame(frame)
+            presentation = next
+            placement = model.overlayOptions
+            panel.setDeck(compactLayer(next, width: frame.width))
+        }
+        configureCompactSurface(host, next)
+        window.hasShadow = true
+        pendingLaunch = launch
+        window.orderFrontRegardless()
+        updateCompactEffect(next)
+    }
+
+    private func refreshCompact(reposition: Bool) {
+        guard let host = panel.swiftalHostView ?? panel.attachCompactSurface() else { return }
+        let options = model.overlayOptions
+        let next = makePresentation()
+        let size = next.estimatedSize()
+        host.engine.withBatchedUpdates {
+            if reposition || placement != options || window.frame.size != size {
+                // Style and badge changes resize in place; corner, display and offset moves stay instant.
+                let samePlace = placement.map { var anchored = $0; anchored.style = options.style; return anchored == options } ?? false
+                position(size, animated: !reposition && samePlace)
+            }
+            if presentation != next {
+                presentation = next
+                configureCompactSurface(host, next)
+            }
+            let layer = compactLayer(next, width: window.frame.width)
+            if panel.deck != layer { panel.setDeck(layer) }
+        }
+        updateCompactEffect(next)
+    }
+
+    private func position(_ size: CGSize, animated: Bool) {
+        guard let frame = compactFrame(for: size) else { return }
+        placement = model.overlayOptions
+        let previous = window.frame
+        let canAnimate = animated && isCompactVisible && allowsMotion && previous.size != frame.size
+        finishFrameAnimation()
+        if window.frame != frame { setWindowFrame(frame) }
+        if canAnimate { startFrameAnimation(from: previous, to: window.frame) }
+    }
+
+    private func updateCompactEffect(_ next: OverlayPresentation) {
+        let visible = isCompactVisible
         model.setOverlayVisible(visible)
-        // AppKit may deliver the first occlusion update after a settings change.
-        // Keep hit regions current even while frame delivery is suspended.
-        updateFanRotor(for: next)
-        let updated = makeState(next)
-        if signal?.peek() != updated { signal?.value = updated }
-        guard visible else {
-            stopMotion()
+        guard visible, let host = panel.swiftalHostView else {
+            stopCompactMotion()
             return
         }
-        guard let host = hostingView else { return }
         if pendingLaunch && allowsMotion {
             playLaunchStage(.powerOn, on: host)
         } else if transition == .glitch && !model.crtEffectEnabled {
-            cancelTransition()
+            cancelHUDTransition()
         }
         pendingLaunch = false
         let overdrive = next.strain.tier == .cyberpsychosis
-        let viewport = CGSize(width: positionedFrame?.width ?? panel.frame.width,
-                              height: next.estimatedSize(unlocked: unlocked).height)
+        let viewport = CGSize(width: window.frame.width, height: next.estimatedSize().height)
         let tear = next.style == .xray ? Self.schematicTearRect(viewport: viewport) : .zero
         host.setScreenEffect(model.crtEffectEnabled
             ? .overlay(options: theme.options, launching: transition == .powerOn && allowsMotion,
                        overdrive: overdrive && allowsMotion,
-                       strain: transition == .powerOff ? nil : next.strain, tearRect: tear) : .off)
-
+                       strain: transition == .powerOff ? nil : next.strain, tearRect: tear,
+                       ice: model.iceShield) : .off)
         host.animationSuspended = !allowsMotion
         let fast = next.sparkPhase != nil || transition != nil || (overdrive && model.crtEffectEnabled)
             || (model.crtEffectEnabled && CRTStrainBand(next.strain) > .calm)
-        if !allowsMotion || (!fast && !fanRotors.isSpinning) {
+        let spinning = panel.currentFanRotors.contains { $0.isSpinning }
+        if !allowsMotion || (!fast && !spinning) {
             host.frameRatePolicy = .onDemand
         } else if let override = Self.configuredOverlayFPS {
             host.frameRatePolicy = .capped(override)
@@ -511,11 +428,6 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         return SIMD4(4 / w, 5 / h, 86 / w, 83 / h)
     }
 
-    private func updateFanRotor(for next: OverlayPresentation) {
-        let fanCount = next.style == .xray ? MacAnatomyLayout(next.formFactor).fans.count : 0
-        fanRotors.update(fanCount: fanCount, readings: next.cutaway, allowMotion: allowsMotion)
-    }
-
     private static let configuredOverlayFPS: Int? = {
         guard let raw = ProcessInfo.processInfo.environment["CYDECK_OVERLAY_FPS"],
               let fps = Int(raw), (1...120).contains(fps) else { return nil }
@@ -526,167 +438,451 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         transition = kind
         transitionID &+= 1
         host.playCRTTransition(CRTMath.transition(kind)) { [weak self, transitionID] in
-            guard let self, self.enabled, self.transitionID == transitionID,
-                  let next = self.presentation, let host = self.hostingView else { return }
+            guard let self, self.enabled, self.mode == .compact, self.transitionID == transitionID,
+                  let next = self.presentation, let host = self.panel.swiftalHostView else { return }
             self.transition = nil
             if kind == .powerOn && self.model.crtEffectEnabled && self.allowsMotion {
                 self.playLaunchStage(.glitch, on: host)
             }
-            self.updateEffect(next)
+            self.updateCompactEffect(next)
         }
     }
 
-    private func close() {
-        guard allowsMotion, panel.isVisible, panel.occlusionState.contains(.visible), let host = hostingView else {
-            finishClosing()
+    private func cancelHUDTransition() {
+        guard transition != nil else { return }
+        transitionID &+= 1
+        panel.swiftalHostView?.stopCRTTransition()
+        transition = nil
+    }
+
+    /// HUD turned off while compact: a CRT power-off, then the deck hides (`0 B` GPU retained).
+    private func powerOffCompact() {
+        model.setOverlayVisible(false)
+        guard allowsMotion, isCompactVisible || window.isVisible && window.occlusionState.contains(.visible),
+              let host = panel.swiftalHostView else {
+            finishHide()
             return
         }
+        guard transition != .powerOff else { return }
         transition = .powerOff
         host.animationSuspended = false
         host.frameRatePolicy = .capped(Int(Motion.loopFPS))
         transitionID &+= 1
         host.playCRTTransition(CRTMath.transition(.powerOff)) { [weak self, transitionID] in
             guard let self, self.transitionID == transitionID else { return }
-            self.finishClosing()
+            self.transition = nil
+            if self.enabled { self.sync() } else { self.finishHide() }
         }
     }
 
-    private func cancelTransition() {
-        guard transition != nil else { return }
-        transitionID &+= 1
-        hostingView?.stopCRTTransition()
-        transition = nil
-    }
-
-    private func finishClosing() {
-        guard !enabled else { return }
+    private func stopCompactMotion() {
+        guard mode == .compact else { return }
         finishFrameAnimation()
-        stopMotion()
-        dragSettle?.cancel()
-        dragSettle = nil
-        panel.orderOut(nil)
-        panel.alphaValue = 1
-        panel.contentView = nil
-        hostingView?.retire()
-        hostingView = nil
-        signal = nil
-        presentation = nil
+        cancelHUDTransition()
+        panel.freezeFanRotors()
+        panel.swiftalHostView?.animationSuspended = true
+        panel.swiftalHostView?.frameRatePolicy = .onDemand
     }
 
-    private func stopMotion() {
-        finishFrameAnimation()
-        cancelTransition()
-        fanRotors.freeze(at: GPUMotionClock.now())
-        hostingView?.animationSuspended = true
-        hostingView?.frameRatePolicy = .onDemand
-    }
-
-    private func makeState(_ next: OverlayPresentation) -> SwiftalOverlayState {
-        let rotors: [GPURotor] = (next.style == .xray && !theme.options.reduceMotion) ? fanRotors.rotors : []
-        return SwiftalOverlayState(presentation: next, theme: theme, unlocked: unlocked,
-                                   availableWidth: positionedFrame?.width ?? panel.frame.width,
-                                   fanRotors: rotors,
-                                   sparkPhaseOverride: allowsMotion ? nil : next.sparkPhase)
-    }
-
-    private func install(_ next: OverlayPresentation) -> Bool {
+    private func configureCompactSurface(_ host: SwiftalHostView, _ next: OverlayPresentation) {
         let opaque = !theme.options.gutterEffects
-        let clear: ColorRGBA = opaque ? Ink.ground.rgba : .clear
-        if signal == nil {
-            _ = PanelFonts.shared
-            updateFanRotor(for: next)
-            let signal = Signal(makeState(next))
-            let lock: @Sendable () -> Void = { [weak self] in
-                Task { @MainActor [weak self] in
-                    guard let self, self.unlocked else { return }
-                    self.toggleMoveMode()
-                }
-            }
-            do {
-                let view = try SwiftalHostView(clearColor: clear, context: SwiftalMetalContext.shared()) {
-                    SwiftalOverlayHUDView(state: signal.value, onLock: lock)
-                }
-                view.allowsWindowDrag = true
-                view.acceptsFirstMouseClick = true
-                view.autoresizingMask = [.width, .height]
-                view.wantsLayer = true
-                view.layer?.masksToBounds = true
-                self.hostingView = view
-                self.signal = signal
-            } catch {
-                NSLog("Cydeck HUD Metal initialization failed: %@", String(describing: error))
-                return false
-            }
+        host.updateClearColor(opaque ? Ink.ground.rgba : .clear)
+        host.layer?.cornerRadius = next.style.cornerRadius
+        installGlass(opaque ? nil : next)
+        window.setAccessibilityLabel(L10n.text("hud.label"))
+    }
+
+    private func configurePanelSurface(_ host: SwiftalHostView?) {
+        host?.updateClearColor(.clear)
+        host?.layer?.cornerRadius = CydeckDeckPanel.cornerRadius
+        glassView?.isHidden = true
+        window.setAccessibilityLabel(L10n.text("menu.popover"))
+    }
+
+    /// Liquid Glass (or a HUD blur) behind the compact HUD: a sibling under the one host view, never a wrapper.
+    private func installGlass(_ next: OverlayPresentation?) {
+        guard let next else {
+            glassView?.isHidden = true
+            return
         }
-        guard let hostingView else { return false }
-        hostingView.layer?.cornerRadius = next.style.cornerRadius
-        if hostingView.window == nil || (panel.contentView === hostingView) != opaque {
-            if hostingView.window != nil {
-                hostingView.updateClearColor(clear)
-                if panel.contentView === hostingView { panel.contentView = nil }
-                else { hostingView.removeFromSuperview() }
-            }
-            hostingView.frame = CGRect(origin: .zero, size: panel.frame.size)
-            if opaque {
-                panel.contentView = hostingView
-            } else if #available(macOS 26.0, *) {
-                let glass = NSGlassEffectView(frame: hostingView.frame)
-                glass.style = .clear
-                glass.wantsLayer = true
-                glass.layer?.masksToBounds = true
-                glass.contentView = hostingView
-                panel.contentView = glass
+        let glass: NSView
+        if let glassView {
+            glass = glassView
+        } else {
+            if #available(macOS 26.0, *) {
+                let view = NSGlassEffectView(frame: container.bounds)
+                view.style = .clear
+                glass = view
             } else {
-                let blur = NSVisualEffectView(frame: hostingView.frame)
-                blur.material = .hudWindow
-                blur.blendingMode = .behindWindow
-                blur.state = .active
-                blur.wantsLayer = true
-                blur.layer?.masksToBounds = true
-                blur.addSubview(hostingView)
-                panel.contentView = blur
+                let view = NSVisualEffectView(frame: container.bounds)
+                view.material = .hudWindow
+                view.blendingMode = .behindWindow
+                view.state = .active
+                glass = view
             }
-            updateAccessibility(panel.isMovableByWindowBackground || hovered)
+            glass.wantsLayer = true
+            glass.layer?.masksToBounds = true
+            container.addSubview(glass, positioned: .below, relativeTo: panel.controller.view)
+            glassView = glass
         }
-        if #available(macOS 26.0, *), let glass = panel.contentView as? NSGlassEffectView {
-            glass.cornerRadius = next.style.cornerRadius
-            glass.layer?.cornerRadius = next.style.cornerRadius
+        glass.frame = container.bounds
+        glass.autoresizingMask = [.width, .height]
+        glass.alphaValue = 1
+        glass.isHidden = false
+        let radius = next.style.cornerRadius
+        glass.layer?.cornerRadius = radius
+        if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
+            glass.cornerRadius = radius
             let rgb = next.tint
             let tint = NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 0.56)
             if glass.tintColor != tint { glass.tintColor = tint }
-        } else if let blur = panel.contentView as? NSVisualEffectView {
-            blur.layer?.cornerRadius = next.style.cornerRadius
+        }
+    }
+
+    /// During the flight the glass stays on the HUD rect and fades out while the bezel takes over.
+    private func updateGlassForFlight(_ rect: Rect2D?) {
+        guard let glass = glassView, !glass.isHidden else { return }
+        guard let rect else {
+            glass.isHidden = true
+            return
+        }
+        let height = container.bounds.height
+        glass.autoresizingMask = []
+        glass.frame = CGRect(x: CGFloat(rect.x), y: height - CGFloat(rect.y + rect.height),
+                             width: CGFloat(rect.width), height: CGFloat(rect.height))
+        glass.alphaValue = CGFloat(max(0, 1 - expansion / 0.3))
+    }
+
+    private func setWindowFrame(_ frame: CGRect) {
+        positioning = true
+        defer { positioning = false }
+        window.setFrame(frame, display: false)
+    }
+
+    private func setExpansion(_ value: Float) {
+        expansion = value
+        window.expansion = value
+    }
+
+    // MARK: - Compact gestures
+
+    private func handlePointer(_ event: NSEvent) -> Bool {
+        guard mode == .compact else { return false }
+        guard !suspended else { return true }
+        let point = pointerLocation(event)
+        switch event.type {
+        case .leftMouseDown:
+            finishFrameAnimation()
+            gesture = HUDPointerGesture(at: point, frame: window.frame)
+        case .leftMouseDragged:
+            guard var next = gesture else { return true }
+            if let frame = next.move(to: point) {
+                positioning = true
+                window.setFrameOrigin(frame.origin)
+                positioning = false
+            }
+            gesture = next
+        case .leftMouseUp:
+            guard var next = gesture else { return true }
+            gesture = nil
+            switch next.end(at: point) {
+            case .click: expand()
+            case .drag(let frame): commitDrag(frame)
+            }
+        default:
+            return false
         }
         return true
     }
 
-    private func position(_ size: CGSize, animated: Bool = false) {
-        dragSettle?.cancel()
-        dragSettle = nil
-        let options = model.overlayOptions
-        guard let screen = NSScreen.screens.first(where: { $0.overlayID == options.displayID })
-                ?? NSScreen.main ?? NSScreen.screens.first else { return }
-        let frame = OverlayPlacement.frame(size: size, corner: options.corner,
-                                           offset: CGPoint(x: options.offsetX, y: options.offsetY),
-                                           visibleFrame: screen.visibleFrame)
-        placement = options
-        let previous = panel.frame
-        let canAnimate = animated && visible && allowsMotion && !hovered && bloomRestFrame == nil
-            && hostingView != nil && previous.size != frame.size
-        finishFrameAnimation()
-        positioning = true
-        defer { positioning = false }
-        if panel.frame != frame {
-            cancelHoverCharge(immediate: true)
-            panel.setFrame(frame, display: true)
-            if isMonitoringPointer { handlePointerLocation(NSEvent.mouseLocation) }
+    /// Snap magnetically to the nearest corner and persist the inward offset in `OverlayHUDOptions`.
+    private func commitDrag(_ frame: CGRect) {
+        if window.frame.origin != frame.origin { setWindowFrame(CGRect(origin: frame.origin, size: window.frame.size)) }
+        guard let screen = window.screen ?? NSScreen.main else { return }
+        let snap = OverlayPlacement.snapped(frame: window.frame, visibleFrame: screen.visibleFrame)
+        let next = OverlayHUDOptions(isEnabled: true, corner: snap.corner, offsetX: Double(snap.offset.x),
+                                     offsetY: Double(snap.offset.y), displayID: screen.overlayID,
+                                     style: model.overlayOptions.style)
+        if next == model.overlayOptions {
+            refreshCompact(reposition: true)
+        } else {
+            model.setOverlayOptions(next)
         }
-        positionedFrame = panel.frame
-        if canAnimate { startFrameAnimation(from: previous, to: panel.frame) }
     }
 
+    // MARK: - Expand / collapse
+
+    /// Compact → expanded in place: one frame change to `panelFrame`, then `expansion 0 → 1`.
+    func expand(menuBarFallback buttonFrame: CGRect? = nil, screen fallbackScreen: NSScreen? = nil) {
+        guard !suspended else { return }
+        if mode == .hidden {
+            guard enabled else {
+                openFromMenuBar(under: buttonFrame ?? .zero, screen: fallbackScreen)
+                return
+            }
+            showCompact(launch: false)
+        }
+        guard mode == .compact, let screen = window.screen ?? NSScreen.main,
+              let host = panel.swiftalHostView, let hud = presentation else {
+            if mode == .hidden { openFromMenuBar(under: buttonFrame ?? .zero, screen: fallbackScreen) }
+            return
+        }
+        generation &+= 1
+        gesture = nil
+        stopCompactMotion()
+        model.setOverlayVisible(false)
+        let hudFrame = window.frame
+        let corner = model.overlayOptions.corner
+        panel.resize(on: screen)
+        let panelFrame = OverlayPanelPlacement.morphFrame(for: panel.size, over: hudFrame, corner: corner,
+                                                          visibleFrame: screen.visibleFrame)
+        origin = .hud
+        mode = .expanding
+        expandedFrame = panelFrame
+        // The deck always lands on `Z0 SYS` at its top (CFG closed), so the flight meets live Z0 nodes 1:1.
+        panel.prepareForHUDExpand()
+        panel.open(on: screen, suppressCRTTransition: true)
+        let rect = HUDElementGeometry.hudRectInPanel(hudFrame: hudFrame, panelFrame: panelFrame)
+        host.engine.withBatchedUpdates {
+            setWindowFrame(panelFrame)
+            panel.reconcile()
+            guard !theme.options.reduceMotion, panel.isExposed else { return }
+            window.hasShadow = false
+            let targets = panel.extractMorphTargets()
+            panel.setDeck(SwiftalDeckLayer(expansion: 0, hud: makeState(hud, width: hudFrame.width),
+                                           hudRectInPanel: rect, corner: corner, targets: targets))
+        }
+        guard panel.deck.isFlying else {
+            settleExpanded()
+            return
+        }
+        _ = host.engine.buildSceneSync()
+        updateGlassForFlight(rect)
+        let gen = generation
+        startFlight(from: 0, to: 1, duration: Motion.deckExpand) { [weak self] in
+            guard let self, self.generation == gen else { return }
+            self.settleExpanded()
+        }
+    }
+
+    private func settleExpanded() {
+        stopFlight()
+        mode = .expanded
+        setExpansion(1)
+        let host = panel.swiftalHostView
+        if let host {
+            host.engine.withBatchedUpdates { panel.setDeck(SwiftalDeckLayer()) }
+            _ = host.engine.buildSceneSync()
+        } else {
+            panel.setDeck(SwiftalDeckLayer())
+        }
+        configurePanelSurface(host)
+        window.hasShadow = true
+        window.invalidateShadow()
+        window.makeKeyAndOrderFront(nil)
+        if let host { window.makeFirstResponder(host.metalView) }
+    }
+
+    /// Expanded → compact: the `0.12 s` Z-return to `Z0` (from Z1/Z2/CFG), then `expansion 1 → 0`, then one frame
+    /// change to the exact HUD frame. With the HUD off the deck hides instead.
+    func collapse() {
+        guard !suspended else { return }
+        switch mode {
+        case .expanded:
+            break
+        case .expanding:
+            stopFlight()
+        default:
+            return
+        }
+        guard enabled else {
+            hide()
+            return
+        }
+        generation &+= 1
+        let gen = generation
+        mode = .collapsing
+        stopOutsideClickMonitor()
+        panel.returnToSystemStratum { [weak self] in
+            guard let self, self.generation == gen, self.mode == .collapsing else { return }
+            self.flyToHUD()
+        }
+    }
+
+    private func flyToHUD() {
+        let next = makePresentation()
+        let size = next.estimatedSize()
+        let options = model.overlayOptions
+        let deckFrame = window.frame
+        let screen = window.screen ?? NSScreen.main
+        var target = compactFrame(for: size) ?? CGRect(origin: deckFrame.origin, size: size)
+        var corner = options.corner
+        let moved = expandedFrame.map { hypot($0.minX - deckFrame.minX, $0.minY - deckFrame.minY) > 0.5 } ?? false
+        if origin == .hud, moved, let screen {
+            // The user moved the expanded deck: the HUD lands in the same corner of the moved deck, snapped and
+            // persisted like a compact drag.
+            let visible = screen.visibleFrame
+            let anchored = OverlayPanelPlacement.hudFrame(for: size, anchoredIn: deckFrame, corner: corner,
+                                                          visibleFrame: visible)
+            let snap = OverlayPlacement.snapped(frame: anchored, visibleFrame: visible)
+            corner = snap.corner
+            let persisted = OverlayHUDOptions(isEnabled: true, corner: snap.corner, offsetX: Double(snap.offset.x),
+                                              offsetY: Double(snap.offset.y), displayID: screen.overlayID,
+                                              style: options.style)
+            model.setOverlayOptions(persisted)
+            target = OverlayPlacement.frame(size: size, corner: snap.corner, offset: snap.offset, visibleFrame: visible)
+        }
+        guard let host = panel.swiftalHostView, panel.isExposed, !theme.options.reduceMotion,
+              deckFrame.contains(target) else {
+            landCompact(target, next)
+            return
+        }
+        let rect = HUDElementGeometry.hudRectInPanel(hudFrame: target, panelFrame: deckFrame)
+        let targets = panel.extractMorphTargets()
+        window.hasShadow = false
+        host.engine.withBatchedUpdates {
+            panel.setDeck(SwiftalDeckLayer(expansion: 1, hud: makeState(next, width: target.width),
+                                           hudRectInPanel: rect, corner: corner, targets: targets))
+        }
+        let gen = generation
+        startFlight(from: 1, to: 0, duration: Motion.deckCollapse) { [weak self] in
+            guard let self, self.generation == gen else { return }
+            self.landCompact(target, next)
+        }
+    }
+
+    private func landCompact(_ frame: CGRect, _ next: OverlayPresentation) {
+        stopFlight()
+        guard enabled, let host = panel.swiftalHostView ?? panel.attachCompactSurface() else {
+            finishHide()
+            return
+        }
+        host.engine.withBatchedUpdates {
+            panel.endExposureKeepingSurface()
+            setWindowFrame(frame)
+            mode = .compact
+            origin = .hud
+            setExpansion(0)
+            presentation = next
+            placement = model.overlayOptions
+            panel.setDeck(compactLayer(next, width: frame.width))
+        }
+        _ = host.engine.buildSceneSync()
+        configureCompactSurface(host, next)
+        window.hasShadow = true
+        window.invalidateShadow()
+        window.orderFrontRegardless()
+        updateCompactEffect(next)
+    }
+
+    /// HUD off: open the full deck anchored under the status item (`expansion = 1`, outside click closes).
+    func openFromMenuBar(under buttonFrame: CGRect, screen: NSScreen?) {
+        guard !suspended, mode == .hidden else { return }
+        let screen = screen ?? NSScreen.main
+        panel.resize(on: screen)
+        let visible = screen?.visibleFrame ?? CGRect(origin: .zero, size: panel.size)
+        let origin = OverlayPanelPlacement.menuBarOrigin(for: panel.size, under: buttonFrame, visibleFrame: visible)
+        generation &+= 1
+        self.origin = .menuBar
+        mode = .expanded
+        expandedFrame = nil
+        setExpansion(1)
+        panel.setDeck(SwiftalDeckLayer())
+        setWindowFrame(CGRect(origin: origin, size: panel.size))
+        window.hasShadow = true
+        panel.open(on: screen)
+        window.makeKeyAndOrderFront(nil)
+        panel.reconcile()
+        configurePanelSurface(panel.swiftalHostView)
+        window.invalidateShadow()
+        startOutsideClickMonitor()
+    }
+
+    /// HUD off: close the deck (CRT power-off when animated), then order it out and retire the one host view.
+    func hide() {
+        guard mode != .hidden else { return }
+        generation &+= 1
+        stopFlight()
+        stopOutsideClickMonitor()
+        let gen = generation
+        guard !theme.options.reduceMotion, panel.shown, panel.isExposed, window.isVisible else {
+            finishHide()
+            return
+        }
+        mode = .collapsing
+        panel.requestClose { [weak self] in
+            guard let self, self.generation == gen else { return }
+            self.finishHide()
+        }
+    }
+
+    private func finishHide() {
+        stopFlight()
+        stopOutsideClickMonitor()
+        transitionID &+= 1
+        transition = nil
+        gesture = nil
+        mode = .hidden
+        setExpansion(0)
+        window.orderOut(nil)
+        panel.retireSurface()
+        panel.setDeck(SwiftalDeckLayer())
+        presentation = nil
+        placement = nil
+        glassView?.removeFromSuperview()
+        glassView = nil
+        model.setOverlayVisible(false)
+    }
+
+    // MARK: - Flight
+
+    private func startFlight(from: Float, to: Float, duration: CFTimeInterval,
+                             completion: @escaping @MainActor () -> Void) {
+        stopFlight()
+        flight = Flight(from: from, to: to, start: CACurrentMediaTime(), duration: duration, completion: completion)
+        let link = window.displayLink(target: self, selector: #selector(stepFlight(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func stepFlight(_ link: CADisplayLink) {
+        advanceFlight(to: CACurrentMediaTime())
+    }
+
+    /// Advances the running flight to `time` (the display link calls this every frame).
+    func advanceFlight(to time: CFTimeInterval) {
+        guard let flight else { return }
+        let raw = min(1, max(0, (time - flight.start) / flight.duration))
+        // Expand: quintic out. Collapse: cubic in-out.
+        let eased = flight.to > flight.from ? 1 - pow(1 - raw, 5)
+            : raw < 0.5 ? 4 * raw * raw * raw : 1 - pow(-2 * raw + 2, 3) / 2
+        let value = flight.from + (flight.to - flight.from) * Float(eased)
+        setExpansion(value)
+        var layer = panel.deck
+        layer.expansion = value
+        panel.setDeck(layer)
+        updateGlassForFlight(layer.hudRectInPanel)
+        if raw >= 1 { completeFlight() }
+    }
+
+    /// Lands the running flight on its endpoint at once (Reduce Motion turned on mid-flight, tests).
+    func completeFlight() {
+        guard let flight else { return }
+        stopFlight()
+        flight.completion()
+    }
+
+    private func stopFlight() {
+        link?.invalidate()
+        link = nil
+        flight = nil
+    }
+
+    // MARK: - Frame animation (compact)
+
     private func startFrameAnimation(from old: CGRect, to new: CGRect) {
-        guard let metal = hostingView?.metalView, let layer = metal.layer,
+        guard let metal = panel.swiftalHostView?.metalView, let layer = metal.layer,
               new.width > 0, new.height > 0, old.width > 0, old.height > 0 else { return }
         let sx = old.width / new.width, sy = old.height / new.height
         // The anchored HUD corner stays fixed: right/top edges that did not move pin the scale there.
@@ -708,42 +904,65 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         layer.add(animation, forKey: Self.frameAnimationKey)
     }
 
-    /// Lands the HUD resize on its final frame at once (drag, hide, close, hover bloom, Reduce Motion).
+    /// Lands the HUD resize on its final frame at once (drag, expand, hide, Reduce Motion).
     private func finishFrameAnimation() {
-        hostingView?.metalView.layer?.removeAnimation(forKey: Self.frameAnimationKey)
+        panel.swiftalHostView?.metalView.layer?.removeAnimation(forKey: Self.frameAnimationKey)
     }
 
-    func windowDidMove(_ notification: Notification) {
-        guard unlocked, !suspended, !positioning, panel.frame != positionedFrame else { return }
-        finishFrameAnimation()
-        scheduleDragSettle()
-    }
+    // MARK: - Window events
 
-    /// Snap and persist only after the live drag finishes, so `setFrame` never fights the pointer mid-drag.
-    private func scheduleDragSettle() {
-        dragSettle?.cancel()
-        dragSettle = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
-            self?.commitDraggedFrame()
+    private func occlusionChanged() {
+        switch mode {
+        case .compact: sync()
+        case .expanded, .expanding, .collapsing: panel.reconcile()
+        case .hidden: break
         }
     }
 
-    private func commitDraggedFrame() {
-        dragSettle = nil
-        guard unlocked, !suspended, !positioning, panel.isVisible else { return }
-        if (NSEvent.pressedMouseButtons & 1) != 0 {
-            scheduleDragSettle()
-            return
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        dismiss()
+        return false
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        guard mode == .expanded, let screen = window.screen else { return }
+        panel.resize(on: screen)
+        let frame = window.frame
+        guard frame.size != panel.size else { return }
+        // Keep the top-left corner where the user left it.
+        setWindowFrame(CGRect(x: frame.minX, y: frame.maxY - panel.size.height,
+                              width: panel.size.width, height: panel.size.height))
+        panel.reconcile()
+    }
+
+    private func startOutsideClickMonitor() {
+        stopOutsideClickMonitor()
+        let events: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let global = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] _ in
+            MainActor.assumeIsolated { self?.outsideClick(at: NSEvent.mouseLocation, window: nil) }
         }
-        guard let screen = panel.screen else { return }
-        let snap = OverlayPlacement.snapped(frame: panel.frame, visibleFrame: screen.visibleFrame)
-        let next = OverlayHUDOptions(isEnabled: true, corner: snap.corner, offsetX: snap.offset.x,
-                                     offsetY: snap.offset.y, displayID: screen.overlayID, style: model.overlayOptions.style)
-        if next == model.overlayOptions {
-            sync(reposition: true)
-        } else {
-            model.setOverlayOptions(next)
+        let local = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+            if let self, event.window !== self.window {
+                let point = event.window.map { $0.convertPoint(toScreen: event.locationInWindow) } ?? NSEvent.mouseLocation
+                self.outsideClick(at: point, window: event.window)
+            }
+            return event
         }
+        outsideClickMonitor = AnyCancellable {
+            if let global { NSEvent.removeMonitor(global) }
+            if let local { NSEvent.removeMonitor(local) }
+        }
+    }
+
+    private func outsideClick(at point: CGPoint, window other: NSWindow?) {
+        guard origin == .menuBar, mode == .expanded, !suspended, window.isVisible, !window.frame.contains(point) else { return }
+        // The status item toggles on its own (mouse-up); a dismiss here would reopen it.
+        if let button = statusItemFrame(), button.contains(point) { return }
+        hide()
+    }
+
+    private func stopOutsideClickMonitor() {
+        outsideClickMonitor = nil
     }
 }
 

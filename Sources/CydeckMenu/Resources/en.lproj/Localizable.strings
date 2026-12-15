@@ -113,9 +113,8 @@
 "gpu.tiler" = "Tiler %@";
 "hud.active" = ", active";
 "hud.agents" = "Agents: %@";
+"hud.help" = "Click to open the panel · drag to move";
 "hud.label" = "Cydeck Overlay HUD";
-"hud.lock" = "Lock";
-"hud.openPanel" = "Open Panel";
 "hud.strip" = "Strip";
 "implant.audio" = "Audio";
 "implant.bus" = "Bus";
@@ -130,6 +129,7 @@
 "implant.vacant" = "No Device";
 "implant.vacantBadge" = "--";
 "implant.vendor" = "Vendor";
+"inspector.nominal" = "No active hardware warning";
 "inspector.trace" = "▸ TRACE PID %@";
 "inspector.traceLabel" = "Trace the top %@ process, %@, PID %@, in PROC";
 "login.approval" = "Allow Cydeck in System Settings › Login Items.";
@@ -149,7 +149,6 @@
 "menu.chip" = "Chip Icon";
 "menu.help" = "Show or hide the Cydeck popover.";
 "menu.items" = "Show in Menu Bar";
-"menu.move" = "Move HUD";
 "menu.open" = "Open Cydeck";
 "menu.popover" = "Cydeck popover";
 "metric.battery" = "Battery";
@@ -224,7 +223,6 @@
 "settings.hud" = "Overlay HUD";
 "settings.login" = "Launch at Login";
 "settings.menu" = "Menu Bar";
-"settings.move" = "Move HUD";
 "settings.sound" = "Sound Effects";
 "settings.soundOff" = ", sound off";
 "settings.soundOn" = ", sound on";
@@ -317,5 +315,11 @@
 "unit.percent" = "percent";
 "unit.rate" = "mebibytes per second";
 "warning.disk" = "Less than 10 GiB of disk space left";
-"warning.jump" = "Opens SYS with the affected metric selected";
 "warning.thermal" = "High temperatures are limiting performance";
+"settings.ice" = "ICE Shield";
+"settings.iceHelp" = "How much raw overload VFX passes through. Readings are never filtered.";
+"ice.seal" = "SEAL";
+"ice.damp" = "DAMP";
+"ice.standard" = "STD";
+"ice.raw" = "RAW";
+"rail.strain" = "Strain %@";

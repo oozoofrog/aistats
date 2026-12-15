@@ -11,7 +11,7 @@ struct CutawayReadings: Equatable {
     }
 
     let components: [MetricID: MetricDisplay]
-    let faults: [MetricID: ComponentFault]
+    var faults: [MetricID: ComponentFault]
     let hasBattery: Bool
     let pCorePercent: Double?
     let eCorePercent: Double?
@@ -180,8 +180,6 @@ struct FanRotorBank: Equatable, Sendable {
 
 struct OverlayPresentation: Equatable {
     // Swiftal builds its scene on a separate queue, outside the caller's task-local scope.
-    let lockTitle = L10n.text("hud.lock")
-    let openPanelTitle = L10n.text("hud.openPanel")
     let style: OverlayStyle
     let formFactor: MacFormFactor
     let cutaway: CutawayReadings
@@ -218,12 +216,15 @@ struct OverlayPresentation: Equatable {
     let agentCount: Int
     let agentActive: Bool
     let sparkPhase: Double?
+    /// CFG ICE Shield (overload VFX gain only).
+    let ice: ICEShieldLevel
     var worstFault: ComponentFault { strain.faults.values.max() ?? .none }
     var showsAgentBadge: Bool { agentCount > 0 || agentActive }
 
     init(screen: ScreenSnapshot, agentActiveRecently: Bool, options: DisplayOptions) {
         let strain = SystemStrain(screen.sample)
         self.strain = strain
+        ice = screen.iceShield
         style = screen.overlayOptions.style
         formFactor = screen.hardware.formFactor
         cutaway = CutawayReadings(screen, strain: strain, options: options)
@@ -260,15 +261,16 @@ struct OverlayPresentation: Equatable {
     var cellWidth: CGFloat { 64 - 6 * CGFloat(max(0, cells.count - 3)) }
     var badgeWidth: CGFloat { showsAgentBadge ? 44 + CGFloat(max(0, String(agentCount).count - 1)) * 9 : 0 }
 
-    func estimatedSize(unlocked: Bool) -> CGSize {
+    /// Compact HUD size (`~260×88 pt` X-Ray, `~240×48 pt` Minimal): the deck window's frame at `expansion = 0`.
+    func estimatedSize() -> CGSize {
         if style == .xray {
             // Reserve 118 points for the chassis, gauge and outer insets.
             let metrics = max(148, CGFloat(cells.count) * (cells.count == 5 ? 42 : 47))
-            let footer = 148 + max(0, badgeWidth - 18) + (unlocked ? 34 : 0)
+            let footer = 148 + max(0, badgeWidth - 18)
             return CGSize(width: 118 + max(metrics, footer), height: 88)
         }
         let readings = cells.isEmpty ? 128 : CGFloat(cells.count) * cellWidth
-        return CGSize(width: 56 + readings + badgeWidth + (unlocked ? 66 : 0), height: 48)
+        return CGSize(width: 56 + readings + badgeWidth, height: 48)
     }
 }
 
@@ -283,29 +285,6 @@ extension OverlayPresentation {
 }
 
 enum OverlayPanelPlacement {
-    static func windowOrigin(for panelSize: CGSize, anchoredNear hudFrame: CGRect,
-                             visibleFrame: CGRect) -> CGPoint {
-        let gap: CGFloat = 10
-        let maxX = visibleFrame.maxX - panelSize.width
-        let maxY = visibleFrame.maxY - panelSize.height
-        var x = hudFrame.midX - panelSize.width / 2
-        var y = hudFrame.maxY - panelSize.height
-        if hudFrame.maxX + gap <= maxX {
-            x = hudFrame.maxX + gap
-        } else if hudFrame.minX - gap - panelSize.width >= visibleFrame.minX {
-            x = hudFrame.minX - gap - panelSize.width
-        } else if hudFrame.minY - gap - panelSize.height >= visibleFrame.minY {
-            y = hudFrame.minY - gap - panelSize.height
-        } else if hudFrame.maxY + gap <= maxY {
-            y = hudFrame.maxY + gap
-        } else {
-            x = visibleFrame.midX - panelSize.width / 2
-            y = visibleFrame.midY - panelSize.height / 2
-        }
-        return CGPoint(x: max(visibleFrame.minX, min(x, maxX)),
-                       y: max(visibleFrame.minY, min(y, maxY)))
-    }
-
     /// Places the main panel directly over the HUD anchored to the same screen corner,
     /// so expanding from the HUD keeps the pointer inside the panel and stays within `visibleFrame`.
     static func morphFrame(for panelSize: CGSize, over hudFrame: CGRect,
@@ -335,27 +314,21 @@ enum OverlayPanelPlacement {
         return CGRect(origin: CGPoint(x: x, y: y), size: size)
     }
 
-    /// Layer transform mapping a view's full `target` bounds onto `source` (both in screen coordinates),
-    /// independent of the layer's `anchorPoint`, enabling zero-relayout GPU morphing.
-    static func morphTransform(from source: CGRect, to target: CGRect,
-                               anchorPoint: CGPoint = .zero) -> CATransform3D {
-        guard target.width > 0, target.height > 0, source.width > 0, source.height > 0 else {
-            return CATransform3DIdentity
-        }
-        let sx = source.width / target.width
-        let sy = source.height / target.height
-        let localX = source.minX - target.minX
-        let localY = source.minY - target.minY
-        let ax = anchorPoint.x * target.width
-        let ay = anchorPoint.y * target.height
-        let tx = localX - ax * (1 - sx)
-        let ty = localY - ay * (1 - sy)
-        var transform = CATransform3DMakeTranslation(tx, ty, 0)
-        transform = CATransform3DScale(transform, sx, sy, 1)
-        return transform
+    /// Inverse of `morphFrame`: the compact HUD frame anchored to `corner` of a (possibly user-moved) expanded deck
+    /// frame, clamped inside `visibleFrame`. Moving the expanded deck moves the HUD it collapses into.
+    static func hudFrame(for hudSize: CGSize, anchoredIn panelFrame: CGRect, corner: OverlayCorner,
+                         visibleFrame: CGRect) -> CGRect {
+        let size = CGSize(width: min(hudSize.width, visibleFrame.width), height: min(hudSize.height, visibleFrame.height))
+        let right = corner == .bottomRight || corner == .topRight
+        let top = corner == .topRight || corner == .topLeft
+        let rawX = right ? panelFrame.maxX - size.width : panelFrame.minX
+        let rawY = top ? panelFrame.maxY - size.height : panelFrame.minY
+        let x = max(visibleFrame.minX, min(rawX, visibleFrame.maxX - size.width))
+        let y = max(visibleFrame.minY, min(rawY, visibleFrame.maxY - size.height))
+        return CGRect(origin: CGPoint(x: x, y: y), size: size)
     }
 
-    /// Places a bezelless menu-bar panel centered directly under the status item button,
+    /// Places the deck opened from the menu bar (HUD off) centered directly under the status item button,
     /// clamped inside `visibleFrame` with a small margin.
     static func menuBarOrigin(for panelSize: CGSize, under buttonFrame: CGRect,
                               visibleFrame: CGRect) -> CGPoint {

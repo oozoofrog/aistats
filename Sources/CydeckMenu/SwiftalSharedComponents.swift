@@ -523,9 +523,9 @@ struct CydeckStageLayout: Equatable, Sendable {
     }
 }
 
-/// The one bezel shared by the Overlay HUD, the Main Panel and the HUD ↔ Panel morph: fill, rim, corner
-/// radius and four interior corner L-brackets. The morph interpolates `hud(...)` (`t = 0`) into `panel(...)`
-/// (`t = 1`), so both handoffs land on exactly the resting bezel of the surface they hand off to.
+/// The one bezel of the single deck view: fill, rim, corner radius and four interior corner L-brackets. The deck
+/// interpolates `hud(...)` (`expansion = 0`) into `panel(...)` (`expansion = 1`), so both ends land on exactly the
+/// resting bezel of the compact HUD and of the Main Panel.
 enum SwiftalBezelFrame {
     struct Style: Equatable, Sendable {
         var rect: Rect2D
@@ -543,35 +543,31 @@ enum SwiftalBezelFrame {
     static let criticalRim = ColorRGBA(r: 1, g: 0.19, b: 0.32)
 
     /// Fault / strain-reactive rim shared by both surfaces.
-    static func rimColor(worstFault: ComponentFault, unlocked: Bool = false, agentActive: Bool = false,
-                         options: DisplayOptions) -> ColorRGBA {
-        if options.increaseContrast { return Ink.focus.rgba }
-        if unlocked { return Ink.yellow.rgba }
-        if !options.gutterEffects { return Ink.focus.rgba }
-        switch worstFault {
-        case .critical: return criticalRim
-        case .warning: return Ink.amber.rgba
-        case .none: return Ink.cyan.rgba.opacity(agentActive ? 1 : 0.35)
-        }
+    static func rimColor(worstFault: ComponentFault, agentActive: Bool = false, options: DisplayOptions) -> ColorRGBA {
+        rimColor(load: DeckLoad(score: 0, worst: worstFault), agentActive: agentActive, options: options)
     }
 
-    /// Resting HUD bezel. `bloomScale` reproduces the hover bloom's layer scale for the morph handoff.
-    static func hud(rect: Rect2D, presentation p: OverlayPresentation, theme: Theme, unlocked: Bool = false,
-                    bloomScale: Float = 1) -> Style {
+    /// Semantic load rim: calm cyan (35 %), amber when elevated, crimson `#FF3052` from overload up. Increase
+    /// Contrast and Reduce Transparency keep the crisp focus rim.
+    static func rimColor(load: DeckLoad, agentActive: Bool = false, options: DisplayOptions) -> ColorRGBA {
+        if options.increaseContrast || !options.gutterEffects { return Ink.focus.rgba }
+        return load == .normal ? Ink.cyan.rgba.opacity(agentActive ? 1 : 0.35) : load.ink
+    }
+
+    /// Resting compact HUD bezel (`expansion = 0`).
+    static func hud(rect: Rect2D, presentation p: OverlayPresentation, theme: Theme) -> Style {
         let options = theme.options
-        let s = max(1, bloomScale)
-        return Style(rect: rect, cornerRadius: Float(p.style.cornerRadius) * s,
+        return Style(rect: rect, cornerRadius: Float(p.style.cornerRadius),
                      fill: options.gutterEffects ? p.tint.rgba.opacity(0.76) : Ink.ground.rgba,
-                     rim: rimColor(worstFault: p.worstFault, unlocked: unlocked, agentActive: p.agentActive,
-                                   options: options),
-                     borderWidth: Float(theme.boundary) * s, bracketInset: hudBracket.inset * s,
-                     bracketArm: hudBracket.arm * s, bracketWidth: s)
+                     rim: rimColor(load: DeckLoad(p.strain), agentActive: p.agentActive, options: options),
+                     borderWidth: Float(theme.boundary), bracketInset: hudBracket.inset,
+                     bracketArm: hudBracket.arm, bracketWidth: 1)
     }
 
-    /// Resting Main Panel bezel (rounded standalone / bezelless surfaces).
-    static func panel(rect: Rect2D, strain: SystemStrain, theme: Theme) -> Style {
-        Style(rect: rect, cornerRadius: Float(MainPanelWindow.cornerRadius), fill: Ink.ground.rgba,
-              rim: rimColor(worstFault: strain.faults.values.max() ?? .none, options: theme.options),
+    /// Resting Main Panel bezel (`expansion = 1`, rounded deck surface).
+    static func panel(rect: Rect2D, strain: SystemStrain, theme: Theme, alerts: ComponentFault = .none) -> Style {
+        Style(rect: rect, cornerRadius: Float(CydeckDeckPanel.cornerRadius), fill: Ink.ground.rgba,
+              rim: rimColor(load: DeckLoad(strain, alerts: alerts), options: theme.options),
               borderWidth: Float(theme.boundary), bracketInset: panelBracket.inset, bracketArm: panelBracket.arm,
               bracketWidth: 1)
     }
@@ -609,6 +605,41 @@ enum SwiftalBezelFrame {
                 out.trace([CGPoint(x: CGFloat(x + dx * arm), y: CGFloat(y)), CGPoint(x: CGFloat(x), y: CGFloat(y)),
                            CGPoint(x: CGFloat(x), y: CGFloat(y + dy * arm))], style.rim, style.bracketWidth)
             }
+        }
+    }
+
+    /// Multi-device cascade on the outer bezel: `.ember` sparks anchored to the four corner L-brackets from a dual
+    /// cascade up, and forked `.arc` crackle along the top rim from systemic overload up. GPU-only, additive, outside
+    /// every text frame; nothing at all under Reduce Motion, Increase Contrast or a sealed ICE (`vfx.kinetic`).
+    static func drawOverload(_ out: inout PrimitiveEmitter, _ style: Style, vfx: OverloadVFX, pinnedPhase: Double? = nil) {
+        // Pinned snapshots freeze every bolt and ember at the pinned phase.
+        func live(_ speed: Float) -> Float { pinnedPhase == nil ? speed : 0 }
+        let phase = Float(pinnedPhase ?? 0)
+        let r = style.rect, inset = style.bracketInset
+        if vfx.cornerEmbers > 0 {
+            let half = min(14, r.height * 0.28)
+            let corners = [(r.x + inset, r.y + inset), (r.maxX - inset, r.y + inset),
+                           (r.x + inset, r.maxY - inset), (r.maxX - inset, r.maxY - inset)]
+            for (index, corner) in corners.prefix(vfx.cornerEmbers).enumerated() {
+                out.effect(GPUEffectDescriptor(kind: .ember, parameters: SIMD4(1.5, 1.5, 0, 0),
+                                               speed: live(1.6 + 0.1 * Float(vfx.stage)), phase: phase,
+                                               seed: UInt32(211 + index)),
+                           in: Rect2D(x: corner.0 - half, y: corner.1 - half, width: half * 2, height: half * 2),
+                           color: criticalRim, secondary: Ink.fury.rgba, glow: 2.2 * vfx.gain,
+                           intensity: vfx.intensity(1.1), staticUnderReduceMotion: false)
+            }
+        }
+        guard vfx.rimArcs > 0 else { return }
+        let span = min(96, r.width * 0.24)
+        let y = r.y + 1.5
+        let starts = [r.x + inset + style.bracketArm + 4, r.maxX - inset - style.bracketArm - 4 - span,
+                      r.x + (r.width - span) / 2]
+        for (index, start) in starts.prefix(vfx.rimArcs).enumerated() {
+            let frame = Rect2D(x: start - 8, y: y - 6, width: span + 16, height: 12)
+            out.effect(GPUEffectDescriptor(kind: .arc, parameters: SIMD4(-span / 2, -0.5, span / 2, 0.5),
+                                           speed: live(2.2), phase: phase, seed: UInt32(307 + index)),
+                       in: frame, color: Ink.cyan.rgba, secondary: Ink.fury.rgba, glow: 2.4 * vfx.gain,
+                       intensity: vfx.intensity(1.3), staticUnderReduceMotion: false)
         }
     }
 

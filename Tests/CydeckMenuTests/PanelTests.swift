@@ -421,11 +421,10 @@ func toolLabelsMatchBaseline(input: (tool: String, detail: String?, label: Strin
     for width: CGFloat in [320, 380] {
         let menu = Signal<MenuBarOptions?>(nil)
         let overlay = Signal<OverlayHUDOptions?>(nil)
-        let move = Signal(false)
         let crt = Signal<Bool?>(nil)
         let sound = Signal<Bool?>(nil)
         let actions = SwiftalPanelActions(setMenuBarOptions: { menu.value = $0 }, setOverlayOptions: { overlay.value = $0 },
-                                          toggleOverlayMoveMode: { move.value = true }, setCRT: { crt.value = $0 },
+                                          setCRT: { crt.value = $0 },
                                           setSound: { sound.value = $0 })
         let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: width, height: 600),
                                       showSettingsSheet: true, pinnedPhase: 0)
@@ -451,9 +450,12 @@ func toolLabelsMatchBaseline(input: (tool: String, detail: String?, label: Strin
             press("overlayCorner." + corner.rawValue)
             #expect(overlay.value?.preset == corner)
         }
-        press("overlayMove")
+        // The HUD is always draggable: CFG has no Move/Lock control.
+        host.setFocus(id: "cydeck.overlayMove")
+        #expect(host.focusedID != "cydeck.overlayMove")
+        #expect(host.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "cydeck.overlayMove" } == false)
         press("crtEffect")
         press("soundEffects")
-        #expect(move.value && crt.value == !screen.crtEffectEnabled && sound.value == !screen.soundEnabled)
+        #expect(crt.value == !screen.crtEffectEnabled && sound.value == !screen.soundEnabled)
     }
 }

@@ -5,40 +5,21 @@ import CydeckCore
 import Swiftal
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private let model = AppModel()
     private let storage = StorageScheduler.live()
     private let lineage = LineageController.live()
     private var closedPanelRecording = UserDefaults.standard.bool(forKey: Lineage.closedPanelKey)
     private var theme = Theme(options: .current)
-    private var popoverWindow: MainPanelWindow?
-    private var popoverOutsideClickMonitor: AnyCancellable?
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private var statusPresentation: StatusPresentation?
     private var statusReadingsWritten: TimeInterval?
-    private enum StandalonePanelMode: Equatable {
-        case closed
-        case hoverExpanded(restHUDFrame: CGRect, initialOrigin: CGPoint, corner: OverlayCorner)
-        case collapsing
-        case pinned
-    }
-
-    private var window: NSWindow?
-    private let morph = SwiftalMorphController()
-    private var standaloneMode: StandalonePanelMode = .closed
-    private var isPositioningWindow = false
-    private var morphGeneration: UInt64 = 0
-    private var hoverExitMonitor: AnyCancellable?
-    private var hoverCollapseTask: Task<Void, Never>?
-    private var allowImmediatePopoverClose = false
-    private var allowImmediateWindowClose = false
     private var dialog: ConfirmationDialog?
     private var observers = Set<AnyCancellable>()
     private var appearanceObservation: NSKeyValueObservation?
     private var eventMonitor: Any?
-    private lazy var overlayHost = OverlayHost(model: model, theme: theme)
-    private lazy var popupHost = makeHost("popover", bezelless: true)
-    private lazy var windowHost = makeHost("window", standalone: true)
+    /// One window, one host, one view: the compact HUD and the Main Panel are states of the same deck.
+    private lazy var deck = DeckHost(model: model, theme: theme, panel: makeHost("deck", standalone: true))
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         UserDefaults.standard.bool(forKey: "originAlerts") ? [.banner, .list] : []
@@ -76,46 +57,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         }
         model.statusUpdates.sink { [weak self] in self?.updateButton() }.store(in: &observers)
         updateButton()
-        overlayHost.onOpenPanel = { [weak self] bloomedFrame, restFrame, corner, screen in
-            self?.openMainPanelSeamlessly(fromBloomedFrame: bloomedFrame, restHUDFrame: restFrame, corner: corner, on: screen)
-        }
-        overlayHost.restore()
+        deck.statusItemFrame = { [weak self] in self?.statusItemFrame }
+        deck.restore()
 
         DisplayOptions.observeChanges { [weak self] in self?.updateSettings() }
             .store(in: &observers)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in
-                guard let self, self.popupHost.isExposed || self.windowHost.isExposed else { return }
+                guard let self, self.deck.panel.isExposed else { return }
                 self.model.refreshLaunchAtLogin()
             }
             .store(in: &observers)
-        NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
-            .sink { [weak self] _ in
-                guard let self, self.popoverWindow?.isVisible == true, self.dialog == nil else { return }
-                self.closePopoverWithCRT()
-            }
-            .store(in: &observers)
-        NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)
-            .sink { [weak self] note in
-                guard let self, let window = note.object as? NSWindow else { return }
-                if window === self.window { self.windowHost.reconcile() }
-                if window === self.popupHost.window { self.popupHost.reconcile() }
-            }
-            .store(in: &observers)
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
-            if let self, let window = event.window {
-                if window === self.window {
-                    if event.type == .leftMouseDown, !window.isKeyWindow {
-                        NSApp.activate(ignoringOtherApps: true)
-                        window.makeKey()
-                    }
-                    self.windowHost.interact()
-                }
-                if window === self.popupHost.window { self.popupHost.interact() }
-            }
+            if let self, event.window === self.deck.window { self.deck.panel.interact() }
             return event
         }
-        if ProcessInfo.processInfo.environment["CYDECK_OPEN_WINDOW"] == "1" { showWindow() }
+        if ProcessInfo.processInfo.environment["CYDECK_OPEN_WINDOW"] == "1" { openDeck() }
     }
 
     private func makeHost(_ id: String, standalone: Bool = false, bezelless: Bool = false) -> PanelHost {
@@ -130,244 +87,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let next = DisplayOptions.current
         guard theme.options != next else { return }
         theme = Theme(options: next)
-        overlayHost.settings(theme)
-        popupHost.settings(theme)
-        windowHost.settings(theme)
+        deck.settings(theme)
         dialog?.settings(theme)
         updateButton()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showWindow()
+        openDeck()
         return false
     }
 
-    func applicationWillHide(_ notification: Notification) {
-        stopHoverExitMonitoring()
-        popupHost.setApplicationHidden(true)
-        windowHost.setApplicationHidden(true)
+    private var statusItemFrame: CGRect? {
+        guard let button = statusItem.button, let window = button.window else { return nil }
+        return window.convertToScreen(button.convert(button.bounds, to: nil))
     }
 
-    func applicationDidUnhide(_ notification: Notification) {
-        popupHost.setApplicationHidden(false)
-        windowHost.setApplicationHidden(false)
-    }
-
-    private func openMainPanelSeamlessly(fromBloomedFrame bloomedFrame: CGRect, restHUDFrame: CGRect,
-                                         corner: OverlayCorner, on screen: NSScreen) {
+    /// Menu "Open", app reopen and `CYDECK_OPEN_WINDOW`: the HUD expands in place, or (HUD off) the deck opens
+    /// under the status item.
+    private func openDeck() {
         guard dialog == nil else { return }
-        if case .pinned = standaloneMode, let window, window.isVisible {
-            showWindow(anchoredNear: restHUDFrame, on: screen)
-            return
-        }
-        morphGeneration &+= 1
-        let generation = morphGeneration
-        stopHoverExitMonitoring()
-        windowHost.resize(on: screen)
-        let panelFrame = OverlayPanelPlacement.morphFrame(for: windowHost.size, over: restHUDFrame,
-                                                          corner: corner, visibleFrame: screen.visibleFrame)
-        if window == nil {
-            let w = MainPanelWindow(contentViewController: windowHost.controller, size: panelFrame.size)
-            w.delegate = self
-            window = w
-        }
-        guard let window else { return }
-        windowHost.window = window
-        isPositioningWindow = true
-        window.setFrame(panelFrame, display: false)
-        isPositioningWindow = false
-        window.level = .floating
-        window.ignoresMouseEvents = false
-        window.hasShadow = theme.options.reduceMotion
-        standaloneMode = .hoverExpanded(restHUDFrame: restHUDFrame, initialOrigin: panelFrame.origin, corner: corner)
-
-        let reduceMotion = theme.options.reduceMotion
-        // HUD hover always lands on `Z0 SYS` at its top (CFG closed), so the morph meets live Z0 nodes 1:1.
-        windowHost.prepareForHUDExpand()
-        if !reduceMotion { windowHost.setHideSharedElements(true) }
-        windowHost.open(on: screen, suppressCRTTransition: true)
-        if window.isMiniaturized { window.deminiaturize(nil) }
-        window.orderFrontRegardless()
-        windowHost.reconcile()
-
-        if reduceMotion {
-            overlayHost.setSuppressedForPanel(true, animated: false)
-            morph.teardown()
-            windowHost.setHideSharedElements(false)
-            windowHost.clearMorphAnimation()
-            window.hasShadow = true
-            window.invalidateShadow()
-            startHoverExitMonitoring()
-            return
-        }
-
-        let targets = windowHost.extractMorphTargets()
-        let hudPres = overlayHost.currentPresentation
-            ?? OverlayPresentation(screen: model.screen, agentActiveRecently: model.agentActiveRecently, options: theme.options)
-        let hudRect = HUDElementGeometry.hudRectInPanel(hudFrame: bloomedFrame, panelFrame: panelFrame)
-        let rotors = overlayHost.currentFanRotors.isEmpty ? windowHost.currentFanRotors : overlayHost.currentFanRotors
-        let startState = SwiftalMorphState(hud: hudPres, panel: windowHost.appliedData ?? PanelData(model.screen),
-                                           theme: theme, corner: corner, hudRectInPanel: hudRect, targets: targets,
-                                           fanRotors: rotors, selectedMetric: windowHost.selectedMetric,
-                                           selectedImplant: windowHost.selectedImplant,
-                                           implantBlend: windowHost.currentImplantBlend, progress: 0,
-                                           handoffBloomScale: Float(overlayHost.bloomScale))
-        morph.animate(on: window, signal: windowHost.morphSignal, initialState: startState,
-                      duration: 0.36, to: 1,
-                      panelHost: { [weak self] in self?.windowHost.swiftalHostView }) { [weak self, weak window] in
-            guard let self, self.morphGeneration == generation, let window, window.isVisible else { return }
-            self.windowHost.setHideSharedElements(false)
-            self.morph.teardown()
-            self.windowHost.clearMorphAnimation()
-            window.hasShadow = true
-            window.invalidateShadow()
-        }
-        overlayHost.setSuppressedForPanel(true, animated: false)
-        startHoverExitMonitoring()
-    }
-
-    private func startHoverExitMonitoring() {
-        stopHoverExitMonitoring()
-        let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
-            self?.handleHoverExitPointer(NSEvent.mouseLocation)
-        }
-        let local = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
-            self?.handleHoverExitPointer(NSEvent.mouseLocation)
-            return event
-        }
-        hoverExitMonitor = AnyCancellable {
-            if let global { NSEvent.removeMonitor(global) }
-            if let local { NSEvent.removeMonitor(local) }
-        }
-    }
-
-    private func stopHoverExitMonitoring() {
-        hoverCollapseTask?.cancel()
-        hoverCollapseTask = nil
-        hoverExitMonitor = nil
-    }
-
-    private func handleHoverExitPointer(_ screenPoint: NSPoint) {
-        guard case .hoverExpanded = standaloneMode, let window, window.isVisible, dialog == nil else { return }
-        let activeBounds = window.frame.insetBy(dx: -8, dy: -8)
-        if activeBounds.contains(screenPoint) || NSEvent.pressedMouseButtons != 0 {
-            hoverCollapseTask?.cancel()
-            hoverCollapseTask = nil
-            return
-        }
-        guard hoverCollapseTask == nil else { return }
-        hoverCollapseTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
-            self?.collapseHoverPanelToHUD(requireExit: false)
-        }
-    }
-
-    private func pinStandaloneWindow() {
-        guard case .hoverExpanded = standaloneMode else { return }
-        standaloneMode = .pinned
-        stopHoverExitMonitoring()
-        windowHost.setHideSharedElements(false)
-        morph.teardown()
-        windowHost.clearMorphAnimation()
-        if let window {
-            window.level = .normal
-            window.ignoresMouseEvents = false
-            window.hasShadow = true
-            window.invalidateShadow()
-        }
-        overlayHost.setSuppressedForPanel(false, animated: !theme.options.reduceMotion, requireExit: false)
-    }
-
-    private func collapseHoverPanelToHUD(requireExit: Bool) {
-        guard case .hoverExpanded(let restHUDFrame, _, let corner) = standaloneMode, let window, dialog == nil else { return }
-        if !requireExit {
-            let activeBounds = window.frame.insetBy(dx: -8, dy: -8)
-            if activeBounds.contains(NSEvent.mouseLocation) || NSEvent.pressedMouseButtons != 0 {
-                hoverCollapseTask = nil
-                return
-            }
-        }
-        stopHoverExitMonitoring()
-        standaloneMode = .collapsing
-        morphGeneration &+= 1
-        let generation = morphGeneration
-        window.hasShadow = false
-        // From `Z1`, `Z2` or CFG: a crisp 0.12 s Z-return to `Z0` first (snapped under Reduce Motion), so the
-        // collapse extracts fresh Z0 morph targets.
-        windowHost.returnToSystemStratum { [weak self, weak window] in
-            guard let self, let window, self.morphGeneration == generation, case .collapsing = self.standaloneMode else { return }
-            self.morphPanelToHUD(window, restHUDFrame: restHUDFrame, corner: corner, requireExit: requireExit,
-                                 generation: generation)
-        }
-    }
-
-    private func morphPanelToHUD(_ window: NSWindow, restHUDFrame: CGRect, corner: OverlayCorner, requireExit: Bool,
-                                 generation: UInt64) {
-        let reduceMotion = theme.options.reduceMotion
-        if !reduceMotion && window.isVisible {
-            let targetHUDFrame = overlayHost.panel.frame.isEmpty ? restHUDFrame : overlayHost.panel.frame
-            let hudRect = HUDElementGeometry.hudRectInPanel(hudFrame: targetHUDFrame, panelFrame: window.frame)
-            let targets = windowHost.extractMorphTargets()
-            let hudPres = overlayHost.currentPresentation
-                ?? OverlayPresentation(screen: model.screen, agentActiveRecently: model.agentActiveRecently, options: theme.options)
-            let startState = SwiftalMorphState(hud: hudPres, panel: windowHost.appliedData ?? PanelData(model.screen),
-                                               theme: theme, corner: corner, hudRectInPanel: hudRect, targets: targets,
-                                               fanRotors: windowHost.currentFanRotors,
-                                               selectedMetric: windowHost.selectedMetric,
-                                               selectedImplant: windowHost.selectedImplant,
-                                               implantBlend: windowHost.currentImplantBlend, progress: 1,
-                                               handoffBloomScale: Float(overlayHost.bloomScale))
-            windowHost.setHideSharedElements(true)
-            morph.animate(on: window, signal: windowHost.morphSignal, initialState: startState,
-                          duration: 0.28, to: 0,
-                          panelHost: { [weak self] in self?.windowHost.swiftalHostView }) { [weak self, weak window] in
-                guard let self, self.morphGeneration == generation, let window else { return }
-                self.overlayHost.setSuppressedForPanel(false, animated: false, requireExit: requireExit)
-                self.morph.teardown()
-                self.windowHost.setHideSharedElements(false)
-                self.finishImmediateWindowClose(window)
-            }
-            return
-        }
-        morph.teardown()
-        windowHost.setHideSharedElements(false)
-        overlayHost.setSuppressedForPanel(false, animated: false, requireExit: requireExit)
-        finishImmediateWindowClose(window)
-    }
-
-    private func finishImmediateWindowClose(_ window: NSWindow) {
-        allowImmediateWindowClose = true
-        window.close()
-        allowImmediateWindowClose = false
-    }
-
-    private func showWindow(anchoredNear hudFrame: CGRect? = nil, on screen: NSScreen? = nil) {
-        stopHoverExitMonitoring()
-        windowHost.setHideSharedElements(false)
-        morph.teardown()
-        morphGeneration &+= 1
-        if overlayHost.suppressedForPanel {
-            overlayHost.setSuppressedForPanel(false, animated: false, requireExit: false)
-        }
-        if window == nil {
-            let w = MainPanelWindow(contentViewController: windowHost.controller, size: windowHost.size)
-            w.delegate = self
-            if hudFrame == nil { w.center() }
-            window = w
-        }
-        guard let window else { return }
-        window.level = .normal
-        window.ignoresMouseEvents = false
-        window.hasShadow = true
-        standaloneMode = .pinned
-        isPositioningWindow = true
-        windowHost.openStandalone(window, anchoredNear: hudFrame, on: screen)
-        isPositioningWindow = false
-        NSApp.activate(ignoringOtherApps: true)
-        if window.isMiniaturized { window.deminiaturize(nil) }
-        window.makeKeyAndOrderFront(nil)
-        windowHost.reconcile()
-        windowHost.clearMorphAnimation()
+        deck.open(statusItemFrame: statusItemFrame, screen: statusItem.button?.window?.screen)
     }
 
     private func updateButton() {
@@ -385,13 +124,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     @objc private func handleStatusItemClick() {
         guard let event = NSApp.currentEvent,
               event.type == .rightMouseUp || (event.type == .leftMouseUp && event.modifierFlags.contains(.control)) else {
-            togglePopover()
+            toggleDeck()
             return
         }
         guard dialog == nil, let button = statusItem.button else { return }
-        if popoverWindow?.isVisible == true {
-            closePopoverImmediately()
-        }
         let menu = NSMenu()
         menu.autoenablesItems = false
         let options = model.menuBarOptions
@@ -420,9 +156,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
                 item.state = overlay.style == style ? .on : .off
             }
             menu.addItem(withTitle: L10n.text("settings.style"), action: nil, keyEquivalent: "").submenu = styles
-            let move = menu.addItem(withTitle: L10n.text("menu.move"), action: #selector(toggleOverlayMoveMode), keyEquivalent: "")
-            move.target = self
-            move.state = model.screen.overlayUnlocked ? .on : .off
             let positions = NSMenu()
             for corner in OverlayCorner.allCases {
                 let item = positions.addItem(withTitle: corner.fullLabel, action: #selector(selectMenuOption(_:)), keyEquivalent: "")
@@ -440,7 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         crtItem.target = self
         crtItem.state = model.crtEffectEnabled ? .on : .off
         menu.addItem(.separator())
-        menu.addItem(withTitle: L10n.text("menu.open"), action: #selector(togglePopover), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L10n.text("menu.open"), action: #selector(openDeckFromMenu), keyEquivalent: "").target = self
         menu.addItem(withTitle: L10n.text("action.starLabel"), action: #selector(openGitHubRepository), keyEquivalent: "").target = self
         menu.addItem(withTitle: L10n.text("action.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
@@ -464,10 +197,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         model.setOverlayOptions(next)
     }
 
-    @objc private func toggleOverlayMoveMode() {
-        overlayHost.toggleMoveMode()
-    }
-
     @objc private func toggleCRTEffects() {
         model.setCRTEffectEnabled(!model.crtEffectEnabled)
     }
@@ -487,182 +216,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             case .starredViaAPI:
                 UserDefaults.standard.set(true, forKey: GitHubStarService.starredDefaultsKey)
                 CyberSoundPlayer.shared.play(.success)
-                self?.popupHost.syncGitHubStarState()
-                self?.windowHost.syncGitHubStarState()
+                self?.deck.panel.syncGitHubStarState()
             case .fallbackToBrowser:
                 NSWorkspace.shared.open(PanelHost.gitHubRepositoryURL)
             }
         }
     }
 
-    @objc private func togglePopover() {
-        guard let button = statusItem.button else { return }
-        if let w = popoverWindow, w.isVisible {
-            if popupHost.isClosingCRT {
-                popupHost.open(on: button.window?.screen ?? NSScreen.main)
-            } else if dialog == nil {
-                closePopoverWithCRT()
-            }
-            return
-        }
-        let screen = button.window?.screen ?? NSScreen.main
-        popupHost.open(on: screen)
-        let w = popoverWindow ?? makePopoverWindow()
-        popoverWindow = w
-        w.setContentSize(popupHost.size)
-        let buttonRect = button.window.map { $0.convertToScreen(button.convert(button.bounds, to: nil)) } ?? .zero
-        let visibleFrame = (screen ?? NSScreen.main)?.visibleFrame ?? .zero
-        let origin = OverlayPanelPlacement.menuBarOrigin(for: popupHost.size, under: buttonRect, visibleFrame: visibleFrame)
-        w.setFrameOrigin(origin)
-        popupHost.window = w
-        NSApp.activate(ignoringOtherApps: true)
-        w.makeKeyAndOrderFront(nil)
-        popupHost.reconcile()
-        startPopoverOutsideClickMonitor()
+    /// Status item click. HUD on: compact ↔ expanded in place. HUD off: open under the status item ↔ hidden.
+    @objc private func toggleDeck() {
+        guard dialog == nil else { return }
+        deck.toggle(statusItemFrame: statusItemFrame, screen: statusItem.button?.window?.screen)
     }
 
-    private func makePopoverWindow() -> MainPanelWindow {
-        let w = MainPanelWindow(contentViewController: popupHost.controller, size: popupHost.size)
-        w.isMovableByWindowBackground = false
-        w.level = .floating
-        w.collectionBehavior = [.transient, .moveToActiveSpace, .ignoresCycle]
-        w.setAccessibilityIdentifier("cydeck.popover")
-        w.setAccessibilityLabel(L10n.text("menu.popover"))
-        w.delegate = self
-        return w
-    }
-
-    private func startPopoverOutsideClickMonitor() {
-        stopPopoverOutsideClickMonitor()
-        let events: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        let global = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] _ in
-            guard let self, let w = self.popoverWindow, w.isVisible, self.dialog == nil else { return }
-            let point = NSEvent.mouseLocation
-            if w.frame.contains(point) { return }
-            if let button = self.statusItem.button, let bw = button.window,
-               bw.convertToScreen(button.convert(button.bounds, to: nil)).contains(point) { return }
-            self.closePopoverWithCRT()
-        }
-        let local = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
-            if let self, let w = self.popoverWindow, w.isVisible, self.dialog == nil,
-               event.window !== w, event.window !== self.statusItem.button?.window {
-                self.closePopoverWithCRT()
-            }
-            return event
-        }
-        popoverOutsideClickMonitor = AnyCancellable {
-            if let global { NSEvent.removeMonitor(global) }
-            if let local { NSEvent.removeMonitor(local) }
-        }
-    }
-
-    private func stopPopoverOutsideClickMonitor() {
-        popoverOutsideClickMonitor = nil
-    }
-
-    private func closePopoverImmediately() {
-        stopPopoverOutsideClickMonitor()
-        guard let w = popoverWindow else { return }
-        allowImmediatePopoverClose = true
-        w.close()
-        allowImmediatePopoverClose = false
-    }
-
-    private func closePopoverWithCRT() {
-        guard let w = popoverWindow, w.isVisible, !popupHost.isClosingCRT else { return }
-        if theme.options.reduceMotion || !popupHost.shown {
-            closePopoverImmediately()
-            return
-        }
-        popupHost.requestClose { [weak self, weak w] in
-            guard let self, let w else { return }
-            self.stopPopoverOutsideClickMonitor()
-            self.allowImmediatePopoverClose = true
-            w.close()
-            self.allowImmediatePopoverClose = false
-        }
-    }
-
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard dialog == nil else { return false }
-        if sender === popoverWindow {
-            if allowImmediatePopoverClose || theme.options.reduceMotion || !popupHost.shown { return true }
-            closePopoverWithCRT()
-            return false
-        }
-        if allowImmediateWindowClose { return true }
-        if case .collapsing = standaloneMode { return false }
-        if case .hoverExpanded = standaloneMode {
-            collapseHoverPanelToHUD(requireExit: true)
-            return false
-        }
-        if theme.options.reduceMotion || !windowHost.shown { return true }
-        guard !windowHost.isClosingCRT else { return false }
-        windowHost.requestClose { [weak self, weak sender] in
-            guard let self, let sender else { return }
-            self.allowImmediateWindowClose = true
-            sender.close()
-            self.allowImmediateWindowClose = false
-        }
-        return false
-    }
-
-    func windowDidMove(_ notification: Notification) {
-        guard !isPositioningWindow, case .hoverExpanded(_, let initialOrigin, _) = standaloneMode,
-              let window, window === notification.object as? NSWindow else { return }
-        let dx = window.frame.origin.x - initialOrigin.x
-        let dy = window.frame.origin.y - initialOrigin.y
-        if hypot(dx, dy) > 2 {
-            pinStandaloneWindow()
-        }
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        if let sender = notification.object as? NSWindow, sender === popoverWindow {
-            stopPopoverOutsideClickMonitor()
-            popupHost.close()
-            popupHost.window = nil
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let w = self.popoverWindow, !w.isVisible, !self.popupHost.shown else { return }
-                w.contentViewController = nil
-                self.popoverWindow = nil
-            }
-            return
-        }
-        stopHoverExitMonitoring()
-        windowHost.setHideSharedElements(false)
-        morph.teardown()
-        standaloneMode = .closed
-        if overlayHost.suppressedForPanel {
-            overlayHost.setSuppressedForPanel(false, animated: false, requireExit: true)
-        }
-        windowHost.close()
-        windowHost.window = nil
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let w = self.window, !w.isVisible, !self.windowHost.shown else { return }
-            w.contentViewController = nil
-            self.window = nil
-        }
-    }
-    func windowWillMiniaturize(_ notification: Notification) {
-        if notification.object as? NSWindow === window { windowHost.setMinimizing(true) }
-    }
-    func windowDidMiniaturize(_ notification: Notification) {
-        if notification.object as? NSWindow === window { windowHost.setMinimizing(true) }
-    }
-    func windowDidDeminiaturize(_ notification: Notification) {
-        if notification.object as? NSWindow === window { windowHost.setMinimizing(false) }
-    }
-
-    func windowDidChangeScreen(_ notification: Notification) {
-        if let sender = notification.object as? NSWindow, sender === popoverWindow {
-            popupHost.resize(on: sender.screen)
-            popupHost.reconcile()
-            return
-        }
-        windowHost.resize(on: window?.screen)
-        windowHost.reconcile()
-    }
+    @objc private func openDeckFromMenu() { openDeck() }
 
     private func confirmReplace(from host: PanelHost, target: AgentTarget) {
         guard let consent = ReplacementConsent(target: target, row: model.screen.registrations[target]) else { return }
@@ -680,31 +247,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let modal = ConfirmationDialog(consent.dialog, theme: theme, screen: host.window?.screen)
         let presentation = host.presentation
         dialog = modal
-        overlayHost.setModalSuspended(true)
+        deck.setModalSuspended(true)
         let confirmed = modal.run()
         dialog = nil
-        overlayHost.setModalSuspended(false)
+        deck.setModalSuspended(false)
         if confirmed { consent.confirm(model) }
         let focus = consent.focus
         DispatchQueue.main.async { [weak host] in host?.restoreFocus(focus, presentation: presentation) }
-    }
-}
-
-extension PanelHost {
-    func openStandalone(_ window: NSWindow, anchoredNear hudFrame: CGRect?, on screen: NSScreen?) {
-        // A reopen can beat the deferred controller cleanup in windowWillClose.
-        self.window = window
-        guard let hudFrame, let screen, !window.isVisible, !window.isMiniaturized else {
-            open(on: window.screen ?? NSScreen.main)
-            return
-        }
-        open(on: screen)
-        let bounds = screen.visibleFrame
-        var frame = window.frame
-        frame.size.width = min(frame.width, bounds.width)
-        frame.size.height = min(frame.height, bounds.height)
-        frame.origin = OverlayPanelPlacement.windowOrigin(for: frame.size, anchoredNear: hudFrame, visibleFrame: bounds)
-        window.setFrame(frame, display: false)
     }
 }
 
@@ -738,6 +287,19 @@ MainActor.assumeIsolated {
         }
         do {
             try PanelFixtures.render(to: URL(fileURLWithPath: arguments[2], isDirectory: true), language: language)
+            exit(0)
+        } catch {
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            exit(1)
+        }
+    }
+    if arguments.dropFirst().first == "--render-unified" {
+        guard arguments.count == 3 else {
+            FileHandle.standardError.write(Data("Usage: --render-unified DIRECTORY\n".utf8))
+            exit(2)
+        }
+        do {
+            try PanelFixtures.renderUnifiedSnapshots(to: URL(fileURLWithPath: arguments[2], isDirectory: true))
             exit(0)
         } catch {
             FileHandle.standardError.write(Data("\(error)\n".utf8))

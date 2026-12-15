@@ -236,7 +236,10 @@ struct Theme: Equatable {
         static let easeOut = (0.20, 0.80, 0.20, 1.0)
 
         // Screen transitions. All coalesce into one short-lived interpolation task per panel.
-        static let warningReveal = 0.22
+        /// One-window deck: compact HUD → Main Panel (`expansion 0 → 1`, quintic out; instant under Reduce Motion).
+        static let deckExpand = 0.32
+        /// Main Panel → compact HUD (`expansion 1 → 0`, cubic in-out; after the `zReturn`).
+        static let deckCollapse = 0.26
         /// INTERNAL ↔ IMPLANTS target-core fold + aperture morph (quintic in-out; snaps under Reduce Motion).
         static let implantBlend = 0.46
         static let selectionPulse = 0.18

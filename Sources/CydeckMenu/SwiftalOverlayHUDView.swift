@@ -16,8 +16,6 @@ extension CRTFrame {
 struct SwiftalOverlayState: Equatable, Sendable {
     let presentation: OverlayPresentation
     let theme: Theme
-    let unlocked: Bool
-    var hovered = false
     var availableWidth: CGFloat?
     var fanRotors: [GPURotor] = []
     var sparkPhaseOverride: Double? = nil
@@ -27,48 +25,22 @@ struct SwiftalOverlayState: Equatable, Sendable {
     }
 
     var viewport: Size2D {
-        let size = presentation.estimatedSize(unlocked: unlocked)
+        let size = presentation.estimatedSize()
         return Size2D(width: Float(availableWidth ?? size.width), height: Float(size.height))
     }
 }
 
-struct SwiftalOpenPanelButton: SwiftalView {
-    let title: String
-    let onOpenPanel: @Sendable () -> Void
-
-    static let side: CGFloat = 22
-    static let inset: CGFloat = 5
-
-    static func screenRect(in frame: CGRect) -> CGRect {
-        CGRect(x: frame.maxX - inset - side, y: frame.maxY - inset - side, width: side, height: side)
-    }
-
-    var body: some SwiftalView {
-        Button(action: onOpenPanel) {
-            Text("↗").font(FontSpec(size: 16, weight: .bold))
-                .foregroundColor(Ink.focus.rgba)
-                .frame(width: Float(Self.side), height: Float(Self.side))
-                .background(Ink.ground.rgba)
-                .chamfer(5, border: Ink.cyan.rgba, borderWidth: 1.5)
-        }
-        .cursor(.pointingHand)
-        .accessibility(identifier: "cydeck.overlay.openPanel", label: title, role: .button)
-    }
-}
-
+/// The compact deck (`expansion = 0`). It is always directly interactive: the deck window turns a clean click
+/// into `expansion 0 → 1` and a drag of 4 pt or more into a window move, so the HUD carries no lock, grip or
+/// hover button. The whole HUD is one accessible button that opens the panel (VoiceOver / keyboard press).
 struct SwiftalOverlayHUDView: SwiftalView {
+    static let accessibilityID = "cydeck.overlay"
+
     let state: SwiftalOverlayState
-    let onLock: @Sendable () -> Void
     let onOpenPanel: @Sendable () -> Void
 
-    init(state: SwiftalOverlayState, onLock: @escaping @Sendable () -> Void = {}) {
-        self.init(state: state, onLock: onLock, onOpenPanel: {})
-    }
-
-    init(state: SwiftalOverlayState, onLock: @escaping @Sendable () -> Void,
-         onOpenPanel: @escaping @Sendable () -> Void) {
+    init(state: SwiftalOverlayState, onOpenPanel: @escaping @Sendable () -> Void = {}) {
         self.state = state
-        self.onLock = onLock
         self.onOpenPanel = onOpenPanel
     }
 
@@ -80,49 +52,40 @@ struct SwiftalOverlayHUDView: SwiftalView {
     private var footerY: CGFloat { xray ? 63 : 24 }
     private var right: CGFloat { width - (xray ? 12 : 17) }
     private var badgeWidth: CGFloat { p.showsAgentBadge ? p.badgeWidth - (xray ? 10 : 0) : 0 }
-    private var controls: CGFloat { state.unlocked ? (xray ? 58 : 66) : 0 }
+
     var body: some SwiftalView {
         let telemetry = xray ? p.telemetry : ""
-        let available = right - 90 - controls - badgeWidth
+        let available = right - 90 - badgeWidth
         let pillWidth = telemetry.isEmpty ? 0 : min(available, CGFloat(telemetry.count * 6 + 12))
-        let footerRight = xray ? (90 + right + pillWidth + controls + badgeWidth) / 2 : right
-        ZStack(alignment: .topLeading) {
-            Canvas(size: state.viewport) { _, out in
-                backdrop(&out)
-                if xray {
-                    SwiftalMacSchematic(layout: MacAnatomyLayout(p.formFactor), readings: p.cutaway,
-                                        selection: nil, options: options,
-                                        phase: state.sparkPhaseOverride ?? p.sparkPhase,
-                                        fanRotors: state.fanRotors, proceduralSparks: state.proceduralSparks,
-                                        strainTier: p.strain.tier, strainScore: p.strain.score)
-                        .draw(&out, size: CGSize(width: 172, height: 156), miniature: true)
-                }
-                metrics(&out)
-                footer(&out, telemetry: telemetry, width: pillWidth, end: footerRight)
+        let footerRight = xray ? (90 + right + pillWidth + badgeWidth) / 2 : right
+        let summary = ([L10n.text("hud.label")] + p.cells.map(\.spoken)).joined(separator: ", ")
+        return Canvas(size: state.viewport) { _, out in
+            backdrop(&out)
+            if xray {
+                SwiftalMacSchematic(layout: MacAnatomyLayout(p.formFactor), readings: p.cutaway,
+                                    selection: nil, options: options,
+                                    phase: state.sparkPhaseOverride ?? p.sparkPhase,
+                                    fanRotors: state.fanRotors, proceduralSparks: state.proceduralSparks,
+                                    strainTier: p.strain.tier, strainScore: p.strain.score, ice: p.ice)
+                    .draw(&out, size: CGSize(width: 172, height: 156), miniature: true)
             }
-            if state.unlocked {
-                Button(action: onLock) {
-                    Text(p.lockTitle).font(FontSpec(size: 11, weight: .bold))
-                        .foregroundColor(Ink.yellow.rgba)
-                        .frame(width: 40, height: 26)
-                        .background(Ink.yellow.rgba.opacity(0.12), cornerRadius: 13)
-                        .border(Ink.yellow.rgba, cornerRadius: 13)
-                }
-                .padding(EdgeInsets(top: Float(footerY - 13), leading: Float(footerRight - 40)))
-            } else if state.hovered {
-                let inset = SwiftalOpenPanelButton.inset
-                SwiftalOpenPanelButton(title: p.openPanelTitle, onOpenPanel: onOpenPanel)
-                    .padding(EdgeInsets(top: Float(inset), leading: Float(width - inset - SwiftalOpenPanelButton.side)))
-            }
+            metrics(&out)
+            footer(&out, telemetry: telemetry, width: pillWidth, end: footerRight)
         }
+        .onTap(onOpenPanel)
+        .accessibility(identifier: Self.accessibilityID, label: summary, help: L10n.text("hud.help"), role: .button)
         .clipped()
     }
 
     private func backdrop(_ out: inout PrimitiveEmitter) {
-        SwiftalBezelFrame.draw(&out, SwiftalBezelFrame.hud(rect: out.bounds, presentation: p, theme: state.theme,
-                                                            unlocked: state.unlocked))
+        let bezel = SwiftalBezelFrame.hud(rect: out.bounds, presentation: p, theme: state.theme)
+        SwiftalBezelFrame.draw(&out, bezel)
+        // Minimal hides the cutaway: the multi-device cascade moves onto the bezel (corner embers, rim crackle).
+        if !xray && state.proceduralSparks {
+            SwiftalBezelFrame.drawOverload(&out, bezel, vfx: OverloadVFX(p.strain, ice: p.ice, options: options))
+        }
         // Blazing `.ember` (+ forked `.arc` when critical) along the top rim; static CPU arcs when pinned or reduced.
-        if (!xray || p.strain.faults.isEmpty), let phase = state.sparkPhaseOverride ?? p.sparkPhase {
+        if p.ice != .seal, (!xray || p.strain.faults.isEmpty), let phase = state.sparkPhaseOverride ?? p.sparkPhase {
             SwiftalMacSchematic.sparks(&out, CGRect(x: 0, y: 0, width: 52, height: 3), max(.warning, p.worstFault), phase, 7,
                    CGAffineTransform(translationX: width / 2 - 26, y: 2).scaledBy(x: 1, y: 0.45), options: options, procedural: state.proceduralSparks)
         }
@@ -134,11 +97,11 @@ struct SwiftalOverlayHUDView: SwiftalView {
         SwiftalStrainGauge.drawCompact(&out, strain: p.strain, originX: x, originY: y)
         let start = x + (xray ? 16 : 22)
         if p.cells.isEmpty {
-            out.label("CYDECK  ···", Rect2D(start, y - 8, right - controls - badgeWidth - start, 16),
+            out.label("CYDECK  ···", Rect2D(start, y - 8, right - badgeWidth - start, 16),
                       FontSpec(family: "Orbitron-Bold", size: 11), Ink.cyan.rgba)
             return
         }
-        let reserved = xray ? 0 : controls + badgeWidth
+        let reserved = xray ? 0 : badgeWidth
         let w = (right - reserved - start) / CGFloat(p.cells.count)
         for (index, cell) in p.cells.enumerated() {
             let left = start + CGFloat(index) * w
@@ -149,7 +112,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
 
     private func footer(_ out: inout PrimitiveEmitter, telemetry: String, width w: CGFloat, end footerRight: CGFloat) {
         let y = footerY
-        let end = footerRight - controls
+        let end = footerRight
         if w > 0 {
             let pill = Rect2D(end - badgeWidth - w, y - 10, w, 20)
             let heat = p.cutaway.thermalHeat
@@ -169,20 +132,21 @@ struct SwiftalOverlayHUDView: SwiftalView {
             out.label(telemetry, pill, FontSpec(family: "JetBrainsMono-Bold", size: size), Ink.text.rgba)
         }
         if p.showsAgentBadge {
-            let color = Ink.cyan.rgba.opacity(p.agentActive || options.increaseContrast ? 1 : 0.7)
-            if !xray { out.roundedRect(Rect2D(end - badgeWidth + 4, y - 12, 1, 24), fill: color.opacity(0.45)) }
-            let digits = CGFloat(String(p.agentCount).count * 9)
-            let x = end - digits - 11
-            out.trace([CGPoint(x: x, y: y - 6), CGPoint(x: x + 6, y: y), CGPoint(x: x, y: y + 6),
-                       CGPoint(x: x - 6, y: y), CGPoint(x: x, y: y - 6)], color, 1.5, glow: p.agentActive ? 3 : 0)
-            out.label(String(p.agentCount), Rect2D(end - digits, y - 10, digits, 20),
-                      FontSpec(family: "JetBrainsMono-Bold", size: 14), color)
+            SwiftalOverlayHUDView.agentBadge(&out, presentation: p, end: end, centerY: y, badgeWidth: badgeWidth,
+                                             xray: xray, options: options, alpha: 1)
         }
-        if state.unlocked {
-            for i in 0..<6 {
-                out.circle(Rect2D(footerRight - 54 + CGFloat(i % 2) * 4, y - 5 + CGFloat(i / 2) * 4, 2, 2),
-                           fill: Ink.yellow.rgba)
-            }
-        }
+    }
+
+    /// Agent diamond + count, shared with the deck morph (which fades it out as the panel arrives).
+    static func agentBadge(_ out: inout PrimitiveEmitter, presentation p: OverlayPresentation, end: CGFloat,
+                           centerY y: CGFloat, badgeWidth: CGFloat, xray: Bool, options: DisplayOptions, alpha: Float) {
+        let color = Ink.cyan.rgba.opacity((p.agentActive || options.increaseContrast ? 1 : 0.7) * alpha)
+        if !xray { out.roundedRect(Rect2D(end - badgeWidth + 4, y - 12, 1, 24), fill: color.opacity(0.45)) }
+        let digits = CGFloat(String(p.agentCount).count * 9)
+        let x = end - digits - 11
+        out.trace([CGPoint(x: x, y: y - 6), CGPoint(x: x + 6, y: y), CGPoint(x: x, y: y + 6),
+                   CGPoint(x: x - 6, y: y), CGPoint(x: x, y: y - 6)], color, 1.5, glow: p.agentActive ? 3 * alpha : 0)
+        out.label(String(p.agentCount), Rect2D(end - digits, y - 10, digits, 20),
+                  FontSpec(family: "JetBrainsMono-Bold", size: 14), color)
     }
 }

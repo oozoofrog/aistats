@@ -159,16 +159,22 @@ extension CRTScreenEffect {
     static let sandevistanPeak: Float = 0.85
 
     static func overlay(options: DisplayOptions, launching: Bool, overdrive: Bool,
-                        strain: SystemStrain? = nil, tearRect: SIMD4<Float> = .zero, sandevistan: Float = 0) -> Self {
+                        strain: SystemStrain? = nil, tearRect: SIMD4<Float> = .zero, sandevistan: Float = 0,
+                        ice: ICEShieldLevel = .standard) -> Self {
         panel(options: options, launching: launching, overdrive: overdrive, curvature: 0,
-              strain: strain, tearRect: tearRect, sandevistan: sandevistan)
+              strain: strain, tearRect: tearRect, sandevistan: sandevistan, ice: ice)
     }
 
     /// `strain == nil` keeps the legacy global burst. With a strain the tear, chromatic split and
     /// block-mosh are confined to `tearRect` (the cutaway schematic); a zero `tearRect` disables the
     /// strain glitch entirely so slot digits and inspector numbers never shear.
+    ///
+    /// The heartbeat `fury` edge vignette and the Blackwall corner bleed follow the multi-device cascade
+    /// (`OverloadVFX`): fury from systemic overload (3 faulted devices), Blackwall at total meltdown (4+), both
+    /// scaled by the ICE Shield and dropped entirely under Reduce Motion, Increase Contrast or `.seal`.
     static func panel(options: DisplayOptions, launching: Bool, overdrive: Bool, curvature: Float = 0.028,
-                      strain: SystemStrain? = nil, tearRect: SIMD4<Float> = .zero, sandevistan: Float = 0) -> Self {
+                      strain: SystemStrain? = nil, tearRect: SIMD4<Float> = .zero, sandevistan: Float = 0,
+                      ice: ICEShieldLevel = .standard) -> Self {
         guard let strain else {
             let glitch: Float = options.reduceMotion ? 0 : launching ? 1 : overdrive ? 0.22 : 0
             var effect = screen(glitch: glitch, time: 0, options: options, curvature: curvature)
@@ -176,20 +182,17 @@ extension CRTScreenEffect {
             return effect
         }
         let band = CRTStrainBand(strain)
+        let vfx = OverloadVFX(strain, ice: ice, options: options)
         let validTear = tearRect.z > tearRect.x && tearRect.w > tearRect.y
         var glitch: Float = 0
-        var fury: Float = 0
-        var blackwall: Float = 0
         switch band {
         case .calm: break
-        case .tier2:
-            fury = 0.55
-            glitch = validTear ? 0.28 : 0
-        case .tier3:
-            fury = 0.95
-            blackwall = 0.85
-            glitch = validTear ? 0.45 : 0
+        case .tier2: glitch = validTear ? 0.28 : 0
+        case .tier3: glitch = validTear ? 0.45 : 0
         }
+        glitch = min(1, glitch * ice.multiplier)
+        var fury = vfx.fury
+        var blackwall = vfx.blackwall
         // The CRT power-on burst stays global for its 0.28 s ignition only.
         if launching { glitch = 1 }
         var trail = min(sandevistanPeak, max(0, sandevistan.isFinite ? sandevistan : 0))
@@ -197,8 +200,7 @@ extension CRTScreenEffect {
             glitch = 0
             trail = 0
             blackwall = 0
-            // Static, non-pulsing rim: the heartbeat freezes under `reduceMotion`.
-            fury = band == .tier3 ? 0.35 : band == .tier2 ? 0.25 : 0
+            fury = 0
         }
         if options.increaseContrast {
             fury = 0

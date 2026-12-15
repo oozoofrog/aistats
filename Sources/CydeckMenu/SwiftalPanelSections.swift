@@ -230,6 +230,7 @@ extension SwiftalMainPanelView {
                     actions.setSound(!screen.soundEnabled)
                 }
             }
+            iceShieldRow
             control("cydeck.launchAtLogin", L10n.text("settings.login"), width, help: L10n.text("login.help"),
                     checked: login.isEnabled, enabled: !login.busy) { actions.onSetLaunchAtLogin(!login.isEnabled) }
             if let text = login.message { message(text, "login.message", ink: login.messageIsError ? .magenta : .amber) }
@@ -239,21 +240,36 @@ extension SwiftalMainPanelView {
         }
     }
 
+    /// `ICE Shield` (`ICE 완충`): four segments setting how much raw overload VFX passes through the deck's ICE.
+    /// Telemetry (fault colors, numbers, `PSY`, `Z0 SYS` score, the inspector cause line) is never filtered.
+    private var iceShieldRow: some SwiftalView {
+        let current = screen.iceShield
+        let title = L10n.text("settings.ice")
+        let help = L10n.text("settings.iceHelp")
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(title, lineLimit: 1).font(FontSpec(size: 11, weight: .bold)).foregroundColor(Ink.cyan.rgba)
+                .frame(width: width, height: 14, alignment: .leading)
+                .accessibility(identifier: "settings.ice", label: title, help: help, role: .header)
+            HStack(spacing: 4) {
+                for level in ICEShieldLevel.allCases {
+                    control("cydeck.ice." + level.rawValue, level.title, (width - 12) / 4,
+                            label: title + ", " + level.title, help: help, checked: level == current, choice: true) {
+                        actions.setICEShield(level)
+                    }
+                }
+            }
+        }
+    }
+
     private var overlaySettings: some SwiftalView {
         let overlay = screen.overlayOptions
         let half = (width - 4) / 2
+        // The compact HUD is always draggable (drag ≥ 4 pt moves, a click expands): no Move/Lock mode.
         return VStack(spacing: 6) {
-            HStack(spacing: 4) {
-                control("cydeck.overlayHUD", L10n.text("settings.hud"), overlay.isEnabled ? half : width,
-                        checked: overlay.isEnabled) {
-                    var next = overlay
-                    next.isEnabled.toggle()
-                    actions.setOverlayOptions(next)
-                }
-                if overlay.isEnabled {
-                    control("cydeck.overlayMove", L10n.text(screen.overlayUnlocked ? "hud.lock" : "settings.move"),
-                            half, action: actions.toggleOverlayMoveMode)
-                }
+            control("cydeck.overlayHUD", L10n.text("settings.hud"), width, checked: overlay.isEnabled) {
+                var next = overlay
+                next.isEnabled.toggle()
+                actions.setOverlayOptions(next)
             }
             if overlay.isEnabled {
                 HStack(spacing: 4) {

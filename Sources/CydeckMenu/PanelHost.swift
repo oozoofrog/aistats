@@ -3,69 +3,15 @@ import Combine
 import CydeckCore
 import Swiftal
 
-@MainActor
-class MainPanelWindow: NSWindow {
-    nonisolated static let cornerRadius: CGFloat = 12
-    /// Panel shortcuts (`⌘1`–`⌘3`, `⌘,`, `⌘[`, `⌃Tab`), consulted before the key event reaches the Swiftal host
-    /// (which would otherwise treat `⌃Tab` as a plain focus move). Bare keys are never captured.
-    var shortcutHandler: ((NSEvent) -> Bool)?
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
-
-    init(contentViewController: NSViewController, size: CGSize) {
-        super.init(contentRect: CGRect(origin: .zero, size: size),
-                   styleMask: [.borderless],
-                   backing: .buffered,
-                   defer: false)
-        self.contentViewController = contentViewController
-        title = "Cydeck"
-        setContentSize(size)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        isMovableByWindowBackground = true
-        isReleasedWhenClosed = false
-    }
-
-    override func performClose(_ sender: Any?) {
-        if delegate?.windowShouldClose?(self) ?? true {
-            close()
-        }
-    }
-
-    override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, shortcutHandler?(event) == true { return }
-        super.sendEvent(event)
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard flags == .command, let key = event.charactersIgnoringModifiers?.lowercased() else {
-            return super.performKeyEquivalent(with: event)
-        }
-        switch key {
-        case "w":
-            performClose(nil)
-            return true
-        case "q":
-            NSApp.terminate(nil)
-            return true
-        default:
-            return super.performKeyEquivalent(with: event)
-        }
-    }
-}
-
-/// The independently timed channels of the 11 panel screen transitions.
+/// The independently timed channels of the panel screen transitions.
 enum PanelTransitionChannel: Int, CaseIterable, Sendable {
-    case warningReveal, implantBlend, selectionPulse, inspector, telemetry, processTab
+    case implantBlend, selectionPulse, inspector, telemetry, processTab
     case traceReveal, orphanReveal, settingsReveal, starBlend, tierScramble, overload
     /// Causal Z-strata switch (and the `0.12 s` Z0 return before a HUD collapse).
     case stratum
 
     var duration: Double {
         switch self {
-        case .warningReveal: Motion.warningReveal
         case .implantBlend: Motion.implantBlend
         case .selectionPulse: Motion.selectionPulse
         case .inspector: Motion.inspector
@@ -152,8 +98,15 @@ final class PanelHost {
     private let selection = PanelSelection()
     private let processes = SwiftalProcessController(defaults: .standard)
     private var streams: SwiftalPanelChartStreams?
-    private var root: Signal<SwiftalMainPanelView>?
-    let morphSignal = Signal<SwiftalMorphState?>(nil)
+    /// The Main Panel inside the one deck view (`nil` while compact: no panel exposure, no process sampling).
+    private var root: Signal<SwiftalMainPanelView?>?
+    /// Expansion, compact HUD and flight geometry of the one deck view (see `SwiftalDeckView`).
+    /// Read by the one live surface. Replaced on retire so a retired engine never observes another write.
+    private var deckSignal = Signal(SwiftalDeckLayer())
+    private(set) var deck = SwiftalDeckLayer()
+    /// Compact HUD press (VoiceOver / keyboard on the `cydeck.overlay` button): the deck expands.
+    var onOpenPanel: (@MainActor () -> Void)?
+    /// One phase-continuous rotor bank for the HUD, the flight and the panel: fans never jump phase.
     private var rotors = FanRotorBank()
     private var transition: CRTTransitionKind?
     private var bootEpoch: Double?
@@ -200,8 +153,14 @@ final class PanelHost {
 
     weak var window: NSWindow? {
         didSet {
-            (window as? MainPanelWindow)?.shortcutHandler = { [weak self] event in self?.handleShortcut(event) ?? false }
+            (window as? CydeckDeckPanel)?.shortcutHandler = { [weak self] event in self?.handleShortcut(event) ?? false }
         }
+    }
+    /// The deck owns the window frame (HUD frame at rest, panel frame expanded); plain hosts size their window.
+    /// A deck-owned controller must not publish `preferredContentSize`: AppKit turns it into priority-501 size
+    /// constraints that would resize the compact HUD window to the panel size when it orders front.
+    var managesWindowSize = true {
+        didSet { controller.preferredContentSize = managesWindowSize ? dimensions : .zero }
     }
     private(set) var shown = false
     private(set) var presentation: UInt64 = 0
@@ -228,6 +187,8 @@ final class PanelHost {
     var currentEmpEpoch: Double? { transitions.empEpoch }
     private(set) var impactCount = 0
     var currentFanRotors: [GPURotor] { rotors.rotors }
+    /// Shared-element hiding: explicit (`setHideSharedElements`) or while the deck flies (the deck view draws them).
+    private var hidesShared: Bool { hideSharedElements || deck.isFlying }
     private(set) var appliedData: PanelData?
     private(set) var appliedFocusRequest: FocusRequest?
     private var parallaxTracker: PanelParallaxTracker?
@@ -292,12 +253,12 @@ final class PanelHost {
         CyberSoundPlayer.shared.play(.crtOn)
     }
 
-    /// Temporarily blanks shared Anatomy elements during HUD ↔ Panel morph so the morph layer
-    /// drives them directly with zero double-draw or ghosting.
+    /// Blanks the panel's own bezel and shared anatomy elements so the deck view's single bezel and shared
+    /// components draw them (zero double-draw). The deck flight does this by itself (`deck.isFlying`).
     func setHideSharedElements(_ hidden: Bool) {
         guard hideSharedElements != hidden else { return }
         hideSharedElements = hidden
-        // The morph hands off at zero head shift so both bezels and every stratum land pixel-exact.
+        // The flight hands off at zero head shift so both bezels and every stratum land pixel-exact.
         if hidden { applyParallax(.zero, animated: false) }
         render()
         if let host = swiftalHostView {
@@ -305,17 +266,67 @@ final class PanelHost {
         }
     }
 
-    /// Extracts exact shared-element destinations from the live Main Panel `RenderScene`.
+    /// Exact `Z0 SYS` shared-element destinations, laid out once on a throwaway engine from the live panel state
+    /// (never a pass on the live host, so steady motion keeps `0` layout passes).
     func extractMorphTargets() -> MorphTargets {
-        let scene = swiftalHostView?.engine.buildSceneSync() ?? swiftalHostView?.engine.latestScene
-        return MorphTargets.extract(from: scene, panelSize: dimensions)
+        guard let data = appliedData, let streams else { return MorphTargets.extract(from: nil, panelSize: dimensions) }
+        var state = makeState(data)
+        state.hideSharedElements = false
+        state.bootEpoch = nil
+        state.fanRotors = rotors.rotors
+        let view = SwiftalMainPanelView(state: state, streams: streams)
+        let viewport = Size2D(width: Float(dimensions.width), height: Float(dimensions.height))
+        return MorphTargets.extract(from: SwiftalEngine(root: view, viewport: viewport).buildSceneSync(), panelSize: dimensions)
     }
 
-    func clearMorphAnimation() {
-        guard let layer = swiftalHostView?.layer else { return }
-        layer.removeAnimation(forKey: "morph")
-        layer.transform = CATransform3DIdentity
-        layer.opacity = 1
+    // MARK: - Deck (one window, one host, one view)
+
+    /// Writes the deck layer. Expansion frames are one cheap signal write; crossing into or out of a flight also
+    /// re-renders the panel once (its own bezel and shared elements hand over to the deck view).
+    func setDeck(_ next: SwiftalDeckLayer) {
+        let flying = deck.isFlying, compact = deck.isCompact
+        deck = next
+        if deckSignal.peek() != next { deckSignal.value = next }
+        if next.isFlying != flying || next.isCompact != compact {
+            if next.isFlying { applyParallax(.zero, animated: false) }
+            render()
+        }
+    }
+
+    /// Compact HUD fan rotors from the shared bank (rebased on the HUD's readings: zero phase jump at handoff).
+    func hudFanRotors(fanCount: Int, readings: CutawayReadings, allowMotion: Bool) -> [GPURotor] {
+        rotors.update(fanCount: fanCount, readings: readings, allowMotion: allowMotion)
+        return rotors.rotors
+    }
+
+    func freezeFanRotors() { rotors.freeze(at: GPUMotionClock.now()) }
+
+    /// Compact deck: the one host view renders the HUD with no panel exposure (no activity lease, no process
+    /// sampling). Returns the host, created on first use.
+    @discardableResult
+    func attachCompactSurface() -> SwiftalHostView? {
+        ensureSurface()
+    }
+
+    /// Ends the panel exposure (collapse landed on the HUD) but keeps the single host view for the HUD.
+    func endExposureKeepingSurface() {
+        guard shown else { return }
+        detach(closing: true, retireSurface: false)
+        if crt.isClosing { crt.snapOpen() }
+        if crt.phase != .off { crt.snapClosed() }
+    }
+
+    /// Retires the single host view (`0 bytes` GPU retained). The deck calls this once the HUD is off and the
+    /// panel closed.
+    func retireSurface() {
+        if shown { close() }
+        guard let host = swiftalHostView else { return }
+        parallaxTracker?.detach()
+        parallaxTracker = nil
+        swiftalHostView = nil
+        host.retire()
+        root = nil
+        deckSignal = Signal(deck)
     }
 
     func requestClose(completion: @escaping @MainActor () -> Void) {
@@ -355,13 +366,18 @@ final class PanelHost {
     }
 
     func resize(on screen: NSScreen?) {
-        let new = S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: screen)
+        resize(to: S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: screen))
+    }
+
+    /// Panel size for a display (`resize(on:)`) or an explicit short display.
+    func resize(to new: CGSize) {
         guard dimensions != new else { return }
         dimensions = new
-        controller.preferredContentSize = new
-        controller.view.frame.size = new
+        if managesWindowSize { controller.preferredContentSize = new }
+        // The deck owns its window (and content) frame: HUD-sized when compact, panel-sized when expanded.
+        if managesWindowSize { controller.view.frame.size = new }
         render()
-        window?.setContentSize(new)
+        if managesWindowSize { window?.setContentSize(new) }
     }
 
     func settings(_ theme: Theme) {
@@ -412,7 +428,8 @@ final class PanelHost {
     }
 
     private func updateEffect() {
-        guard let host = swiftalHostView, let data = appliedData else { return }
+        // Compact: the deck drives the HUD effect and frame policy.
+        guard let host = swiftalHostView, let data = appliedData, !deck.isCompact else { return }
         let options = theme.options
         let enabled = data.screen.crtEffectEnabled
         if !enabled && transition == .glitch { cancelTransition() }
@@ -422,10 +439,11 @@ final class PanelHost {
         host.setScreenEffect(enabled ? .panel(options: options, launching: transition == .powerOn,
                                               overdrive: overdrive && transition != .powerOff,
                                               strain: transition == .powerOff ? nil : data.strain,
-                                              tearRect: tear, sandevistan: transitions.sandevistan) : .off)
+                                              tearRect: tear, sandevistan: transitions.sandevistan,
+                                              ice: data.screen.iceShield) : .off)
         host.animationSuspended = options.reduceMotion
         let fast = transition != nil || !data.strain.faults.isEmpty || overdrive || transitionTask != nil
-        host.frameRatePolicy = options.reduceMotion ? .onDemand : fast ? .capped(60)
+        host.frameRatePolicy = deck.isFlying ? .capped(120) : options.reduceMotion ? .onDemand : fast ? .capped(60)
             : .adaptive(maximum: Int(Motion.quietGutterFPS), lowPower: 0)
     }
 
@@ -476,7 +494,7 @@ final class PanelHost {
                           resultEpochs: resultEpochs, stratum: selection.stratum,
                           showSettingsSheet: selection.showSettingsSheet, canGoBack: !crumbs.isEmpty,
                           bootEpoch: bootEpoch, standalone: standalone, bezelless: bezelless,
-                          hideSharedElements: hideSharedElements, gitHubStarState: gitHubStarState,
+                          hideSharedElements: hidesShared, gitHubStarState: gitHubStarState,
                           transitions: transitions)
     }
 
@@ -486,65 +504,74 @@ final class PanelHost {
         rotors.update(fanCount: MacAnatomyLayout(data.screen.hardware.formFactor).fans.count,
                       readings: state.readings, allowMotion: state.animated)
         state.fanRotors = rotors.rotors
-        if root?.peek().state != state {
-            let view = SwiftalMainPanelView(state: state, actions: actions(for: exposure), streams: streams, processes: processes)
-            if let root {
-                root.value = view
-            } else {
-                do {
-                    let signal = Signal(view)
-                    let morph = morphSignal
-                    let host = try SwiftalHostView(clearColor: bezelless ? .clear : Ink.ground.rgba,
-                                                   context: SwiftalMetalContext.shared()) {
-                        ZStack(alignment: .topLeading) {
-                            // Morph bezel fill under the panel (empty when idle, so the panel's identity is stable).
-                            SwiftalMorphBackdrop(state: morph.value)
-                            signal.value
-                            if let state = morph.value {
-                                SwiftalMorphView(state: state)
-                            }
-                        }
-                    }
-                    host.frame = controller.view.bounds
-                    host.autoresizingMask = [.width, .height]
-                    host.allowsKeyboardFocus = true
-                    if bezelless {
-                        host.allowsWindowDrag = standalone
-                        host.acceptsFirstMouseClick = true
-                        host.wantsLayer = true
-                        host.layer?.cornerRadius = MainPanelWindow.cornerRadius
-                        host.layer?.masksToBounds = true
-                        host.onEscape = { [weak self] in self?.handleEscape() }
-                    }
-                    processes.attach(to: host) { [weak self] in self?.appliedData?.screen.tree }
-                    host.onScrollChange = { [weak self] _ in
-                        // The CRT tear follows the schematic as the panel scrolls (input-driven, never a timer).
-                        Task { @MainActor [weak self] in self?.updateEffect() }
-                    }
-                    controller.view.addSubview(host)
-                    swiftalHostView = host
-                    installParallaxTracking(on: host)
-                    root = signal
-                    if bezelless { window?.invalidateShadow() }
-                    let offsets = scrollOffsets.filter { $0.value > 0 }
-                    for (stratum, offset) in offsets { Self.setScroll(host, stratum.scrollRegion, offset) }
-                    if !offsets.isEmpty {
-                        // Clamped by the first laid-out pass; re-applied once the content exists.
-                        Task { @MainActor [weak self] in
-                            await host.engine.waitUntilIdle()
-                            guard let self, self.exposure === exposure, self.swiftalHostView === host else { return }
-                            for (stratum, offset) in offsets where self.scrollOffsets[stratum] == offset {
-                                Self.setScroll(host, stratum.scrollRegion, offset)
-                            }
-                        }
-                    }
-                } catch {
-                    NSLog("Cannot initialize Swiftal panel: %@", error.localizedDescription)
-                    return
-                }
-            }
+        if root?.peek()?.state != state {
+            guard let host = ensureSurface(), let root else { return }
+            let entering = root.peek() == nil
+            root.value = SwiftalMainPanelView(state: state, actions: actions(for: exposure), streams: streams,
+                                              processes: processes)
+            if entering { restoreScroll(on: host) }
         }
         updateEffect()
+    }
+
+    /// Creates the single `SwiftalHostView` on first use. Its root is the one `SwiftalDeckView`: the compact HUD,
+    /// the flight and the Main Panel are all states of that view.
+    @discardableResult
+    private func ensureSurface() -> SwiftalHostView? {
+        if let host = swiftalHostView { return host }
+        let panel = Signal<SwiftalMainPanelView?>(nil)
+        let deck = deckSignal
+        let open: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor [weak self] in self?.onOpenPanel?() }
+        }
+        let host: SwiftalHostView
+        do {
+            host = try SwiftalHostView(clearColor: bezelless ? .clear : Ink.ground.rgba,
+                                       context: SwiftalMetalContext.shared()) {
+                SwiftalDeckView(layer: deck.value, panel: panel.value, onOpenPanel: open)
+            }
+        } catch {
+            NSLog("Cannot initialize Swiftal deck: %@", error.localizedDescription)
+            return nil
+        }
+        host.frame = controller.view.bounds
+        host.autoresizingMask = [.width, .height]
+        host.allowsKeyboardFocus = true
+        if bezelless {
+            host.allowsWindowDrag = standalone
+            host.acceptsFirstMouseClick = true
+            host.wantsLayer = true
+            host.layer?.cornerRadius = CydeckDeckPanel.cornerRadius
+            host.layer?.masksToBounds = true
+            host.onEscape = { [weak self] in self?.handleEscape() }
+        }
+        processes.attach(to: host) { [weak self] in self?.appliedData?.screen.tree }
+        host.onScrollChange = { [weak self] _ in
+            // The CRT tear follows the schematic as the panel scrolls (input-driven, never a timer).
+            Task { @MainActor [weak self] in self?.updateEffect() }
+        }
+        controller.view.addSubview(host)
+        swiftalHostView = host
+        installParallaxTracking(on: host)
+        root = panel
+        if bezelless { window?.invalidateShadow() }
+        return host
+    }
+
+    /// Restores the remembered per-stratum scroll offsets when the panel enters the deck view.
+    private func restoreScroll(on host: SwiftalHostView) {
+        let offsets = scrollOffsets.filter { $0.value > 0 }
+        guard !offsets.isEmpty else { return }
+        for (stratum, offset) in offsets { Self.setScroll(host, stratum.scrollRegion, offset) }
+        // Clamped by the first laid-out pass; re-applied once the content exists.
+        let token = exposure
+        Task { @MainActor [weak self] in
+            await host.engine.waitUntilIdle()
+            guard let self, self.exposure === token, self.swiftalHostView === host else { return }
+            for (stratum, offset) in offsets where self.scrollOffsets[stratum] == offset {
+                Self.setScroll(host, stratum.scrollRegion, offset)
+            }
+        }
     }
 
     private func actions(for token: Exposure) -> SwiftalPanelActions {
@@ -575,8 +602,8 @@ final class PanelHost {
             refreshRegistrations: { run { $0.model.refreshRegistrations() } },
             setMenuBarOptions: { options in run { $0.model.setMenuBarOptions(options) } },
             setOverlayOptions: { options in run { $0.model.setOverlayOptions(options) } },
-            toggleOverlayMoveMode: { run { $0.model.toggleOverlayMoveMode() } },
             setCRT: { enabled in run { $0.model.setCRTEffectEnabled(enabled) } },
+            setICEShield: { level in run { $0.model.setICEShield(level) } },
             setSound: { enabled in run { $0.model.setSoundEnabled(enabled) } },
             openLoginItemsSettings: { run { $0.model.openLoginItemsSettings() } },
             onStarGitHub: { run { $0.triggerGitHubStar() } },
@@ -585,12 +612,11 @@ final class PanelHost {
             onTerminateOrphan: { row in run { $0.terminate($0, row) } },
             onToggleSettings: { run { $0.toggleSettings() } },
             onSetLaunchAtLogin: { enabled in run { $0.model.setLaunchAtLogin(enabled) } },
-            onSelectStratum: { stratum in run { $0.selectStratum(stratum) } },
+            onSelectStratum: { stratum in run { $0.railSelect(stratum) } },
             onBack: { run { $0.goBack() } },
             onTraceProcess: { pid, token, metric in run { $0.traceProcess(pid, token: token, metric: metric) } },
             onJumpToAgent: { target in run { $0.jumpToAgent(target) } },
-            onTraceAgent: { target in run { $0.traceAgent(target) } },
-            onWarningJump: { warning in run { $0.jumpToWarning(warning) } })
+            onTraceAgent: { target in run { $0.traceAgent(target) } })
     }
 
     func setAnatomyMode(_ mode: AnatomyMode, animated: Bool = true) {
@@ -701,7 +727,6 @@ final class PanelHost {
 
     private func write(_ channel: PanelTransitionChannel, _ value: Float) {
         switch channel {
-        case .warningReveal: transitions.warningReveal = value
         case .implantBlend: implantBlend = value
         case .selectionPulse: transitions.selectionPulse = value
         case .inspector: transitions.inspectorTransition = value
@@ -731,9 +756,6 @@ final class PanelHost {
     /// Exact settled end state per channel.
     private func finish(_ channel: PanelTransitionChannel) {
         switch channel {
-        case .warningReveal:
-            if transitions.warningReveal <= 0.001 { transitions.exitingWarnings = [] }
-            transitions.warningReveal = 1
         case .implantBlend:
             implantBlend = selection.anatomyMode == .implants ? 1 : 0
             transitions.inspectorHeights = nil
@@ -801,16 +823,8 @@ final class PanelHost {
     }
 
     private func scheduleDataTransitions(from previous: PanelData, to next: PanelData) {
-        // 1. Warning banner reveal.
-        let oldWarnings = previous.warnings.map(\.text)
-        if previous.warnings.isEmpty && !next.warnings.isEmpty {
-            transitions.exitingWarnings = []
-            animate(.warningReveal, from: 0, to: 1)
-        } else if !previous.warnings.isEmpty && next.warnings.isEmpty {
-            transitions.exitingWarnings = oldWarnings
-            animate(.warningReveal, from: transitions.warningReveal, to: 0)
-        }
-        // 5. Damped HeatBar fills and PSY gauge.
+        // Hardware warnings appear on the rail badge and the inspector cause line: no banner, no transition,
+        // 0 pt layout shift. 5. Damped HeatBar fills and PSY gauge.
         let fromFractions = displayedFractions(previous)
         let toFractions = Self.fractions(next)
         let fromLevel = transitions.smoothedStrain ?? Float(SwiftalStrainGauge.litSegments(previous.strain.score))
@@ -837,7 +851,10 @@ final class PanelHost {
             tierScrambleEpoch = clock()
             animate(.tierScramble, from: 0, to: 1)
         }
-        let escalating = CRTImpactLimiter.isEscalation(from: before, to: current)
+        // Total meltdown (4+ faulted devices) is an escalation edge too; `.seal` lets no impact through.
+        let meltdown = OverloadCascade(next.strain).stage >= 4 && OverloadCascade(previous.strain).stage < 4
+        let escalating = (CRTImpactLimiter.isEscalation(from: before, to: current) || meltdown)
+            && next.screen.iceShield != .seal
         guard !options.reduceMotion, isExposed, impactLimiter.admit(escalating: escalating, at: clock()) else { return }
         if !options.increaseContrast { transitions.empEpoch = clock() }
         animate(.overload, from: 0, to: 1)
@@ -917,7 +934,7 @@ final class PanelHost {
 
     /// Pointer at `point` (top-left origin, panel points), or `nil` when it leaves the panel.
     func pointerMoved(_ point: CGPoint?) {
-        guard let point, isExposed, !hideSharedElements, !theme.options.reduceMotion else {
+        guard let point, isExposed, !hidesShared, !deck.isCompact, deck.expansion >= 1, !theme.options.reduceMotion else {
             applyParallax(.zero, animated: point == nil && !theme.options.reduceMotion)
             return
         }
@@ -1099,13 +1116,25 @@ final class PanelHost {
         focusAfterLayout("process.filter." + filter)
     }
 
-    /// `L4`: pinned warning bar → `Z0` with the affected metric slot selected (INTERNAL, so the slot is visible).
-    func jumpToWarning(_ warning: PanelWarning) {
-        pushCrumb()
-        switchStratum(to: .system)
+    /// Rail click. `Z0 SYS` with active hardware warnings or faults is the `L4` causal jump: it lands on `Z0` with
+    /// the most severe faulted slot selected (INTERNAL, so the slot and its inspector cause line are visible).
+    func railSelect(_ stratum: PanelStratum) {
+        guard stratum == .system, let slot = appliedData?.mostSevereAlertSlot else {
+            selectStratum(stratum)
+            return
+        }
+        focusSystemFault(slot)
+    }
+
+    /// `L4`: `Z0` with `slot` selected. From another stratum (or CFG) it pushes a breadcrumb that `⌘[` pops.
+    func focusSystemFault(_ slot: MetricID) {
+        if selection.stratum != .system || selection.showSettingsSheet {
+            pushCrumb()
+            switchStratum(to: .system)
+        }
         if selection.anatomyMode != .internal { setAnatomyMode(.internal) }
-        if selection.metric != warning.metric { selectMetric(warning.metric) }
-        focusAfterLayout(PanelFocus.metric(warning.metric).id)
+        if selection.metric != slot { selectMetric(slot) }
+        focusAfterLayout(PanelFocus.metric(slot).id)
     }
 
     /// HUD → Panel: always land on `Z0` at its top with the CFG sheet closed, before morph targets are extracted,
@@ -1205,7 +1234,7 @@ final class PanelHost {
 
     /// Window-level panel shortcuts. Never bare digits, never vertical scroll.
     func handleShortcut(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown, isExposed, !hideSharedElements else { return false }
+        guard event.type == .keyDown, isExposed, !hidesShared, deck.expansion >= 1 else { return false }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
             cycleStratum(flags.contains(.shift) ? -1 : 1)
@@ -1253,7 +1282,7 @@ final class PanelHost {
         }
     }
 
-    private func detach(closing: Bool = false, updateState: () -> Void = {}) {
+    private func detach(closing: Bool = false, retireSurface: Bool = true, updateState: () -> Void = {}) {
         let wasExposed = exposure != nil
         if wasExposed { model.setExposed(id, exposed: false) }
         if closing {
@@ -1273,22 +1302,26 @@ final class PanelHost {
         updates = nil
         exposure?.invalidate()
         exposure = nil
-        rotors.freeze(at: GPUMotionClock.now())
-        parallaxTracker?.detach()
-        parallaxTracker = nil
+        if retireSurface { rotors.freeze(at: GPUMotionClock.now()) }
         parallaxOffset = .zero
         if swiftalHostView != nil { rememberScroll() }
-        if let host = swiftalHostView {
-            swiftalHostView = nil
-            host.retire()
+        if retireSurface {
+            parallaxTracker?.detach()
+            parallaxTracker = nil
+            if let host = swiftalHostView {
+                swiftalHostView = nil
+                host.retire()
+            }
+            root = nil
+        } else {
+            // The deck keeps its one host for the HUD: only the panel leaves the deck view.
+            root?.value = nil
         }
-        root = nil
         streams = nil
         appliedData = nil
         appliedFocusRequest = nil
         resultEpochs.removeAll()
         hideSharedElements = false
-        morphSignal.value = nil
         if wasExposed { PanelTrace.event("Exposure end", id) }
     }
 }

@@ -242,18 +242,24 @@ extension MacAnatomyAndCRTHostTests {
                                 let nodes = scene.accessibilityNodes
                                 #expect(nodes.filter { $0.focusID?.hasPrefix("metric.") == true }.count == 6)
                                 #expect(nodes.contains { $0.label == data.strain.accessibilityLabel })
-                                #expect(nodes.contains { $0.identifier == "panel.warnings" } == !data.warnings.isEmpty)
+                                // No banner: warnings live on the `Z0 SYS` rail dot and the inspector cause line.
+                                #expect(!nodes.contains { $0.identifier == "panel.warnings" || $0.identifier == "panel.warningBar" })
+                                #expect(nodes.contains { $0.identifier == "inspector.cause" })
                                 #expect(nodes.contains { $0.identifier == "chart.cpu" && $0.frame.maxY <= scene.scrollViewport.maxY })
                                 #expect(nodes.allSatisfy { $0.frame.x >= 0 && $0.frame.maxX <= viewport.width })
                                 #expect(!scene.primitives.contains { $0.motion.isAnimated || ($0.effect?.speed ?? 0) != 0 })
                                 let labels = scene.textRuns.map(\.text)
                                 // The fixed Z-depth rail replaces the old `// SYSTEM` eyebrow: Z0 SYS is the selected stratum.
-                                #expect(PanelStratum.allCases.allSatisfy { labels.contains($0.tag) })
+                                // `Z0` reads `OVR` in cyberpsychosis (`OVR 91`), `SYS` otherwise.
+                                let badges = SwiftalMainPanelView.RailBadges(data)
+                                #expect(PanelStratum.allCases.allSatisfy { labels.contains(SwiftalMainPanelView.railTag($0, badges)) })
                                 #expect(nodes.contains { $0.identifier == PanelStratum.system.focusID && $0.isSelected })
                                 #expect(nodes.contains { $0.identifier == "panel.header" && $0.label?.contains(L10n.text("stratum.system")) == true })
                                 #expect(labels.contains(data.hardwareContext(.cpu)))
                                 #expect(data.inspectorLines(.cpu).allSatisfy(labels.contains))
-                                #expect(data.warnings.allSatisfy { labels.contains($0.text) })
+                                let rail = nodes.first { $0.identifier == PanelStratum.system.focusID }?.label ?? ""
+                                #expect(data.warnings.allSatisfy { rail.contains($0.text) })
+                                #expect(data.hardwareAlerts.allSatisfy { rail.contains($0.text) })
                             }
                         }
                     }
@@ -330,7 +336,7 @@ extension MacAnatomyAndCRTHostTests {
         let context = try SwiftalMetalContext.shared()
         for metric in [MetricID.cpu, .gpu] {
             var screen = try PanelFixtures.cyberpsychosisScreen()
-            let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: 730), selectedMetric: metric)
+            let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 320, height: 640), selectedMetric: metric)
             let streams = SwiftalPanelChartStreams(screen)
             let selected = Signal<MetricID?>(nil)
             let root = SwiftalMainPanelView(state: state, actions: .init(onSelectMetric: { selected.value = $0 }),
@@ -381,7 +387,7 @@ extension MacAnatomyAndCRTHostTests {
             #expect(scene.accessibilityNodes.contains { $0.identifier == "metric.cpu" && scrolls($0) })
             #expect(scene.accessibilityNodes.contains { $0.identifier?.hasPrefix("glance.") == true && scrolls($0) })
             #expect(scene.effectiveScrollRegions.map(\.id) == [PanelStratum.system.scrollRegion])
-            // Z0 scrolls only by its warning card here (zero overflow at 760 pt without warnings).
+            // Z0 fits a 760 pt panel even under Overload; this short 640 pt viewport forces the scroll path.
             #expect(host.scrollOverflow >= 60)
             let scroll = ScrollTransition(from: 0, to: 60, timeline: GPUTimeline(startTime: 0, duration: 1))
             host.playScrollTransition(scroll)

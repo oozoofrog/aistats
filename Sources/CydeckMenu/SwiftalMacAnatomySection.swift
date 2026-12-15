@@ -259,6 +259,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
                                    externalDevices: data.screen.externalDevices,
                                    empEpoch: state.animated ? state.transitions.empEpoch : nil,
                                    strainTier: data.strain.tier, strainScore: data.strain.score,
+                                   ice: data.screen.iceShield,
                                    selectionPulse: state.animated ? state.transitions.selectionPulse : 1,
                                    spatial: phases)
     }
@@ -579,16 +580,22 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let label = data.label(id)
         let context = data.hardwareContext(id)
         let lines = (metric.detail == context || metric.detail.isEmpty ? [] : [metric.detail]) + data.inspectorLines(id)
-        let ax = ([label.tag, label.name, context, metric.reading] + lines).filter { !$0.isEmpty }.joined(separator: ", ")
+        let cause = Self.causeLine(data.alerts(for: id))
+        let ax = ([label.tag, label.name, context, metric.reading, cause.spoken] + lines)
+            .filter { !$0.isEmpty }.joined(separator: ", ")
         let fill = state.transitions.smoothedFractions[id]
         let body = VStack(alignment: .leading, spacing: Float(S.rowGap)) {
-            HStack(spacing: 6) {
-                Text(label.tag == "BAT" ? "BATTERY" : label.tag).font(FontSpec(family: "Orbitron-Bold", size: 11))
-                    .foregroundColor(Ink.cyan.rgba)
-                Text(label.name).font(FontSpec(size: 12)).foregroundColor(Ink.text.rgba)
-                Text(context, lineLimit: 1, truncationMode: .middle).font(.caption).foregroundColor(detail)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }.frame(width: inner)
+            // The cause line hangs 2 pt under the title row (one reserved line, not a spaced row).
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(label.tag == "BAT" ? "BATTERY" : label.tag).font(FontSpec(family: "Orbitron-Bold", size: 11))
+                        .foregroundColor(Ink.cyan.rgba)
+                    Text(label.name).font(FontSpec(size: 12)).foregroundColor(Ink.text.rgba)
+                    Text(context, lineLimit: 1, truncationMode: .middle).font(.caption).foregroundColor(detail)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }.frame(width: inner)
+                causeRow(cause)
+            }
             Text(metric.reading).font(.readout).foregroundColor(id.ink(metric, data.slotFault(id)).rgba)
                 .frame(width: inner, alignment: .leading)
             for line in lines {
@@ -605,6 +612,56 @@ struct SwiftalMacAnatomySection: SwiftalView {
             if let trace = traceLeader(id) { traceChip(trace) }
         }
         return InspectorParts(body: AnySwiftalView(body), ink: Ink.cyan.rgba, label: ax)
+    }
+
+    // MARK: Inline hardware cause (replaces the Z0 warning card and the Z1 / Z2 warning bar)
+
+    /// One reserved line inside the metric inspector: `⚠` + the slot's active causes (amber for `.warning`, crimson
+    /// `#FF3052` for `.critical`), or a muted nominal note. It is always present at the same fixed height, so the
+    /// anatomy, the inspector and SCAN Top 3 keep identical Y-coordinates whether warnings are active or not.
+    struct CauseLine: Equatable {
+        static let height: Float = 15
+        let text: String
+        let spoken: String
+        let severity: ComponentFault
+
+        var ink: ColorRGBA? {
+            switch severity {
+            case .none: nil
+            case .warning: Ink.amber.rgba
+            case .critical: SwiftalBezelFrame.criticalRim
+            }
+        }
+    }
+
+    static func causeLine(_ alerts: [SystemStrain.Cause]) -> CauseLine {
+        guard let worst = alerts.first?.fault else {
+            let nominal = L10n.text("inspector.nominal")
+            return CauseLine(text: "◇ " + nominal, spoken: nominal, severity: .none)
+        }
+        let texts = alerts.map(\.text)
+        return CauseLine(text: "⚠ " + texts.joined(separator: " · "),
+                         spoken: L10n.text("fault.warning") + ": " + texts.joined(separator: ", "), severity: worst)
+    }
+
+    /// One fixed-height row: a static-under-Reduce-Motion hazard tick marks an active cause; the text keeps the
+    /// same frame either way, so a warning arriving or clearing shifts nothing.
+    private func causeRow(_ cause: CauseLine) -> some SwiftalView {
+        let ink = cause.ink
+        let text = detail
+        let contrast = state.theme.options.increaseContrast
+        let hazard = state.effect(.stripes, period: Motion.hazard, pitch: 6, stroke: 3)
+        return Canvas { f, out in
+            if let ink {
+                out.effect(hazard, in: Rect2D(x: f.x, y: f.y + 2, width: 3, height: f.height - 4),
+                           color: ink.opacity(contrast ? 1 : 0.85))
+            }
+            out.emit(TextRun(text: cause.text, frame: Rect2D(x: f.x + 7, y: f.y, width: f.width - 7, height: f.height),
+                             font: FontSpec(size: 11, weight: ink == nil ? .regular : .semibold), color: ink ?? text,
+                             alignment: .leading, lineLimit: 1, truncationMode: .tail))
+        }
+        .frame(width: inner, height: CauseLine.height)
+        .accessibility(identifier: "inspector.cause", label: cause.spoken, role: .staticText)
     }
 
     // MARK: L1 causal jump (Z0 → Z1)

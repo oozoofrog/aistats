@@ -69,52 +69,27 @@ import Testing
                                          streams: [processStreams.cpu, processStreams.gpu],
                                          scrollOffsetY: max(0, heading.frame.y - 60)).image, "06_trace_origin_tab.png")
 
-        // One bezel through the HUD → Panel morph: backdrop, hidden-shared-elements panel, morph layer, masked
-        // to the morph container exactly like the live `CAShapeLayer` aperture mask.
+        // One deck view through the HUD → Panel flight: a single bezel, the hidden-shared-elements panel clipped to
+        // it and the shared components above (no window swap, no layer mask).
         let panelData = PanelData(screen)
         let panelSize = CGSize(width: S.panelWidth, height: S.panelHeight)
         let targets = MorphTargets.extract(from: SwiftalEngine(root: SwiftalMainPanelView(
             state: SwiftalPanelState(data: panelData, size: panelSize, bezelless: true), streams: streams),
                                                                viewport: size).buildSceneSync(), panelSize: panelSize)
         let hud = OverlayPresentation(screen: screen, agentActiveRecently: true, options: .init())
-        let hudSize = hud.estimatedSize(unlocked: false)
-        let bloom: Float = 1.07
-        let hudRect = Rect2D(x: size.width - Float(hudSize.width) * bloom - 6, y: size.height - Float(hudSize.height) * bloom - 6,
-                             width: Float(hudSize.width) * bloom, height: Float(hudSize.height) * bloom)
+        let hudSize = hud.estimatedSize()
+        let hudRect = Rect2D(x: size.width - Float(hudSize.width) - 6, y: size.height - Float(hudSize.height) - 6,
+                             width: Float(hudSize.width), height: Float(hudSize.height))
+        let hudState = SwiftalOverlayState(presentation: hud, theme: Theme(), sparkPhaseOverride: hud.sparkPhase)
         for (progress, name) in [(Float(0.25), "07_morph_bezel_025.png"), (0.75, "08_morph_bezel_075.png")] {
             var panel = SwiftalPanelState(data: panelData, size: panelSize, bezelless: true, language: .en)
             panel.pinnedPhase = 0.35
             panel.hideSharedElements = true
-            let morph = SwiftalMorphState(hud: hud, panel: panelData, theme: Theme(), corner: .bottomRight,
-                                          hudRectInPanel: hudRect, targets: targets, fanRotors: [], progress: progress,
-                                          handoffBloomScale: bloom)
-            let root = ZStack(alignment: .topLeading) {
-                SwiftalMorphBackdrop(state: morph)
-                SwiftalMainPanelView(state: panel, streams: streams)
-                SwiftalMorphView(state: morph)
-            }
-            let image = try SwiftalSnapshot.render(root: root, viewport: size, scale: 2, clearColor: .clear,
-                                                   streams: [streams.cpu, streams.gpu]).image
-            try write(masked(image, morph.containerRect()), name)
+            let layer = SwiftalDeckLayer(expansion: progress, hud: hudState, hudRectInPanel: hudRect, corner: .bottomRight,
+                                         targets: targets)
+            let root = SwiftalDeckView(layer: layer, panel: SwiftalMainPanelView(state: panel, streams: streams))
+            try write(SwiftalSnapshot.render(root: root, viewport: size, scale: 2, clearColor: PanelFixtures.deckBackdrop,
+                                             streams: [streams.cpu, streams.gpu]).image, name)
         }
-    }
-
-    /// Applies the morph's rounded container mask (top-left points → 2× pixels) over a dark backdrop.
-    private func masked(_ image: CGImage, _ container: (rect: Rect2D, cornerRadius: Float)) throws -> CGImage {
-        let w = image.width, h = image.height
-        let ctx = try #require(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                         space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        ctx.setFillColor(CGColor(srgbRed: 0.02, green: 0.03, blue: 0.05, alpha: 1))
-        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-        let s = CGFloat(w) / CGFloat(S.panelWidth)
-        let r = container.rect
-        let rect = CGRect(x: CGFloat(r.x) * s, y: CGFloat(h) - CGFloat(r.maxY) * s,
-                          width: CGFloat(r.width) * s, height: CGFloat(r.height) * s)
-        let radius = CGFloat(container.cornerRadius) * s
-        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
-        ctx.clip()
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return try #require(ctx.makeImage())
     }
 }

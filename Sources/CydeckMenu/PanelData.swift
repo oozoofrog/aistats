@@ -268,6 +268,33 @@ struct PanelData {
 
     func fault(_ id: MetricID) -> ComponentFault { strain.fault(id) }
 
+    /// Every active hardware warning and fault, most severe first: the strain causes (thermal throttling,
+    /// memory pressure, low disk, saturated CPU / GPU / network), plus any `PanelWarning` whose slot has no
+    /// cause of its own (reported as `.warning`). Drives the `Z0 SYS` rail dot, its spoken label, the rail's
+    /// fault auto-select and the inspector cause line, so all four always agree.
+    var hardwareAlerts: [SystemStrain.Cause] {
+        var alerts = strain.causes
+        for warning in warnings where !alerts.contains(where: { $0.metric == warning.metric }) {
+            alerts.append(SystemStrain.Cause(metric: warning.metric, fault: .warning, text: warning.text))
+        }
+        return alerts.enumerated().sorted {
+            $0.element.fault != $1.element.fault ? $0.element.fault > $1.element.fault : $0.offset < $1.offset
+        }.map(\.element)
+    }
+
+    /// Active hardware alerts of one slot (the inspector cause line), most severe first.
+    func alerts(for id: MetricID) -> [SystemStrain.Cause] { hardwareAlerts.filter { $0.metric == id } }
+
+    /// The slot the `Z0 SYS` rail selects while alerts are active: the most severe one (critical before
+    /// warning, then sampling order). `nil` when the machine is healthy.
+    var mostSevereAlertSlot: MetricID? { hardwareAlerts.first?.metric }
+
+    /// Worst active hardware alert severity (`.none` when healthy).
+    var alertSeverity: ComponentFault { hardwareAlerts.first?.fault ?? .none }
+
+    /// Semantic load of the bezel rim and the `Z0 SYS` rail readout.
+    var deckLoad: DeckLoad { DeckLoad(strain, alerts: alertSeverity) }
+
     func display(_ id: MetricID) -> MetricDisplay? {
         id == .battery ? powerSlotDisplay : metrics[id]
     }

@@ -9,9 +9,9 @@ import Testing
 /// jumps (`L1`–`L4`) push a breadcrumb that `⌘[` pops; the HUD morph always starts and ends on `Z0`.
 @MainActor
 @Suite(.serialized) struct StrataNavigationTests {
-    /// Fixed chrome that every stratum shares (header, Z-depth rail, pinned warning bar, footer).
+    /// Fixed chrome that every stratum shares (header, Z-depth rail, footer). Warnings add no banner.
     private static let chrome = ["stratum.", "panel.settings", "panel.back", "panel.close", "panel.header",
-                                 "panel.warningBar", "panel.githubStar", "panel.quit"]
+                                 "panel.githubStar", "panel.quit"]
 
     private enum Body: CaseIterable, CustomStringConvertible {
         case system, processes, agents, settings
@@ -227,7 +227,8 @@ import Testing
         #expect(panel.handleShortcut(try Self.key("[", .command)))
         #expect(panel.stratum == .system)
 
-        // A new warning never switches the stratum; it pins a 1-line bar on Z1/Z2 (L4) and the full card on Z0.
+        // A new warning never switches the stratum and adds no banner: the `Z0 SYS` rail segment gains a dot (or
+        // its strain readout) and speaks every warning. Clicking it is `L4`: Z0, INTERNAL, the most severe slot.
         #expect(panel.handleShortcut(try Self.key("2", .command)))
         #expect(panel.stratum == .processes)
         let warned = try Self.warningScreen()
@@ -235,15 +236,23 @@ import Testing
         try await eventually { panel.appliedData?.warnings.isEmpty == false }
         await host.engine.waitUntilIdle()
         #expect(panel.stratum == .processes)
-        #expect(host.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "panel.warningBar" } == true)
-        let warning = try #require(panel.appliedData?.warnings.first)
+        let nodes = host.engine.latestScene?.accessibilityNodes ?? []
+        #expect(!nodes.contains { $0.identifier == "panel.warningBar" || $0.identifier == "panel.warnings" })
+        let data = try #require(panel.appliedData)
+        let sys = try #require(nodes.first { $0.identifier == PanelStratum.system.focusID })
+        #expect(data.warnings.allSatisfy { sys.label?.contains($0.text) == true })
+        #expect(data.hardwareAlerts.allSatisfy { sys.label?.contains($0.text) == true })
+        let worst = try #require(data.mostSevereAlertSlot)
+        #expect(data.hardwareAlerts.first?.fault == data.hardwareAlerts.map(\.fault).max())
         panel.setAnatomyMode(.implants, animated: false)
-        try await press(host, "panel.warningBar")
+        try await press(host, PanelStratum.system.focusID)
         try await eventually { panel.stratum == .system }
-        #expect(panel.selectedMetric == warning.metric && panel.anatomyMode == .internal)
+        #expect(panel.selectedMetric == worst && panel.anatomyMode == .internal)
         #expect(panel.breadcrumbs.map(\.stratum) == [.processes])
+        try await eventually { host.focusedID == PanelFocus.metric(worst).id }
         await host.engine.waitUntilIdle()
-        #expect(host.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "panel.warningBar" } == false)
+        let cause = try #require(host.engine.latestScene?.accessibilityNodes.first { $0.identifier == "inspector.cause" })
+        #expect(data.alerts(for: worst).allSatisfy { cause.label?.contains($0.text) == true })
         #expect(panel.handleShortcut(try Self.key("[", .command)))
         #expect(panel.stratum == .processes && panel.breadcrumbs.isEmpty)
 
@@ -534,8 +543,8 @@ import Testing
     @Test(arguments: ["en", "ko"], [CGFloat(320), 380])
     func strataCopyIsLocalizedAndFits(language: String, width: CGFloat) throws {
         let keys = ["stratum.system", "stratum.processes", "stratum.agents", "rail.warnings", "rail.back", "rail.help",
-                    "warning.jump", "glance.title", "glance.hint", "inspector.trace", "inspector.traceLabel",
-                    "origin.agentJump", "agent.traceLabel"]
+                    "rail.strain", "inspector.nominal", "glance.title", "glance.hint", "inspector.trace",
+                    "inspector.traceLabel", "origin.agentJump", "agent.traceLabel"]
         for key in keys {
             let en = L10n.withLocale("en") { L10n.text(key) }
             let ko = L10n.withLocale("ko") { L10n.text(key) }
@@ -554,10 +563,12 @@ import Testing
                     #expect(node.label?.contains(stratum.title) == true, "\(label)")
                     #expect(scene.textRuns.contains { $0.text.contains(stratum.tag) }, "\(label) \(stratum.tag)")
                 }
-                if body != .system && body != .settings {
-                    #expect(scene.accessibilityNodes.contains { $0.identifier == "panel.warningBar"
-                        && $0.help == L10n.text("warning.jump") }, "\(label)")
-                }
+                // No banner anywhere: the `Z0 SYS` segment speaks the load readout and every warning instead.
+                #expect(!scene.accessibilityNodes.contains { $0.identifier == "panel.warningBar" }, "\(label)")
+                let sys = try #require(scene.accessibilityNodes.first { $0.identifier == PanelStratum.system.focusID })
+                let data = PanelData(screen)
+                #expect(sys.label?.contains(L10n.text("rail.strain", data.strain.score)) == true, "\(label)")
+                #expect(data.warnings.allSatisfy { sys.label?.contains($0.text) == true }, "\(label)")
                 // Jump hints (`PROC ⌘2`, `AGT ⌘3`, `‹ SYS`, `▸ PROC`) and `▸ TRACE · 148%` chips are never truncated.
                 let tags = PanelStratum.allCases.map(\.tag) + ["TRACE"]
                 let hints = scene.textRuns.filter { run in tags.contains { run.text.hasPrefix($0) || run.text.dropFirst(2).hasPrefix($0) } }
@@ -632,5 +643,128 @@ enum SharedGPUBaseline {
         held = true
         defer { held = false }
         try await body()
+    }
+}
+
+// MARK: 7. Diegetic load while the hardware cutaway is hidden (A1)
+
+extension StrataNavigationTests {
+    private func deckState(_ screen: ScreenSnapshot, _ body: Body, width: CGFloat,
+                           options: DisplayOptions = .init()) -> SwiftalPanelState {
+        var s = state(screen, body, width: width)
+        s.standalone = true
+        s.theme = Theme(options: options)
+        return s
+    }
+
+    /// `OVR 96`, `SYS 84` and `SYS 100` fit the narrowest `Z0` segment untruncated in EN and KO at 320 and 380 pt;
+    /// off `Z0` the deck carries the load (crimson rim, corner embers, rim crackle, rail pulse, hot grid) with zero
+    /// layout shift; Reduce Motion keeps only the static color and number, Increase Contrast only crisp borders.
+    @Test(arguments: ["en", "ko"], [CGFloat(320), 380])
+    func overloadReadoutFitsAndTheDeckCarriesTheLoadOffZ0(language: String, width: CGFloat) throws {
+        try L10n.withLocale(language) {
+            let label = "\(language) \(Int(width))"
+            let measure = CoreTextMeasurer.shared
+            for back in [false, true] {
+                let layout = SwiftalMainPanelView.RailLayout(width: Float(width - 2 * S.panelInset), back: back)
+                let segment = layout.segments[PanelStratum.system.index]
+                for (load, score) in [(DeckLoad.overload, 84), (.cyberpsychosis, 96), (.cyberpsychosis, 100)] {
+                    let tag = load.railTag(.system)
+                    let readout = try #require(load.readout(score: score))
+                    let badge = SwiftalMainPanelView.railBadgeWidth(readout, readout: true)
+                    #expect(measure.measure(tag, font: SwiftalMainPanelView.railTagFont).width <= max(16, segment.width - 24 - badge),
+                            "\(label) \(tag) \(readout)")
+                    #expect(measure.measure(readout, font: SwiftalMainPanelView.railBadgeFont).width <= badge - 2,
+                            "\(label) \(readout)")
+                }
+            }
+            #expect(DeckLoad(score: 84, worst: .warning).readout(score: 84) == "84")
+            #expect(DeckLoad(score: 96, worst: .none).railTag(.system) == "OVR")
+            #expect(DeckLoad(score: 52, worst: .critical) == .overload && DeckLoad(score: 64, worst: .none) == .elevated)
+            #expect(DeckLoad(score: 30, worst: .none).readout(score: 30) == nil)
+
+            let cyber = try PanelFixtures.cyberpsychosisScreen()
+            let data = PanelData(cyber)
+            try #require(data.deckLoad == .cyberpsychosis && OverloadCascade(data.strain).stage == 4)
+            let score = "\(data.strain.score)"
+            let z0 = scene(deckState(cyber, .system, width: width))
+            let z1 = scene(deckState(cyber, .processes, width: width))
+            let cfg = scene(deckState(cyber, .settings, width: width))
+            let crimson = SwiftalBezelFrame.criticalRim
+            func sysRect(_ scene: RenderScene) throws -> Rect2D {
+                try #require(scene.accessibilityNodes.first { $0.identifier == PanelStratum.system.focusID }).frame
+            }
+            func inside(_ r: Rect2D, _ box: Rect2D) -> Bool {
+                r.x >= box.x - 0.5 && r.maxX <= box.maxX + 0.5 && r.y >= box.y - 0.5 && r.maxY <= box.maxY + 0.5
+            }
+            func pulses(_ scene: RenderScene) -> Int {
+                scene.primitives.filter { $0.effect?.kind == .pulse && $0.fill == crimson.opacity(0.32) }.count
+            }
+            func cornerEmbers(_ scene: RenderScene) -> Int {
+                scene.primitives.filter { $0.effect?.kind == .ember && $0.fill == crimson }.count
+            }
+            func rimArcs(_ scene: RenderScene) -> Int {
+                scene.primitives.filter { $0.effect?.kind == .arc && $0.frame.maxY <= 8 }.count
+            }
+            func gridInk(_ scene: RenderScene) -> ColorRGBA? {
+                scene.primitives.first { $0.effect?.kind == .grid }?.fill
+            }
+            for (name, scene) in [("Z0", z0), ("Z1", z1), ("CFG", cfg)] {
+                // `OVR <score>`: both runs inside the `Z0` segment, untruncated, measured to fit their frames.
+                let sys = try sysRect(scene)
+                for text in ["OVR", score] {
+                    let run = try #require(scene.textRuns.first { $0.text == text && inside($0.frame, sys) }, "\(label) \(name) \(text)")
+                    #expect(measure.measure(run.text, font: run.font).width <= run.frame.width + 1, "\(label) \(name) \(text)")
+                }
+                #expect(!scene.textRuns.contains { $0.text.hasPrefix("SYS") && inside($0.frame, sys) }, "\(label) \(name)")
+                // Crimson rim and the four corner L-bracket embers on every stratum (stage 4 cascade).
+                #expect(scene.primitives.contains { $0.kind == .roundedRect && $0.borderColor == crimson
+                    && $0.frame.width == Float(width) }, "\(label) \(name)")
+                #expect(cornerEmbers(scene) == 4 && rimArcs(scene) == 3, "\(label) \(name)")
+            }
+            // The heartbeat pulse and the hot grid appear only while the cutaway is hidden.
+            #expect(pulses(z0) == 0 && pulses(z1) == 1 && pulses(cfg) == 1, "\(label)")
+            let cool = try #require(gridInk(z0)), hot = try #require(gridInk(z1))
+            #expect(cool.r == Ink.cyan.rgba.r && cool.g == Ink.cyan.rgba.g && cool.b == Ink.cyan.rgba.b, "\(label)")
+            let deep = DeckLoad.heatInk(1)
+            #expect(hot.r == deep.r && hot.g == deep.g && hot.b == deep.b && hot.a > cool.a && hot.a < 0.1, "\(label)")
+            #expect(gridInk(cfg)?.r == deep.r, "\(label)")
+
+            // 0 pt layout shift: every rail target and every Z1 row keeps its frame between calm and overload.
+            var calm = cyber
+            calm.sample = try PanelFixtures.screen().sample
+            let calmZ1 = scene(deckState(calm, .processes, width: width))
+            // (The footer status text is sized to its own words, "Normal" vs "Overload", and is not compared.)
+            let fixed: Set<String> = ["panel.header", "panel.settings", "panel.close", "panel.githubStar", "panel.quit"]
+            func frames(_ scene: RenderScene) -> [String: Rect2D] {
+                Dictionary(scene.accessibilityNodes.compactMap { node in
+                    node.identifier.flatMap { $0.hasPrefix("stratum.") || $0.hasPrefix("process.") || fixed.contains($0)
+                        ? ($0, node.frame) : nil }
+                }, uniquingKeysWith: { a, _ in a })
+            }
+            let calmFrames = frames(calmZ1), hotFrames = frames(z1)
+            #expect(calmFrames.count > 10 && calmFrames == hotFrames,
+                    "\(label) \(calmFrames.filter { hotFrames[$0.key] != $0.value }.keys.sorted())")
+
+            // Reduce Motion: no sparks, bolts, pulse or vignette; the static crimson color and the number stay.
+            let reduced = scene(deckState(cyber, .processes, width: width, options: .init(reduceMotion: true)))
+            #expect(cornerEmbers(reduced) == 0 && rimArcs(reduced) == 0 && pulses(reduced) == 0, "\(label)")
+            #expect(!reduced.primitives.contains { $0.effect?.kind == .arc }, "\(label)")
+            #expect(reduced.primitives.contains { $0.borderColor == crimson }, "\(label)")
+            #expect(reduced.textRuns.contains { $0.text == score } && gridInk(reduced)?.r == deep.r, "\(label)")
+            let reducedCRT = CRTScreenEffect.panel(options: .init(reduceMotion: true), launching: false, overdrive: true,
+                                                   strain: data.strain)
+            #expect(reducedCRT.furyVignette == 0 && reducedCRT.blackwall == 0, "\(label)")
+
+            // Increase Contrast: zero glow, vignette, embers or bolts; the readout badge has a crisp 2 pt border.
+            let contrast = scene(deckState(cyber, .processes, width: width, options: .init(increaseContrast: true)))
+            #expect(!contrast.primitives.contains { [.ember, .arc, .pulse, .grid, .shimmer].contains($0.effect?.kind) }, "\(label)")
+            let sys = try sysRect(contrast)
+            #expect(contrast.primitives.contains { $0.borderWidth == 2 && $0.fill == crimson && inside($0.frame, sys) }, "\(label)")
+            #expect(contrast.textRuns.contains { $0.text == score && inside($0.frame, sys) }, "\(label)")
+            let contrastCRT = CRTScreenEffect.panel(options: .init(increaseContrast: true), launching: false, overdrive: true,
+                                                    strain: data.strain)
+            #expect(contrastCRT.furyVignette == 0 && contrastCRT.blackwall == 0, "\(label)")
+        }
     }
 }

@@ -3,9 +3,7 @@ import SwiftUI
 struct OverlayHUDView: View {
     let presentation: OverlayPresentation
     let theme: Theme
-    let isUnlocked: Bool
     let fixtureBackdrop: Bool
-    let onLock: () -> Void
 
     private var xray: Bool { presentation.style == .xray }
     private var shape: RoundedRectangle {
@@ -13,7 +11,6 @@ struct OverlayHUDView: View {
     }
     private var rim: Color {
         if theme.options.increaseContrast { return Ink.focus.color }
-        if isUnlocked { return Ink.yellow.color }
         if !theme.options.gutterEffects { return Ink.focus.color }
         switch presentation.worstFault {
         case .critical: return Color(red: 1, green: 0.19, blue: 0.32)
@@ -23,7 +20,7 @@ struct OverlayHUDView: View {
     }
 
     var body: some View {
-        let size = presentation.estimatedSize(unlocked: isUnlocked)
+        let size = presentation.estimatedSize()
         Group {
             if xray {
                 HStack(spacing: 0) {
@@ -44,7 +41,6 @@ struct OverlayHUDView: View {
                                     .overlay(Capsule().strokeBorder(Ink.muted.color.opacity(0.35)))
                             }
                             if presentation.showsAgentBadge { badge.fixedSize() }
-                            if isUnlocked { moveControls.fixedSize() }
                         }
                         .frame(height: 26)
                     }
@@ -55,7 +51,6 @@ struct OverlayHUDView: View {
                     gauge.frame(width: 12, height: 32).padding(.trailing, 10)
                     metrics
                     if presentation.showsAgentBadge { badge }
-                    if isUnlocked { moveControls }
                 }
             }
         }
@@ -77,7 +72,7 @@ struct OverlayHUDView: View {
         .overlay(shape.strokeBorder(rim, lineWidth: theme.boundary).allowsHitTesting(false))
         .clipShape(shape)
         .environment(\.panelTheme, theme)
-        .accessibilityHidden(!isUnlocked)
+        .accessibilityHidden(true)
     }
 
     private var chassis: some View {
@@ -108,23 +103,6 @@ struct OverlayHUDView: View {
                 .frame(width: xray ? nil : presentation.cellWidth)
                 .frame(maxWidth: xray ? .infinity : nil)
         }
-    }
-
-    private var moveControls: some View {
-        HStack(spacing: 5) {
-            Text("⠿").font(.system(size: 15)).accessibilityHidden(true)
-            Button(action: onLock) {
-                Text(presentation.lockTitle)
-                    .font(.system(size: 11, weight: .bold))
-                    .frame(width: 40, height: 26)
-                    .background(Ink.yellow.color.opacity(0.12), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Ink.yellow.color))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-        .foregroundStyle(Ink.yellow.color)
-        .frame(width: xray ? 58 : 66, alignment: .trailing)
     }
 
     private var gauge: some View {

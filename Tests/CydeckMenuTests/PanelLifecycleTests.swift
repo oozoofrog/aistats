@@ -13,8 +13,9 @@ private func temporaryDirectory() throws -> URL {
 }
 
 @MainActor
-private func waitUntil(sourceLocation: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(3)
+private func waitUntil(seconds: Double = 3, sourceLocation: SourceLocation = #_sourceLocation,
+                       _ condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(seconds)
     while !condition(), ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(10))
     }
@@ -430,7 +431,7 @@ struct PanelLifecycleTests {
         let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
         let context = try SwiftalMetalContext.shared()
         // Other Swift Testing suites may also be rendering into this singleton.
-        try await waitUntil {
+        try await waitUntil(seconds: 15) {
             let snapshot = context.resourceSnapshot()
             return snapshot.activeRendererCount == 0 && snapshot.atlasBytes == 0
         }
@@ -468,7 +469,7 @@ struct PanelLifecycleTests {
               + "\(settled.depthTextureBytes) B, mesh \(settled.meshBufferBytes) B, atlas \(settled.atlasBytes) B")
     }
 
-    @Test func standaloneMainPanelWindowIsBezellessDraggableAndClosable() async throws {
+    @Test func deckPanelIsBezellessNonactivatingDraggableAndClosable() async throws {
         final class CloseSpy: NSObject, NSWindowDelegate {
             var closeRequests = 0
             func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -483,13 +484,20 @@ struct PanelLifecycleTests {
                                    standalone: true, confirm: { _, _ in })
         let popup = PanelHost(id: "popover", model: model, theme: Theme(options: .init(reduceMotion: true)),
                               confirm: { _, _ in })
-        let window = MainPanelWindow(contentViewController: standalone.controller, size: standalone.size)
+        let window = CydeckDeckPanel()
+        window.contentViewController = standalone.controller
+        window.setContentSize(standalone.size)
         let spy = CloseSpy()
         window.delegate = spy
         standalone.window = window
         #expect(!window.styleMask.contains(.titled))
-        #expect(window.styleMask == [.borderless])
-        #expect(window.canBecomeKey && window.canBecomeMain)
+        #expect(window.styleMask == [.borderless, .nonactivatingPanel])
+        // Key only once the deck is more than half open (Spotlight-style: never activates the app).
+        #expect(!window.canBecomeKey && !window.canBecomeMain)
+        window.expansion = 0.5
+        #expect(!window.canBecomeKey)
+        window.expansion = 1
+        #expect(window.canBecomeKey && !window.canBecomeMain)
         #expect(!window.isOpaque && window.backgroundColor == .clear && window.hasShadow)
         #expect(window.isMovableByWindowBackground)
         #expect(window.frame.size == standalone.size)
@@ -503,7 +511,7 @@ struct PanelLifecycleTests {
         let host = try #require(standalone.swiftalHostView)
         let popHost = try #require(popup.swiftalHostView)
         #expect(host.allowsWindowDrag && host.acceptsFirstMouseClick)
-        #expect(host.layer?.cornerRadius == MainPanelWindow.cornerRadius && host.layer?.masksToBounds == true)
+        #expect(host.layer?.cornerRadius == CydeckDeckPanel.cornerRadius && host.layer?.masksToBounds == true)
         #expect(!popHost.allowsWindowDrag && popHost.onEscape == nil)
 
         await host.engine.waitUntilIdle()
@@ -535,7 +543,10 @@ struct PanelLifecycleTests {
                                   bezelless: true, openURL: { openedURLs.append($0) },
                                   starRepository: { completion in completion(.fallbackToBrowser) },
                                   starDefaults: starDefaults, confirm: { _, _ in })
-        let menuWindow = MainPanelWindow(contentViewController: menuPopup.controller, size: menuPopup.size)
+        let menuWindow = CydeckDeckPanel()
+        menuWindow.contentViewController = menuPopup.controller
+        menuWindow.setContentSize(menuPopup.size)
+        menuWindow.expansion = 1
         menuWindow.isMovableByWindowBackground = false
         let menuSpy = CloseSpy()
         menuWindow.delegate = menuSpy
@@ -546,7 +557,7 @@ struct PanelLifecycleTests {
         let menuHost = try #require(menuPopup.swiftalHostView)
         await menuHost.engine.waitUntilIdle()
         #expect(!menuHost.allowsWindowDrag && menuHost.acceptsFirstMouseClick)
-        #expect(menuHost.layer?.cornerRadius == MainPanelWindow.cornerRadius && menuHost.layer?.masksToBounds == true)
+        #expect(menuHost.layer?.cornerRadius == CydeckDeckPanel.cornerRadius && menuHost.layer?.masksToBounds == true)
         #expect(menuHost.engine.latestScene?.clearColor == .clear)
         #expect(menuHost.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "panel.close" } == false)
         let starNode = try #require(menuHost.engine.latestScene?.accessibilityNodes.first { $0.identifier == PanelFocus.starGitHub.id })

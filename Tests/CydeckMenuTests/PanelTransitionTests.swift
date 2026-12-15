@@ -89,7 +89,7 @@ extension PanelLifecycleTests {
         let applied = try #require(panel.appliedData)
         try #require(!applied.warnings.isEmpty)
         var t = panel.currentTransitions
-        #expect(t.warningReveal == 0 && t.exitingWarnings.isEmpty)
+        // Hardware warnings never animate a banner in (rail dot + inspector cause line, 0 pt layout shift).
         #expect(t.orphanReveal == 0 && t.tierScramble == 0)
         #expect(!t.smoothedFractions.isEmpty && t.smoothedStrain != nil)
         #expect(t.empEpoch == clock.now && panel.lastImpactTime == clock.now)
@@ -131,7 +131,7 @@ extension PanelLifecycleTests {
         let settled = panel.currentTransitions
         #expect(panel.currentImplantBlend == 1)
         #expect(settled.isInterpolationSettled, "\(settled)")
-        #expect(settled.warningReveal == 1 && settled.selectionPulse == 1 && settled.inspectorTransition == 1)
+        #expect(settled.selectionPulse == 1 && settled.inspectorTransition == 1)
         #expect(settled.smoothedFractions.isEmpty && settled.smoothedStrain == nil)
         #expect(settled.processTabPosition == nil && settled.processTabReveal == 1 && settled.traceReveal == 1)
         #expect(settled.orphanReveal == 1 && settled.settingsReveal == 1 && settled.starBlend == 1)
@@ -147,15 +147,29 @@ extension PanelLifecycleTests {
         await host.engine.waitUntilIdle()
         #expect(!panel.isTransitionTaskRunning && host.engine.layoutPassCount == passes)
 
-        // Collapsing warnings slides the retained texts out, then drops them.
-        source.send(calm)
-        #expect(panel.currentTransitions.exitingWarnings == applied.warnings.map(\.text))
-        #expect(panel.currentTransitions.warningReveal == 1 && panel.isTransitionTaskRunning)
-        #expect(panel.stepTransitions(at: clock.now + 0.11))
-        #expect(panel.currentTransitions.warningReveal > 0 && panel.currentTransitions.warningReveal < 1)
+        // Clearing the warnings removes no banner and shifts nothing: anatomy, inspector and SCAN keep their Y.
+        func frames(_ scene: RenderScene?) -> [String: Float] {
+            Dictionary((scene?.accessibilityNodes ?? []).compactMap { node -> (String, Float)? in
+                guard let id = node.identifier, ["inspector.cause", "panel.mode.internal", "glance.heading"].contains(id)
+                    || id.hasPrefix("metric.") else { return nil }
+                return (id, node.frame.y)
+            }, uniquingKeysWith: { a, _ in a })
+        }
+        // Back on the INTERNAL Z0 body (CFG closed) so the anatomy, inspector and SCAN are mounted.
+        panel.toggleSettings()
+        panel.setAnatomyMode(.internal, animated: false)
         clock.now += 1
         try await eventually { !panel.isTransitionTaskRunning }
-        #expect(panel.currentTransitions.exitingWarnings.isEmpty && panel.currentTransitions.warningReveal == 1)
+        await host.engine.waitUntilIdle()
+        let warned = frames(host.engine.latestScene)
+        #expect(warned["metric.inspector"] != nil && warned["inspector.cause"] != nil)
+        #expect(host.engine.latestScene?.accessibilityNodes.contains {
+            $0.identifier == "panel.warnings" || $0.identifier == "panel.warningBar" } == false)
+        source.send(calm)
+        clock.now += 1
+        try await eventually { !panel.isTransitionTaskRunning }
+        await host.engine.waitUntilIdle()
+        #expect(frames(host.engine.latestScene) == warned)
     }
 
     @Test func reduceMotionSnapsEveryTransitionAndSkipsImpactAndEMP() async throws {
@@ -316,11 +330,9 @@ extension MacAnatomyAndCRTHostTests {
             #expect(internalMode.isSelected == (blend < 0.5) && implants.isSelected == (blend >= 0.5))
         }
 
-        // Warning banner: half revealed is half as tall, settled matches the static layout.
-        let full = try #require(scene(0).accessibilityNodes.first { $0.identifier == "panel.warnings" })
-        let half = try #require(scene(0) { $0.transitions.warningReveal = 0.5 }.accessibilityNodes
-            .first { $0.identifier == "panel.warnings" })
-        #expect(abs(half.frame.height - full.frame.height / 2) < 2)
+        // No warning banner anywhere on Z0: the alerts live on the rail dot and the inspector cause line.
+        #expect(!scene(0).accessibilityNodes.contains { $0.identifier == "panel.warnings" || $0.identifier == "panel.warningBar" })
+        #expect(scene(0).accessibilityNodes.contains { $0.identifier == "inspector.cause" })
 
         // Inspector morph keeps a constant card height while its content settles.
         let settledInspector = try #require(scene(0).accessibilityNodes.first { $0.identifier == "metric.inspector" })

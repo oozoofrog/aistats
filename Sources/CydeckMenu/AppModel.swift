@@ -27,9 +27,9 @@ struct ScreenSnapshot {
     var registrations: [AgentTarget: AppModel.AgentRow] = [:]
     var menuBarOptions = MenuBarOptions()
     var overlayOptions = OverlayHUDOptions()
-    var overlayUnlocked = false
     var soundEnabled = true
     var crtEffectEnabled = true
+    var iceShield = ICEShieldLevel.standard
     var launchAtLogin = LaunchAtLoginState()
 
     func sessionCount(_ target: AgentTarget) -> Int {
@@ -66,6 +66,17 @@ final class AppModel {
         statusUpdates.send()
     }
 
+    var iceShield: ICEShieldLevel { screen.iceShield }
+
+    /// CFG `ICE Shield`: persisted in `UserDefaults`; scales overload VFX only, never telemetry.
+    func setICEShield(_ level: ICEShieldLevel) {
+        guard level != iceShield else { return }
+        level.save(to: defaults)
+        screen.iceShield = level
+        publishScreen()
+        statusUpdates.send()
+    }
+
     var soundEnabled: Bool { screen.soundEnabled }
 
     func setMenuBarOptions(_ next: MenuBarOptions) {
@@ -82,14 +93,6 @@ final class AppModel {
         guard next != overlayOptions else { return }
         next.save(to: defaults)
         screen.overlayOptions = next
-        if !next.isEnabled { screen.overlayUnlocked = false }
-        publishScreen()
-        statusUpdates.send()
-    }
-
-    func toggleOverlayMoveMode() {
-        guard overlayOptions.isEnabled else { return }
-        screen.overlayUnlocked.toggle()
         publishScreen()
         statusUpdates.send()
     }
@@ -309,6 +312,7 @@ final class AppModel {
         screen.menuBarOptions = .load(from: defaults)
         screen.overlayOptions = .load(from: defaults)
         screen.crtEffectEnabled = defaults.object(forKey: "crtEffectEnabled") as? Bool ?? true
+        screen.iceShield = .load(from: defaults)
         screen.soundEnabled = CyberSoundPlayer.loadEnabled(from: defaults)
         history = HistoryStore(directory: directory)
         self.termination = termination ?? .live(home: directory)

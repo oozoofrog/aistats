@@ -262,7 +262,10 @@ extension CRTTransitionTests {
         try #require((70..<80).contains(tier2Strain.score) && tier2Strain.faults.isEmpty)
         let tier2 = CRTScreenEffect.panel(options: .init(), launching: false, overdrive: false, strain: tier2Strain,
                                           tearRect: tear)
-        #expect(tier2.furyVignette == 0.55 && tier2.blackwall == 0 && tier2.glitchIntensity == 0.28)
+        // The multi-device cascade, not the score band, drives the edge vignette: a 70-79 score with no faulted
+        // device (stage 0) keeps the schematic tear but draws no fury and no Blackwall.
+        #expect(OverloadCascade(tier2Strain).stage == 0)
+        #expect(tier2.furyVignette == 0 && tier2.blackwall == 0 && tier2.glitchIntensity == 0.28)
         #expect(tier2.tearRect == tear && tier2.clockDriven)
 
         // Without a schematic tear rect the strain never glitches the screen.
@@ -312,8 +315,8 @@ extension CRTTransitionTests {
         // Scrolled out of view: no tear at all instead of a global glitch.
         #expect(PanelHost.schematicTearRect(scene: scene, size: size, scrollOffset: 2_000) == .zero)
         #expect(PanelHost.schematicTearRect(scene: nil, size: size, scrollOffset: 0) == .zero)
-        let hud = OverlayHost.schematicTearRect(viewport: CGSize(width: 300, height: 92))
+        let hud = DeckHost.schematicTearRect(viewport: CGSize(width: 300, height: 92))
         #expect(hud.x > 0 && hud.z * 300 < 90, "HUD tear stays left of the PSY gauge")
-        #expect(OverlayHost.schematicTearRect(viewport: CGSize(width: 300, height: 48)) == .zero)
+        #expect(DeckHost.schematicTearRect(viewport: CGSize(width: 300, height: 48)) == .zero)
     }
 }
