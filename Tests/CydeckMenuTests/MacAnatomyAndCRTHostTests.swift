@@ -337,7 +337,7 @@ extension MacAnatomyAndCRTHostTests {
             #expect(host.subviews.count == 1 && host.subviews.first === host.metalView)
             #expect(scene.primitives.contains { $0.motion.isAnimated && $0.motion.pivot.x > 100 && $0.motion.pivot.y > 180 })
             let effects = Set(scene.primitives.compactMap { $0.effect?.kind })
-            #expect(effects.isSuperset(of: [.grid, .shimmer, .stripes, .sparks, .scanline]))
+            #expect(effects.isSuperset(of: [.grid, .shimmer, .stripes, .ember, .arc, .jitterOutline, .scanline]))
             let slot = try #require(scene.primitives.first { $0.kind == .sparklineSlot })
             #expect(slot.streamID == (metric == .cpu ? streams.cpu.id : streams.gpu.id))
             #expect(slot.frame.maxY <= scene.scrollViewport.maxY)

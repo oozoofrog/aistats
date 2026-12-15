@@ -2,10 +2,13 @@ import AppKit
 @_spi(Fixtures) import CydeckCore
 import SwiftUI
 import struct Swiftal.CRTScreenEffect
+import struct Swiftal.CRTTransition
+import struct Swiftal.GPUTimeline
 import struct Swiftal.GPURotor
 import struct Swiftal.SwiftalPerformanceDelta
 import enum Swiftal.SwiftalSnapshot
 import class Swiftal.SwiftalHostView
+import class Swiftal.SwiftalEngine
 import class Swiftal.SwiftalMetalContext
 import class Swiftal.Signal
 
@@ -358,12 +361,14 @@ enum PanelFixtures {
     }
 
     static func renderPanel(_ state: SwiftalPanelState, phase: CRTPhase = .on, effect: CRTScreenEffect = .off,
-                            offset: Float = 0, animationClock: Double = 0, scale: Float = 2) throws -> CGImage {
+                            offset: Float = 0, animationClock: Double = 0, scale: Float = 2,
+                            transition: CRTTransition? = nil) throws -> CGImage {
         let streams = SwiftalPanelChartStreams(state.data.screen)
         let root = SwiftalMainPanelView(state: state, streams: streams)
         return try SwiftalSnapshot.render(root: root, viewport: .init(width: Float(state.size.width), height: Float(state.size.height)),
                                           scale: scale, clearColor: Ink.ground.rgba, streams: [streams.cpu, streams.gpu],
                                           crtEnvelope: CRTMath.frame(for: phase).envelope, screenEffect: effect,
+                                          transition: transition,
                                           scrollOffsetY: offset, animationClock: animationClock).image
     }
 
@@ -560,7 +565,10 @@ enum PanelFixtures {
         //   68..141: Ripperdoc Implants Bay (TB5 DOCK -> OPTICS -> STORAGE, I/O Matrix + 5-LED port bar)
         //   142..149: Smooth 0.26s crossfade IMPLANTS -> INTERNAL
         //   150..185: Multi-Mac form factors (MacBook Pro -> Mac Studio)
-        //   186..305: 5-stage blazing Cyberpsychosis overheat & spark cascade (CPU -> +GPU -> +MEM/SWAP -> +DISK -> +NET ALL 5 OVR!)
+        //   186..305: 5-stage blazing Cyberpsychosis overheat cascade (CPU -> +GPU -> +MEM/SWAP -> +DISK -> +NET ALL 5 OVR!)
+        //             Direction 3: perimeter .ember, forked .arc bolts (+ cross-die bridges), GPU .jitterOutline,
+        //             Kiroshi magenta slot ghosts, one EMP .shockwave + rate-limited .impact per escalation edge,
+        //             Fury vignette, Blackwall rim, schematic-only tearRect glitch, Sandevistan trail on mode/tab moves
         //   306..371: Smooth GPU scroll down to Process Module (SCAN culprit -> TRACE tree -> ORPHAN danger) & Agents, then scroll back up
         //   372..385: CRT beam collapse + phosphor afterglow
         //   386..389: dark
@@ -578,6 +586,7 @@ enum PanelFixtures {
                                        bezelless: true,
                                        language: language)
             st.processState.tab = processTab
+            // Live GPU clock, so the blazing procedural VFX path renders (pinned states use static CPU arcs).
             if processTab == .trace, let tree = snapshot.tree, let node = tree.nodes[4821] {
                 st.processState.reveal(4821, token: node.startToken, in: tree)
             }
@@ -712,6 +721,42 @@ enum PanelFixtures {
                     state = makeState(cascade5, metric: .network)
                 }
 
+                // Direction 3: escalation edges stamp a one-shot EMP shockwave and a 0.25 s impact flash
+                // (stages are 22 frames ≈ 0.73 s apart; only 186 and 252, 2.2 s apart, may flash: ≤ 1 per 2 s).
+                var impact: CRTTransition?
+                var sandevistan: Float = 0
+                let stageStarts = [186, 208, 230, 252, 274]
+                if let start = stageStarts.last(where: { $0 <= i }), i < 306 {
+                    let epoch = Double(start) / 30.0
+                    state.transitions.empEpoch = epoch
+                    if [186, 252].contains(start), clock - epoch < CRTMath.impactDuration {
+                        impact = CRTTransition(kind: .impact,
+                                               timeline: GPUTimeline(startTime: epoch, duration: Float(CRTMath.impactDuration)))
+                    }
+                    let t = Float(i - start) / 7.5
+                    if t < 1 { sandevistan = CRTScreenEffect.sandevistanPeak * sin(t * .pi) }
+                }
+                // Sandevistan hue trail on the INTERNAL <-> IMPLANTS morphs and the process tab switches.
+                if (60..<68).contains(i) || (142..<150).contains(i) {
+                    let u = Float((i - 60) % 82) / 7.0
+                    sandevistan = CRTScreenEffect.sandevistanPeak * sin(min(1, u) * .pi)
+                }
+                if (306..<372).contains(i) {
+                    let sub = i - 306
+                    for edge in [28, 50] where (edge..<edge + 6).contains(sub) {
+                        let u = Float(sub - edge) / 5.0
+                        state.transitions.processTabPosition = Float(edge == 28 ? 0 : 1) + min(1, u)
+                        state.transitions.processTabReveal = min(1, u)
+                        sandevistan = CRTScreenEffect.sandevistanPeak * sin(min(1, u) * .pi)
+                    }
+                }
+                // Selection pulse along the leader when the inspected metric changes.
+                for edge in [39, 208, 230, 252, 274] where (edge..<edge + 6).contains(i) {
+                    state.transitions.selectionPulse = Float(i - edge) / 6.0
+                    state.transitions.inspectorTransition = Float(i - edge) / 6.0
+                    state.transitions.inspectorColor = Ink.cyan.rgba
+                }
+
                 // Drive live GPU fan rotors smoothly from the continuous animation clock.
                 let layout = MacAnatomyLayout(state.data.screen.hardware.formFactor)
                 let readings = state.readings
@@ -719,9 +764,22 @@ enum PanelFixtures {
                     GPURotor(rate: Float(readings.fanRate(at: idx)))
                 }
 
-                let screenEffect = CRTScreenEffect.screen(glitch: glitch, time: Float(clock), options: .init())
+                var screenEffect = CRTScreenEffect.screen(glitch: glitch, time: Float(clock), options: .init())
+                if case .on = phase, CRTStrainBand(state.data.strain) > .calm {
+                    // Localized Direction 3 CRT: the tear stays inside the schematic, never over digits.
+                    let probe = SwiftalEngine(root: SwiftalMainPanelView(state: state, streams: .init(state.data.screen)),
+                                              viewport: .init(width: Float(state.size.width), height: Float(state.size.height)))
+                    let tear = PanelHost.schematicTearRect(scene: probe.buildSceneSync(), size: state.size,
+                                                           scrollOffset: scrollY)
+                    screenEffect = .panel(options: .init(), launching: false, overdrive: true,
+                                          strain: state.data.strain, tearRect: tear, sandevistan: sandevistan)
+                    screenEffect.time = Float(clock)
+                } else if sandevistan > 0 {
+                    screenEffect.sandevistan = sandevistan
+                    screenEffect.clockDriven = true
+                }
                 let cg = try renderPanel(state, phase: phase, effect: screenEffect,
-                                         offset: scrollY, animationClock: clock, scale: 2)
+                                         offset: scrollY, animationClock: clock, scale: 2, transition: impact)
                 guard let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
                     throw CocoaError(.fileWriteUnknown)
                 }

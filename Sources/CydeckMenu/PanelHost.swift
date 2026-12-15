@@ -48,6 +48,83 @@ class MainPanelWindow: NSWindow {
     }
 }
 
+/// The independently timed channels of the 11 panel screen transitions.
+enum PanelTransitionChannel: Int, CaseIterable, Sendable {
+    case warningReveal, implantBlend, selectionPulse, inspector, telemetry, processTab
+    case traceReveal, orphanReveal, settingsReveal, starBlend, tierScramble, overload
+
+    var duration: Double {
+        switch self {
+        case .warningReveal: Motion.warningReveal
+        case .implantBlend: Motion.implantBlend
+        case .selectionPulse: Motion.selectionPulse
+        case .inspector: Motion.inspector
+        case .telemetry: Motion.telemetry
+        case .processTab: Motion.processTab
+        case .traceReveal: Motion.traceReveal
+        case .orphanReveal: Motion.orphanReveal
+        case .settingsReveal: Motion.settingsReveal
+        case .starBlend: Motion.starFlash
+        case .tierScramble: Motion.tierScramble
+        case .overload: CRTMath.impactDuration
+        }
+    }
+
+    /// Mode, tab and overload channels drive the Sandevistan hue trail while they move.
+    var drivesSandevistan: Bool { self == .implantBlend || self == .processTab || self == .overload }
+}
+
+/// Pure, clock-injected interpolation state shared by every panel transition.
+struct PanelTransitionTimeline: Equatable, Sendable {
+    struct Track: Equatable, Sendable {
+        var from: Float
+        var to: Float
+        var start: Double
+        var duration: Double
+
+        func progress(at now: Double) -> Float {
+            guard duration > 0 else { return 1 }
+            return Float(min(1, max(0, (now - start) / duration)))
+        }
+
+        /// Ease-out cubic; exactly `to` once finished.
+        func value(at now: Double) -> Float {
+            let p = progress(at: now)
+            guard p < 1 else { return to }
+            let eased = 1 - pow(1 - p, 3)
+            return from + (to - from) * eased
+        }
+    }
+
+    private(set) var tracks: [PanelTransitionChannel: Track] = [:]
+    var isIdle: Bool { tracks.isEmpty }
+
+    mutating func start(_ channel: PanelTransitionChannel, from: Float, to: Float, at now: Double,
+                        duration: Double? = nil) {
+        tracks[channel] = Track(from: from, to: to, start: now, duration: duration ?? channel.duration)
+    }
+
+    func value(_ channel: PanelTransitionChannel, at now: Double) -> Float? { tracks[channel]?.value(at: now) }
+
+    /// Removes and returns every channel that reached its target at `now`.
+    mutating func removeFinished(at now: Double) -> [PanelTransitionChannel] {
+        let done = tracks.filter { $0.value.progress(at: now) >= 1 }.map(\.key).sorted { $0.rawValue < $1.rawValue }
+        for channel in done { tracks[channel] = nil }
+        return done
+    }
+
+    mutating func removeAll() { tracks.removeAll() }
+
+    mutating func cancel(_ channel: PanelTransitionChannel) { tracks[channel] = nil }
+
+    func sandevistan(at now: Double) -> Float {
+        tracks.filter { $0.key.drivesSandevistan }.map { track -> Float in
+            let p = track.value.progress(at: now)
+            return p >= 1 ? 0 : CRTScreenEffect.sandevistanPeak * Float(sin(Double(p) * .pi))
+        }.max() ?? 0
+    }
+}
+
 @MainActor
 final class PanelHost {
     let crt: CRTController
@@ -85,7 +162,20 @@ final class PanelHost {
     private var wantsImmediateSample = false
     private var hideSharedElements = false
     private var implantBlend: Float = 0
-    private var implantBlendTask: Task<Void, Never>?
+    // One shared short-lived interpolation task drives all 11 transitions; nil when settled.
+    private var transitions = SwiftalPanelTransitions.settled
+    private var timeline = PanelTransitionTimeline()
+    private var transitionTask: Task<Void, Never>?
+    private var telemetryFrom: [MetricID: Float] = [:]
+    private var telemetryTo: [MetricID: Float] = [:]
+    private var strainFrom: Float = 0
+    private var strainTo: Float = 0
+    private var lastProcessState: SwiftalProcessPanelState?
+    private var lastStrain: (fault: ComponentFault, tier: StrainTier)?
+    private var impactLimiter = CRTImpactLimiter()
+    private(set) var tierScrambleEpoch: Double?
+    private var orphanCardShown = false
+    private let clock: () -> Double
     private(set) var gitHubStarState: GitHubStarState
 
     weak var window: NSWindow?
@@ -97,6 +187,12 @@ final class PanelHost {
     var anatomyMode: AnatomyMode { selection.anatomyMode }
     var selectedImplant: ImplantSlotID { selection.selectedImplant }
     var currentImplantBlend: Float { implantBlend }
+    var currentTransitions: SwiftalPanelTransitions { transitions }
+    var processController: SwiftalProcessController { processes }
+    var isTransitionTaskRunning: Bool { transitionTask != nil }
+    var lastImpactTime: Double? { impactLimiter.lastFire }
+    var currentEmpEpoch: Double? { transitions.empEpoch }
+    private(set) var impactCount = 0
     var currentFanRotors: [GPURotor] { rotors.rotors }
     private(set) var appliedData: PanelData?
     private(set) var appliedFocusRequest: FocusRequest?
@@ -109,8 +205,10 @@ final class PanelHost {
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          starRepository: @escaping (@escaping @MainActor @Sendable (GitHubStarOutcome) -> Void) -> Void = { GitHubStarService.live.star(completion: $0) },
          starDefaults: UserDefaults = .standard,
+         clock: @escaping () -> Double = { GPUMotionClock.now() },
          confirm: @escaping (PanelHost, AgentTarget) -> Void,
          terminate: @escaping (PanelHost, OrphanReport.Row) -> Void = { _, _ in }) {
+        self.clock = clock
         self.standalone = standalone
         self.bezelless = standalone || bezelless
         self.model = model
@@ -130,6 +228,9 @@ final class PanelHost {
         controller.view = NSView(frame: CGRect(origin: .zero, size: dimensions))
         controller.view.wantsLayer = true
         controller.preferredContentSize = dimensions
+        processes.onChange = { [weak self] next in
+            Task { @MainActor [weak self] in self?.processChanged(next) }
+        }
     }
 
     func open(on screen: NSScreen?, suppressCRTTransition: Bool = false) {
@@ -229,7 +330,7 @@ final class PanelHost {
         crt.reduceMotion = theme.options.reduceMotion
         if theme.options.reduceMotion {
             cancelTransition()
-            cancelImplantBlend(snap: true)
+            settleTransitions()
             bootEpoch = nil
         }
         render()
@@ -256,6 +357,7 @@ final class PanelHost {
 
     private func play(_ kind: CRTTransitionKind) {
         guard let host = swiftalHostView, !theme.options.reduceMotion, isExposed else { return }
+        if kind == .impact { impactCount += 1 }
         transition = kind
         updateEffect()
         host.playCRTTransition(CRTMath.transition(kind)) { [weak self, weak host] in
@@ -275,10 +377,14 @@ final class PanelHost {
         let enabled = data.screen.crtEffectEnabled
         if !enabled && transition == .glitch { cancelTransition() }
         let overdrive = data.strain.tier == .cyberpsychosis
+        let tear = implantBlend < 0.5 ? Self.schematicTearRect(scene: host.engine.latestScene, size: dimensions,
+                                                               scrollOffset: host.scrollOffsetY) : .zero
         host.setScreenEffect(enabled ? .panel(options: options, launching: transition == .powerOn,
-                                              overdrive: overdrive && transition != .powerOff) : .off)
+                                              overdrive: overdrive && transition != .powerOff,
+                                              strain: transition == .powerOff ? nil : data.strain,
+                                              tearRect: tear, sandevistan: transitions.sandevistan) : .off)
         host.animationSuspended = options.reduceMotion
-        let fast = transition != nil || !data.strain.faults.isEmpty || overdrive
+        let fast = transition != nil || !data.strain.faults.isEmpty || overdrive || transitionTask != nil
         host.frameRatePolicy = options.reduceMotion ? .onDemand : fast ? .capped(60)
             : .adaptive(maximum: Int(Motion.quietGutterFPS), lowPower: 0)
     }
@@ -315,7 +421,10 @@ final class PanelHost {
                 resultEpochs[target] = GPUMotionClock.now()
             }
         }
-        appliedData = PanelData(snapshot)
+        let next = PanelData(snapshot)
+        if let previous = appliedData { scheduleDataTransitions(from: previous, to: next) }
+        else { primeDataTransitions(next) }
+        appliedData = next
         render()
         PanelTrace.event("Screen update", id)
     }
@@ -327,7 +436,8 @@ final class PanelHost {
                                       implantBlend: implantBlend,
                                       resultEpochs: resultEpochs, showMenuBarOptions: selection.showMenuBarOptions,
                                       bootEpoch: bootEpoch, standalone: standalone, bezelless: bezelless,
-                                      hideSharedElements: hideSharedElements, gitHubStarState: gitHubStarState)
+                                      hideSharedElements: hideSharedElements, gitHubStarState: gitHubStarState,
+                                      transitions: transitions)
         rotors.update(fanCount: MacAnatomyLayout(data.screen.hardware.formFactor).fans.count,
                       readings: state.readings, allowMotion: state.animated)
         state.fanRotors = rotors.rotors
@@ -360,6 +470,10 @@ final class PanelHost {
                         host.onEscape = { [weak self] in self?.window?.performClose(nil) }
                     }
                     processes.attach(to: host) { [weak self] in self?.appliedData?.screen.tree }
+                    host.onScrollChange = { [weak self] _ in
+                        // The CRT tear follows the schematic as the panel scrolls (input-driven, never a timer).
+                        Task { @MainActor [weak self] in self?.updateEffect() }
+                    }
                     controller.view.addSubview(host)
                     swiftalHostView = host
                     root = signal
@@ -396,17 +510,13 @@ final class PanelHost {
         }
         return SwiftalPanelActions(
             onSelectMetric: { metric in run {
-                $0.selection.metric = metric
-                CyberSoundPlayer.shared.play(.select)
-                $0.render()
+                $0.selectMetric(metric)
             } },
             onSelectAnatomyMode: { mode in run {
                 $0.setAnatomyMode(mode)
             } },
             onSelectImplant: { slot in run {
-                $0.selection.selectedImplant = slot
-                CyberSoundPlayer.shared.play(.select)
-                $0.render()
+                $0.selectImplant(slot)
             } },
             perform: { action, target in run { $0.model.perform(action, target) } },
             confirm: { target in run { $0.confirm($0, target) } },
@@ -428,42 +538,297 @@ final class PanelHost {
     func setAnatomyMode(_ mode: AnatomyMode, animated: Bool = true) {
         let target: Float = mode == .implants ? 1 : 0
         guard selection.anatomyMode != mode || abs(implantBlend - target) > 0.001 else { return }
+        let fromInk = inspectorInk()
         selection.anatomyMode = mode
         CyberSoundPlayer.shared.play(.select)
-        cancelImplantBlend(snap: false)
+        animate(.implantBlend, from: implantBlend, to: target, animated: animated)
+        startInspectorMorph(from: fromInk, animated: animated)
+        render()
+    }
+
+    func selectMetric(_ metric: MetricID) {
+        let previous = selection.metric
+        let fromInk = inspectorInk()
+        selection.metric = metric
+        CyberSoundPlayer.shared.play(.select)
+        if previous != metric {
+            transitions.previousMetric = previous
+            transitions.previousImplant = nil
+            animate(.selectionPulse, from: 0, to: 1)
+            startInspectorMorph(from: fromInk)
+        }
+        render()
+    }
+
+    func selectImplant(_ slot: ImplantSlotID) {
+        let previous = selection.selectedImplant
+        let fromInk = inspectorInk()
+        selection.selectedImplant = slot
+        CyberSoundPlayer.shared.play(.select)
+        if previous != slot {
+            transitions.previousImplant = previous
+            transitions.previousMetric = nil
+            animate(.selectionPulse, from: 0, to: 1)
+            startInspectorMorph(from: fromInk)
+        }
+        render()
+    }
+
+    /// Border ink of the shared `metric.inspector` card for the current selection.
+    private func inspectorInk() -> ColorRGBA {
+        // Matches the view: the implant inspector shows once the blend crosses 0.5.
+        guard implantBlend >= 0.5 else { return Ink.cyan.rgba }
+        let slot = selection.selectedImplant
+        let connected = appliedData?.screen.externalDevices?.slot(slot).connected ?? false
+        return (connected ? slot.ink : .muted).rgba
+    }
+
+    private func startInspectorMorph(from color: ColorRGBA, animated: Bool = true) {
+        transitions.inspectorColor = color
+        animate(.inspector, from: 0, to: 1, animated: animated)
+    }
+
+    // MARK: - Shared transition driver
+
+    /// Starts (or retargets) one channel. Snaps instantly under Reduce Motion, while hidden, or when not animated.
+    private func animate(_ channel: PanelTransitionChannel, from: Float, to: Float, animated: Bool = true) {
         if !animated || theme.options.reduceMotion || !isExposed {
-            implantBlend = target
-            render()
+            timeline.cancel(channel)
+            write(channel, to)
+            finish(channel)
             return
         }
-        let start = implantBlend
-        let startTime = CACurrentMediaTime()
-        let duration: CFTimeInterval = 0.26
-        implantBlendTask = Task { @MainActor [weak self] in
+        let now = clock()
+        timeline.start(channel, from: from, to: to, at: now)
+        write(channel, from)
+        transitions.sandevistan = timeline.sandevistan(at: now)
+        ensureTransitionTask()
+    }
+
+    private func ensureTransitionTask() {
+        guard transitionTask == nil, !timeline.isIdle else { return }
+        let interval = Duration.milliseconds(Int(1000 / Motion.transitionFPS))
+        transitionTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                guard let self, self.isExposed else { return }
-                let raw = min(1.0, max(0.0, (CACurrentMediaTime() - startTime) / duration))
-                let u = Float(raw)
-                let eased = 1 - pow(1 - u, 3)
-                self.implantBlend = start + (target - start) * eased
-                self.render()
-                if raw >= 1.0 {
-                    self.implantBlend = target
-                    self.implantBlendTask = nil
-                    self.render()
+                do { try await Task.sleep(for: interval) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                guard self.isExposed else {
+                    self.transitionTask = nil
+                    self.settleTransitions()
                     return
                 }
-                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                let active = self.stepTransitions(at: self.clock())
+                if !active { self.transitionTask = nil }
+                self.render()
+                if !active { return }
             }
         }
     }
 
-    private func cancelImplantBlend(snap: Bool) {
-        implantBlendTask?.cancel()
-        implantBlendTask = nil
-        if snap {
-            implantBlend = selection.anatomyMode == .implants ? 1 : 0
+    /// Writes every channel's value at `now`. Returns `true` while any channel still moves.
+    @discardableResult
+    func stepTransitions(at now: Double) -> Bool {
+        for channel in PanelTransitionChannel.allCases {
+            if let value = timeline.value(channel, at: now) { write(channel, value) }
         }
+        for channel in timeline.removeFinished(at: now) { finish(channel) }
+        transitions.sandevistan = timeline.sandevistan(at: now)
+        return !timeline.isIdle
+    }
+
+    private func write(_ channel: PanelTransitionChannel, _ value: Float) {
+        switch channel {
+        case .warningReveal: transitions.warningReveal = value
+        case .implantBlend: implantBlend = value
+        case .selectionPulse: transitions.selectionPulse = value
+        case .inspector: transitions.inspectorTransition = value
+        case .telemetry:
+            var fractions: [MetricID: Float] = [:]
+            for (id, to) in telemetryTo {
+                let from = telemetryFrom[id] ?? to
+                fractions[id] = from + (to - from) * value
+            }
+            transitions.smoothedFractions = fractions
+            transitions.smoothedStrain = strainFrom + (strainTo - strainFrom) * value
+        case .processTab:
+            transitions.processTabPosition = value
+            if let track = timeline.tracks[.processTab], abs(track.to - track.from) > 0.001 {
+                transitions.processTabReveal = SwiftalSharedComponents.clamp01(1 - abs(track.to - value) / abs(track.to - track.from))
+            }
+        case .traceReveal: transitions.traceReveal = value
+        case .orphanReveal: transitions.orphanReveal = value
+        case .settingsReveal: transitions.settingsReveal = value
+        case .starBlend: transitions.starBlend = value
+        case .tierScramble: transitions.tierScramble = value
+        case .overload: break
+        }
+    }
+
+    /// Exact settled end state per channel.
+    private func finish(_ channel: PanelTransitionChannel) {
+        switch channel {
+        case .warningReveal:
+            if transitions.warningReveal <= 0.001 { transitions.exitingWarnings = [] }
+            transitions.warningReveal = 1
+        case .implantBlend:
+            implantBlend = selection.anatomyMode == .implants ? 1 : 0
+        case .selectionPulse:
+            transitions.selectionPulse = 1
+            transitions.previousMetric = nil
+            transitions.previousImplant = nil
+        case .inspector:
+            transitions.inspectorTransition = 1
+            transitions.inspectorColor = nil
+        case .telemetry:
+            transitions.smoothedFractions = [:]
+            transitions.smoothedStrain = nil
+        case .processTab:
+            transitions.processTabPosition = nil
+            transitions.processTabReveal = 1
+        case .traceReveal:
+            transitions.traceReveal = 1
+            transitions.traceRevealParent = nil
+        case .orphanReveal: transitions.orphanReveal = 1
+        case .settingsReveal:
+            transitions.settingsReveal = 1
+            transitions.settingsClosing = false
+        case .starBlend:
+            transitions.starBlend = 1
+            transitions.starFromColor = nil
+        case .tierScramble: transitions.tierScramble = 1
+        case .overload: break
+        }
+        if timeline.isIdle { transitions.sandevistan = 0 }
+    }
+
+    /// Snaps every running transition to its exact end state and stops the shared task.
+    private func settleTransitions() {
+        transitionTask?.cancel()
+        transitionTask = nil
+        let running = PanelTransitionChannel.allCases.filter { timeline.tracks[$0] != nil }
+        timeline.removeAll()
+        for channel in running { finish(channel) }
+        implantBlend = selection.anatomyMode == .implants ? 1 : 0
+        let star = transitions.starFlashEpoch
+        let emp = transitions.empEpoch
+        transitions = .settled
+        if !theme.options.reduceMotion && isExposed {
+            transitions.starFlashEpoch = star
+            transitions.empEpoch = emp
+        }
+    }
+
+    /// First snapshot of an exposure: record baselines without animating.
+    private func primeDataTransitions(_ next: PanelData) {
+        lastStrain = (Self.worstFault(next.strain), next.strain.tier)
+        orphanCardShown = Self.orphanCardShown(next.screen)
+        lastProcessState = processes.state.peek()
+    }
+
+    private func scheduleDataTransitions(from previous: PanelData, to next: PanelData) {
+        // 1. Warning banner reveal.
+        let oldWarnings = previous.warnings.map(\.text)
+        if previous.warnings.isEmpty && !next.warnings.isEmpty {
+            transitions.exitingWarnings = []
+            animate(.warningReveal, from: 0, to: 1)
+        } else if !previous.warnings.isEmpty && next.warnings.isEmpty {
+            transitions.exitingWarnings = oldWarnings
+            animate(.warningReveal, from: transitions.warningReveal, to: 0)
+        }
+        // 5. Damped HeatBar fills and PSY gauge.
+        let fromFractions = displayedFractions(previous)
+        let toFractions = Self.fractions(next)
+        let fromLevel = transitions.smoothedStrain ?? Float(SwiftalStrainGauge.litSegments(previous.strain.score))
+        let toLevel = Float(SwiftalStrainGauge.litSegments(next.strain.score))
+        let moved = toFractions.contains { id, value in abs((fromFractions[id] ?? value) - value) >= 0.02 }
+        if moved || abs(fromLevel - toLevel) >= 0.01 {
+            telemetryFrom = fromFractions
+            telemetryTo = toFractions
+            strainFrom = fromLevel
+            strainTo = toLevel
+            animate(.telemetry, from: 0, to: 1)
+        }
+        // 8. ORPHAN danger card.
+        let shown = Self.orphanCardShown(next.screen)
+        if shown && !orphanCardShown { animate(.orphanReveal, from: 0, to: 1) }
+        orphanCardShown = shown
+        // Direction 3: escalation edges → rate-limited impact flash, EMP shockwave and tag decode.
+        let worst = Self.worstFault(next.strain)
+        let current = (fault: worst, tier: next.strain.tier)
+        let before = lastStrain ?? (Self.worstFault(previous.strain), previous.strain.tier)
+        lastStrain = current
+        let options = theme.options
+        if current.tier > before.tier && current.tier >= .elevated && !options.reduceMotion {
+            tierScrambleEpoch = clock()
+            animate(.tierScramble, from: 0, to: 1)
+        }
+        let escalating = CRTImpactLimiter.isEscalation(from: before, to: current)
+        guard !options.reduceMotion, isExposed, impactLimiter.admit(escalating: escalating, at: clock()) else { return }
+        if !options.increaseContrast { transitions.empEpoch = clock() }
+        animate(.overload, from: 0, to: 1)
+        if next.screen.crtEffectEnabled && transition == nil { play(.impact) }
+    }
+
+    private func displayedFractions(_ data: PanelData) -> [MetricID: Float] {
+        var fractions = Self.fractions(data)
+        for (id, value) in transitions.smoothedFractions { fractions[id] = value }
+        return fractions
+    }
+
+    static func fractions(_ data: PanelData) -> [MetricID: Float] {
+        var result: [MetricID: Float] = [:]
+        for id in MetricID.allCases {
+            if let fraction = data.display(id)?.fraction { result[id] = Float(MotionMath.clamp(fraction)) }
+        }
+        return result
+    }
+
+    static func worstFault(_ strain: SystemStrain) -> ComponentFault { strain.faults.values.max() ?? .none }
+
+    static func orphanCardShown(_ screen: ScreenSnapshot) -> Bool {
+        guard let report = screen.orphans else { return false }
+        return OrphanDangerCard.isShown(report, results: screen.terminations)
+    }
+
+    /// 6 & 7. Process tab slide and TRACE disclosure, observed from the retained process controller.
+    private func processChanged(_ next: SwiftalProcessPanelState) {
+        defer { lastProcessState = next }
+        guard let previous = lastProcessState, appliedData != nil else { return }
+        var changed = false
+        if previous.tab != next.tab {
+            let tabs = ProcessTab.allCases
+            let from = transitions.processTabPosition ?? Float(tabs.firstIndex(of: previous.tab) ?? 0)
+            let to = Float(tabs.firstIndex(of: next.tab) ?? 0)
+            animate(.processTab, from: from, to: to)
+            changed = true
+        }
+        if next.tab == .trace && (previous.expanded != next.expanded || previous.selected != next.selected) {
+            let opened = next.expanded.subtracting(previous.expanded)
+            transitions.traceRevealParent = opened.first
+            animate(.traceReveal, from: 0, to: 1)
+            changed = true
+        }
+        if changed { render() }
+    }
+
+    /// Schematic cutaway bounds in normalized panel UV `[minX, minY, maxX, maxY]`. Slot columns, the PSY
+    /// gauge and the inspector stay outside, so the CRT tear can never shear a numeric readout.
+    static func schematicTearRect(scene: RenderScene?, size: CGSize, scrollOffset: Float) -> SIMD4<Float> {
+        guard size.width > 0, size.height > 0,
+              let gauge = scene?.accessibilityNodes.first(where: { $0.identifier == "strain.gauge" }) else { return .zero }
+        let content = Float(size.width - 2 * S.panelInset)
+        let stage = CydeckStageLayout.resolve(stage: .panelInternal, width: CGFloat(content))
+        let x0 = Float(S.panelInset) + stage.schematicRect.x + 2
+        let x1 = x0 + stage.schematicRect.width - 4
+        var y0 = gauge.frame.y - scrollOffset
+        var y1 = y0 + gauge.frame.height
+        if let viewport = scene?.scrollViewport, viewport.height > 0 {
+            y0 = max(y0, viewport.y)
+            y1 = min(y1, viewport.maxY)
+        }
+        guard y1 - y0 >= 8, x1 > x0 else { return .zero }
+        let w = Float(size.width), h = Float(size.height)
+        return SIMD4(x0 / w, y0 / h, x1 / w, y1 / h)
     }
 
     func syncGitHubStarState() {
@@ -474,7 +839,7 @@ final class PanelHost {
         render()
     }
 
-    private func triggerGitHubStar() {
+    func triggerGitHubStar() {
         switch gitHubStarState {
         case .starred:
             CyberSoundPlayer.shared.play(.select)
@@ -492,6 +857,9 @@ final class PanelHost {
                     self.gitHubStarState = .starred
                     self.starDefaults.set(true, forKey: GitHubStarService.starredDefaultsKey)
                     CyberSoundPlayer.shared.play(.success)
+                    self.transitions.starFromColor = Ink.cyan.rgba
+                    if !self.theme.options.reduceMotion { self.transitions.starFlashEpoch = self.clock() }
+                    self.animate(.starBlend, from: 0, to: 1)
                     self.render()
                 case .fallbackToBrowser:
                     self.gitHubStarState = .idle
@@ -502,13 +870,25 @@ final class PanelHost {
         }
     }
 
-    private func toggleSettings() {
+    func toggleSettings() {
         selection.showMenuBarOptions.toggle()
+        let expanding = selection.showMenuBarOptions
+        transitions.settingsClosing = !expanding
+        animate(.settingsReveal, from: expanding ? 0 : transitions.settingsReveal, to: expanding ? 1 : 0)
+        if !expanding && timeline.tracks[.settingsReveal] == nil { transitions.settingsClosing = false }
         render()
-        guard selection.showMenuBarOptions, let host = swiftalHostView else { return }
+        guard expanding, let host = swiftalHostView else { return }
+        let reduce = theme.options.reduceMotion
         Task { @MainActor [weak self] in
             await host.engine.waitUntilIdle()
-            if self?.swiftalHostView === host { host.setScrollOffsetY(host.scrollOverflow) }
+            guard self?.swiftalHostView === host else { return }
+            let target = host.scrollOverflow
+            if reduce {
+                host.setScrollOffsetY(target)
+            } else {
+                host.playScrollTransition(ScrollTransition(from: host.scrollOffsetY, to: target,
+                    timeline: GPUTimeline(duration: Float(Motion.settingsReveal), curve: .easeOut)))
+            }
         }
     }
 
@@ -554,7 +934,11 @@ final class PanelHost {
         updateState()
         guard closing || wasExposed else { return }
         cancelTransition()
-        cancelImplantBlend(snap: true)
+        settleTransitions()
+        transitions = .settled
+        lastProcessState = nil
+        lastStrain = nil
+        orphanCardShown = false
         updates = nil
         exposure?.invalidate()
         exposure = nil

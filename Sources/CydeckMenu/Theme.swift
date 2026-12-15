@@ -39,6 +39,10 @@ struct Theme: Equatable {
         case ground = 0x090A15, surface = 0x111631, cyan = 0x35F6FF, amber = 0xFFB000
         case green = 0x39FFAA, magenta = 0xFF63BF, text = 0xE2E6FF, muted = 0xB5C1E3, track = 0x353761
         case yellow = 0xFCEE09, danger = 0xFF858A, blue = 0x607FFF
+        /// Direction 3 blazing crimson for ember tails, arc forks and the Fury rim.
+        case fury = 0xFF2A3D
+        /// Deep cyberpsychosis rim red (Blackwall crawl and void-red accents).
+        case voidRed = 0xE0002A
         static let focus = Self.text
         var rgb: RGB { RGB(hex: rawValue) }
         var color: Color { rgb.color }
@@ -227,6 +231,26 @@ struct Theme: Equatable {
         static let quietChartFPS = 30.0
         static let quietSparkFPS = 45.0
         static let easeOut = (0.20, 0.80, 0.20, 1.0)
+
+        // Screen transitions. All coalesce into one short-lived interpolation task per panel.
+        static let warningReveal = 0.22
+        static let implantBlend = 0.26
+        static let selectionPulse = 0.18
+        static let inspector = 0.20
+        static let telemetry = 0.28
+        static let processTab = 0.18
+        static let traceReveal = 0.20
+        static let orphanReveal = 0.24
+        static let settingsReveal = 0.22
+        static let starFlash = 0.24
+        static let hudFrame = 0.24
+        static let tierScramble = 0.28
+        static let transitionFPS = 60.0
+
+        // Direction 3 cyberpsychosis VFX.
+        static let empShockwave = 0.6
+        static let impactCooldown = 2.0
+        static let thermalBreath = 1.6
     }
 }
 

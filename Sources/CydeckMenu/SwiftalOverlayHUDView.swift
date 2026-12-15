@@ -104,7 +104,8 @@ struct SwiftalOverlayHUDView: SwiftalView {
                     SwiftalMacSchematic(layout: MacAnatomyLayout(p.formFactor), readings: p.cutaway,
                                         selection: nil, options: options,
                                         phase: state.sparkPhaseOverride ?? p.sparkPhase,
-                                        fanRotors: state.fanRotors, proceduralSparks: state.proceduralSparks)
+                                        fanRotors: state.fanRotors, proceduralSparks: state.proceduralSparks,
+                                        strainTier: p.strain.tier, strainScore: p.strain.score)
                         .draw(&out, size: CGSize(width: 172, height: 156), miniature: true)
                 }
                 metrics(&out)
@@ -141,6 +142,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
                 out.trace([CGPoint(x: x + dx * 5, y: y), CGPoint(x: x, y: y), CGPoint(x: x, y: y + dy * 5)], rim, 1)
             }
         }
+        // Blazing `.ember` (+ forked `.arc` when critical) along the top rim; static CPU arcs when pinned or reduced.
         if (!xray || p.strain.faults.isEmpty), let phase = state.sparkPhaseOverride ?? p.sparkPhase {
             SwiftalMacSchematic.sparks(&out, CGRect(x: 0, y: 0, width: 52, height: 3), max(.warning, p.worstFault), phase, 7,
                    CGAffineTransform(translationX: width / 2 - 26, y: 2).scaledBy(x: 1, y: 0.45), options: options, procedural: state.proceduralSparks)

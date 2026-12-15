@@ -28,6 +28,58 @@ struct SwiftalProcessPanelState: Equatable, Sendable {
     }
 }
 
+/// Interpolated values for the 11 panel screen transitions. `.settled` renders exactly the static
+/// layout, so fixtures, snapshots and tests that never animate stay pixel-stable.
+/// `PanelHost` drives every channel from one short-lived interpolation task.
+struct SwiftalPanelTransitions: Equatable, Sendable {
+    /// 1. Warning banner reveal `0...1`. `exitingWarnings` keeps the cleared texts alive while it collapses.
+    var warningReveal: Float = 1
+    var exitingWarnings: [String] = []
+    /// 3. Slot selection crossfade `0...1` with a traveling energy dot along the selected leader.
+    var selectionPulse: Float = 1
+    var previousMetric: MetricID?
+    var previousImplant: ImplantSlotID?
+    /// 4. Shared `metric.inspector` border morph from `inspectorColor` and a `+6 pt → 0` content settle.
+    var inspectorTransition: Float = 1
+    var inspectorColor: ColorRGBA?
+    /// 5. Damped bar fills (`nil` entries use the live reading) and the smoothed PSY level `0...7`.
+    var smoothedFractions: [MetricID: Float] = [:]
+    var smoothedStrain: Float?
+    /// 6. Sliding process tab chip position `0...2` (`nil` = resting on the selected tab) and content reveal.
+    var processTabPosition: Float?
+    var processTabReveal: Float = 1
+    /// 7. TRACE disclosure / inspector reveal. Rows whose parent is `traceRevealParent` fade in.
+    var traceReveal: Float = 1
+    var traceRevealParent: String?
+    /// 8. ORPHAN danger card slide-in.
+    var orphanReveal: Float = 1
+    /// 9. Settings drawer reveal. `settingsClosing` keeps the drawer drawn while it collapses.
+    var settingsReveal: Float = 1
+    var settingsClosing = false
+    /// 10. GitHub star ink morph from `starFromColor` plus a one-shot GPU neon sweep.
+    var starBlend: Float = 1
+    var starFromColor: ColorRGBA?
+    var starFlashEpoch: Double?
+    /// Direction 3: decorative tag-only decode on tier entry (`0...1`, never numeric readouts).
+    var tierScramble: Float = 1
+    /// Direction 3: one-shot GPU EMP shockwave start on the shared `GPUMotionClock`.
+    var empEpoch: Double?
+    /// Sandevistan hue trail `0...0.85` while a mode, tab or morph transition is moving.
+    var sandevistan: Float = 0
+
+    static let settled = Self()
+
+    var isSettled: Bool { self == Self.settled }
+
+    /// True when only GPU-expiring one-shots remain (no CPU interpolation needed).
+    var isInterpolationSettled: Bool {
+        var copy = self
+        copy.starFlashEpoch = nil
+        copy.empEpoch = nil
+        return copy == Self.settled
+    }
+}
+
 struct SwiftalPanelState: Equatable, Sendable {
     var data: PanelData
     var theme = Theme()
@@ -48,6 +100,7 @@ struct SwiftalPanelState: Equatable, Sendable {
     var bezelless = false
     var hideSharedElements = false
     var gitHubStarState: GitHubStarState = .idle
+    var transitions = SwiftalPanelTransitions.settled
     // Swiftal resolves bodies on its own queue, outside the caller's task-local scope.
     var language = L10n.language
 
@@ -79,7 +132,8 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.showMenuBarOptions == rhs.showMenuBarOptions && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
             && lhs.standalone == rhs.standalone && lhs.bezelless == rhs.bezelless
-            && lhs.hideSharedElements == rhs.hideSharedElements && lhs.gitHubStarState == rhs.gitHubStarState && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
+            && lhs.hideSharedElements == rhs.hideSharedElements && lhs.gitHubStarState == rhs.gitHubStarState
+            && lhs.transitions == rhs.transitions && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
             && a.screen.launchAtLogin == b.screen.launchAtLogin && a.warnings == b.warnings
             && a.screen.topProcesses == b.screen.topProcesses && a.screen.terminations == b.screen.terminations
             && a.screen.tree?.observedAt == b.screen.tree?.observedAt
@@ -190,7 +244,7 @@ struct SwiftalMainPanelView: SwiftalView {
             header
             Swiftal.ScrollView {
                 VStack(spacing: Float(S.sectionGap)) {
-                    if !state.data.warnings.isEmpty { warnings }
+                    if !state.data.warnings.isEmpty || !state.transitions.exitingWarnings.isEmpty { warnings }
                     if state.data.screen.sample != nil {
                         SwiftalMacAnatomySection(state: state, actions: actions, streams: streams)
                     } else {
@@ -243,6 +297,7 @@ struct SwiftalMainPanelView: SwiftalView {
         let elapsed = bootTime?.value ?? state.pinnedBoot ?? Motion.decode
         let wordmark = String(Self.wordmark.enumerated().map { MotionMath.decode($0.element, letter: $0.offset + 1, elapsed: elapsed) })
         let closeReserve: Float = state.standalone && actions.onClose != nil ? 30 : 0
+        let systemTag = Self.scrambledTag("// SYSTEM  ", progress: state.transitions.tierScramble)
         return ZStack(alignment: .topTrailing) {
             Canvas { frame, out in
                 let x = frame.x, y = frame.y, w = frame.width
@@ -255,7 +310,7 @@ struct SwiftalMainPanelView: SwiftalView {
                 let fits = CoreTextMeasurer.shared.measure(badge, font: font).width <= box.width - 8
                 out.emit(TextRun(text: fits ? badge : model, frame: box, font: font, color: Ink.yellow.rgba,
                                  alignment: .center, lineLimit: 1, truncationMode: .middle))
-                out.text("// SYSTEM  " + title, frame: Rect2D(x: x, y: y + 47, width: 140, height: 18),
+                out.text(systemTag + title, frame: Rect2D(x: x, y: y + 47, width: 140, height: 18),
                          font: FontSpec(size: 12, weight: .bold), color: Ink.cyan.rgba)
                 out.fitted(status, Rect2D(x: x + 140, y: y + 47, width: w - 140, height: 18),
                          .caption, Ink.text.rgba, alignment: .trailing)
@@ -281,8 +336,47 @@ struct SwiftalMainPanelView: SwiftalView {
         .frame(width: state.contentWidth, height: 66)
     }
 
-    private var warnings: some SwiftalView {
-        let messages = state.data.warnings.map(\.text)
+    /// Label-only decode for decorative tags. Digits in the tag stay as-is and numeric readouts never pass here.
+    static func scrambledTag(_ tag: String, progress: Float) -> String {
+        guard progress < 1 else { return tag }
+        let deadline = Double(tag.count) * Motion.letterDeadline
+        let elapsed = Double(max(0, progress)) * deadline
+        return String(tag.enumerated().map { index, character in
+            character.isLetter ? MotionMath.decode(character, letter: index + 1, elapsed: elapsed) : character
+        })
+    }
+
+    /// Natural height of the warning card, used only while it slides in or out.
+    static func warningCardHeight(_ messages: [String], width: Float) -> Float {
+        let body = FontSpec(size: 12)
+        var height = Float(2 * S.cardInset) + Float(S.hazardHeight)
+        for message in messages {
+            let text = CoreTextMeasurer.shared.measure(message, font: body, maxWidth: width - 50).height
+            let glyph = CoreTextMeasurer.shared.measure("⚠", font: .body).height
+            height += Float(S.rowGap) + max(text, glyph)
+        }
+        return height
+    }
+
+    @Swiftal.ViewBuilder private var warnings: some SwiftalView {
+        let reveal = SwiftalSharedComponents.clamp01(state.transitions.warningReveal)
+        let messages = state.data.warnings.isEmpty ? state.transitions.exitingWarnings : state.data.warnings.map(\.text)
+        let label = ([L10n.text("fault.warning")] + messages).joined(separator: ", ")
+        if reveal >= 1 && !state.data.warnings.isEmpty {
+            warningCard(messages)
+                .accessibility(identifier: "panel.warnings", label: label, role: .group)
+        } else {
+            // Slides in from its top edge: the clip height grows while the card stays bottom-aligned.
+            let height = Self.warningCardHeight(messages, width: state.contentWidth) * reveal
+            warningCard(messages)
+                .frame(width: state.contentWidth, height: max(0, height), alignment: .bottom)
+                .clipped()
+                .opacity(reveal)
+                .accessibility(identifier: "panel.warnings", label: label, role: .group)
+        }
+    }
+
+    private func warningCard(_ messages: [String]) -> some SwiftalView {
         let contrast = state.theme.options.increaseContrast
         return ChamferCard(cut: 12, fill: Ink.surface.rgba, border: Ink.amber.rgba,
                            borderWidth: Float(state.theme.boundary), glow: contrast ? 0 : 3) {
@@ -300,7 +394,5 @@ struct SwiftalMainPanelView: SwiftalView {
                 }
             }.padding(Float(S.cardInset))
         }
-        .accessibility(identifier: "panel.warnings", label: ([L10n.text("fault.warning")] + messages).joined(separator: ", "),
-                       role: .group)
     }
 }

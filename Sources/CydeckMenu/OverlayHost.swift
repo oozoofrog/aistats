@@ -62,6 +62,11 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     private var bloomTo: CGFloat = 0
     private var bloomProgress: CGFloat = 0
     private var suppressGeneration: UInt64 = 0
+    // 11. Animated HUD frame resize (Minimal ↔ X-Ray, Move ↔ Lock, agent badge). The window lands on its
+    // final frame at once (one layout pass); Core Animation then eases the Metal layer from the old size,
+    // anchored on the fixed corner, so the transition costs zero layout passes and zero main-thread timers.
+    static let frameAnimationKey = "cydeck.hudFrame"
+    var isFrameAnimating: Bool { hostingView?.metalView.layer?.animation(forKey: Self.frameAnimationKey) != nil }
     private var lastPointerLocation: NSPoint?
     var currentFanRotors: [GPURotor] { fanRotors.rotors }
     var currentPresentation: OverlayPresentation? { presentation }
@@ -136,6 +141,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     func settings(_ theme: Theme) {
         self.theme = theme
         if !allowsMotion {
+            finishFrameAnimation()
             resetBloomImmediate()
         }
         presentation = nil
@@ -217,6 +223,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     /// If the pointer remains over the HUD throughout, hands off seamlessly to the Main Panel morph.
     private func startHoverCharge() {
         guard panel.screen != nil else { return }
+        finishFrameAnimation()
         hovered = true
         panel.ignoresMouseEvents = true
         if allowsMotion {
@@ -353,6 +360,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         suppressGeneration &+= 1
         if suppressed {
             guard !suppressedForPanel else { return }
+            finishFrameAnimation()
             suppressedForPanel = true
             cancelHoverCharge(immediate: true)
             updateInteraction()
@@ -440,7 +448,9 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         let options = model.overlayOptions
         let size = next.estimatedSize(unlocked: unlocked)
         if opening || reposition || placement != options || positionedFrame?.size != size {
-            position(size)
+            // Style, lock and badge changes resize in place; corner, display and offset moves stay instant.
+            let samePlace = placement.map { var anchored = $0; anchored.style = options.style; return anchored == options } ?? false
+            position(size, animated: !opening && !reposition && samePlace && positionedFrame != nil)
         }
         if opening || presentation != next {
             guard install(next) else { return }
@@ -473,12 +483,17 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         }
         pendingLaunch = false
         let overdrive = next.strain.tier == .cyberpsychosis
+        let viewport = CGSize(width: positionedFrame?.width ?? panel.frame.width,
+                              height: next.estimatedSize(unlocked: unlocked).height)
+        let tear = next.style == .xray ? Self.schematicTearRect(viewport: viewport) : .zero
         host.setScreenEffect(model.crtEffectEnabled
             ? .overlay(options: theme.options, launching: transition == .powerOn && allowsMotion,
-                       overdrive: overdrive && allowsMotion) : .off)
+                       overdrive: overdrive && allowsMotion,
+                       strain: transition == .powerOff ? nil : next.strain, tearRect: tear) : .off)
 
         host.animationSuspended = !allowsMotion
         let fast = next.sparkPhase != nil || transition != nil || (overdrive && model.crtEffectEnabled)
+            || (model.crtEffectEnabled && CRTStrainBand(next.strain) > .calm)
         if !allowsMotion || (!fast && !fanRotors.isSpinning) {
             host.frameRatePolicy = .onDemand
         } else if let override = Self.configuredOverlayFPS {
@@ -487,6 +502,13 @@ final class OverlayHost: NSObject, NSWindowDelegate {
             host.frameRatePolicy = fast ? .capped(Int(Motion.loopFPS))
                 : .adaptive(maximum: Int(Motion.quietGutterFPS), lowPower: 0)
         }
+    }
+
+    /// X-Ray miniature cutaway in HUD UV. The gauge (x ≥ 90) and every metric cell stay outside the tear.
+    static func schematicTearRect(viewport: CGSize) -> SIMD4<Float> {
+        guard viewport.width > 100, viewport.height > 90 else { return .zero }
+        let w = Float(viewport.width), h = Float(viewport.height)
+        return SIMD4(4 / w, 5 / h, 86 / w, 83 / h)
     }
 
     private func updateFanRotor(for next: OverlayPresentation) {
@@ -538,6 +560,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
 
     private func finishClosing() {
         guard !enabled else { return }
+        finishFrameAnimation()
         stopMotion()
         dragSettle?.cancel()
         dragSettle = nil
@@ -551,6 +574,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     }
 
     private func stopMotion() {
+        finishFrameAnimation()
         cancelTransition()
         fanRotors.freeze(at: GPUMotionClock.now())
         hostingView?.animationSuspended = true
@@ -560,7 +584,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
     private func makeState(_ next: OverlayPresentation) -> SwiftalOverlayState {
         let rotors: [GPURotor] = (next.style == .xray && !theme.options.reduceMotion) ? fanRotors.rotors : []
         return SwiftalOverlayState(presentation: next, theme: theme, unlocked: unlocked,
-                                   availableWidth: panel.frame.width,
+                                   availableWidth: positionedFrame?.width ?? panel.frame.width,
                                    fanRotors: rotors,
                                    sparkPhaseOverride: allowsMotion ? nil : next.sparkPhase)
     }
@@ -636,7 +660,7 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         return true
     }
 
-    private func position(_ size: CGSize) {
+    private func position(_ size: CGSize, animated: Bool = false) {
         dragSettle?.cancel()
         dragSettle = nil
         let options = model.overlayOptions
@@ -646,6 +670,10 @@ final class OverlayHost: NSObject, NSWindowDelegate {
                                            offset: CGPoint(x: options.offsetX, y: options.offsetY),
                                            visibleFrame: screen.visibleFrame)
         placement = options
+        let previous = panel.frame
+        let canAnimate = animated && visible && allowsMotion && !hovered && bloomRestFrame == nil
+            && hostingView != nil && previous.size != frame.size
+        finishFrameAnimation()
         positioning = true
         defer { positioning = false }
         if panel.frame != frame {
@@ -654,10 +682,40 @@ final class OverlayHost: NSObject, NSWindowDelegate {
             if isMonitoringPointer { handlePointerLocation(NSEvent.mouseLocation) }
         }
         positionedFrame = panel.frame
+        if canAnimate { startFrameAnimation(from: previous, to: panel.frame) }
+    }
+
+    private func startFrameAnimation(from old: CGRect, to new: CGRect) {
+        guard let metal = hostingView?.metalView, let layer = metal.layer,
+              new.width > 0, new.height > 0, old.width > 0, old.height > 0 else { return }
+        let sx = old.width / new.width, sy = old.height / new.height
+        // The anchored HUD corner stays fixed: right/top edges that did not move pin the scale there.
+        func pin(_ minEqual: Bool, _ maxEqual: Bool) -> CGFloat { maxEqual ? 1 : minEqual ? 0 : 0.5 }
+        let fx = pin(abs(old.minX - new.minX) < 0.5, abs(old.maxX - new.maxX) < 0.5)
+        let upward = pin(abs(old.minY - new.minY) < 0.5, abs(old.maxY - new.maxY) < 0.5)
+        let fy = metal.superview?.isFlipped == true ? 1 - upward : upward
+        let size = metal.bounds.size
+        let anchor = layer.anchorPoint
+        let tx = (fx - anchor.x) * size.width * (1 - sx)
+        let ty = (fy - anchor.y) * size.height * (1 - sy)
+        let from = CATransform3DScale(CATransform3DMakeTranslation(tx, ty, 0), sx, sy, 1)
+        let animation = CABasicAnimation(keyPath: "transform")
+        animation.fromValue = NSValue(caTransform3D: from)
+        animation.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        animation.duration = Motion.hudFrame
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        animation.isRemovedOnCompletion = true
+        layer.add(animation, forKey: Self.frameAnimationKey)
+    }
+
+    /// Lands the HUD resize on its final frame at once (drag, hide, close, hover bloom, Reduce Motion).
+    private func finishFrameAnimation() {
+        hostingView?.metalView.layer?.removeAnimation(forKey: Self.frameAnimationKey)
     }
 
     func windowDidMove(_ notification: Notification) {
         guard unlocked, !suspended, !positioning, panel.frame != positionedFrame else { return }
+        finishFrameAnimation()
         scheduleDragSettle()
     }
 

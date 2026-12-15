@@ -40,6 +40,8 @@ enum CRTMath {
     static let turnOffDuration = 0.22
     static let fps = 120.0
     static let launchDuration = 0.55
+    /// One smooth Gaussian phosphor flash. Callers rate-limit it with `CRTImpactLimiter`.
+    static let impactDuration = 0.25
 
     // Swiftal has one CRT timeline per surface. The clock-driven screen glitch
     // overlaps ignition, then the GPU fades it for the rest of the launch.
@@ -49,6 +51,7 @@ enum CRTMath {
         case .powerOn: duration = turnOnDuration
         case .powerOff: duration = turnOffDuration
         case .glitch: duration = launchDuration - turnOnDuration
+        case .impact: duration = impactDuration
         }
         return CRTTransition(kind: kind, timeline: GPUTimeline(duration: Float(duration)))
     }
@@ -117,15 +120,101 @@ enum CRTMath {
     }
 }
 
-extension CRTScreenEffect {
-    static func overlay(options: DisplayOptions, launching: Bool, overdrive: Bool) -> Self {
-        panel(options: options, launching: launching, overdrive: overdrive, curvature: 0)
+/// WCAG 2.3.1 flash budget: at most one `.impact` per `Motion.impactCooldown` seconds (≤ 0.5 Hz),
+/// and only on escalation edges into `.critical` faults or the cyberpsychosis tier.
+struct CRTImpactLimiter: Equatable {
+    static let cooldown = Motion.impactCooldown
+    private(set) var lastFire: Double?
+
+    static func isEscalation(from previous: (fault: ComponentFault, tier: StrainTier),
+                             to next: (fault: ComponentFault, tier: StrainTier)) -> Bool {
+        (next.fault == .critical && previous.fault < .critical)
+            || (next.tier == .cyberpsychosis && previous.tier < .cyberpsychosis)
     }
 
-    static func panel(options: DisplayOptions, launching: Bool, overdrive: Bool, curvature: Float = 0.028) -> Self {
-        let glitch: Float = options.reduceMotion ? 0 : launching ? 1 : overdrive ? 0.22 : 0
+    /// Returns `true` and stamps `now` when an escalation may flash.
+    mutating func admit(escalating: Bool, at now: Double) -> Bool {
+        guard escalating, now.isFinite else { return false }
+        if let lastFire, now - lastFire < Self.cooldown { return false }
+        lastFire = now
+        return true
+    }
+}
+
+/// Direction 3 strain bands for the full-screen CRT. Numeric readouts never sit inside `tearRect`.
+enum CRTStrainBand: Int, Comparable {
+    case calm, tier2, tier3
+
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+
+    init(_ strain: SystemStrain?) {
+        guard let strain else { self = .calm; return }
+        if strain.tier == .cyberpsychosis { self = .tier3 }
+        else if strain.score >= 70 || strain.faults.values.contains(.critical) { self = .tier2 }
+        else { self = .calm }
+    }
+}
+
+extension CRTScreenEffect {
+    static let sandevistanPeak: Float = 0.85
+
+    static func overlay(options: DisplayOptions, launching: Bool, overdrive: Bool,
+                        strain: SystemStrain? = nil, tearRect: SIMD4<Float> = .zero, sandevistan: Float = 0) -> Self {
+        panel(options: options, launching: launching, overdrive: overdrive, curvature: 0,
+              strain: strain, tearRect: tearRect, sandevistan: sandevistan)
+    }
+
+    /// `strain == nil` keeps the legacy global burst. With a strain the tear, chromatic split and
+    /// block-mosh are confined to `tearRect` (the cutaway schematic); a zero `tearRect` disables the
+    /// strain glitch entirely so slot digits and inspector numbers never shear.
+    static func panel(options: DisplayOptions, launching: Bool, overdrive: Bool, curvature: Float = 0.028,
+                      strain: SystemStrain? = nil, tearRect: SIMD4<Float> = .zero, sandevistan: Float = 0) -> Self {
+        guard let strain else {
+            let glitch: Float = options.reduceMotion ? 0 : launching ? 1 : overdrive ? 0.22 : 0
+            var effect = screen(glitch: glitch, time: 0, options: options, curvature: curvature)
+            effect.clockDriven = glitch > 0
+            return effect
+        }
+        let band = CRTStrainBand(strain)
+        let validTear = tearRect.z > tearRect.x && tearRect.w > tearRect.y
+        var glitch: Float = 0
+        var fury: Float = 0
+        var blackwall: Float = 0
+        switch band {
+        case .calm: break
+        case .tier2:
+            fury = 0.55
+            glitch = validTear ? 0.28 : 0
+        case .tier3:
+            fury = 0.95
+            blackwall = 0.85
+            glitch = validTear ? 0.45 : 0
+        }
+        // The CRT power-on burst stays global for its 0.28 s ignition only.
+        if launching { glitch = 1 }
+        var trail = min(sandevistanPeak, max(0, sandevistan.isFinite ? sandevistan : 0))
+        if options.reduceMotion {
+            glitch = 0
+            trail = 0
+            blackwall = 0
+            // Static, non-pulsing rim: the heartbeat freezes under `reduceMotion`.
+            fury = band == .tier3 ? 0.35 : band == .tier2 ? 0.25 : 0
+        }
+        if options.increaseContrast {
+            fury = 0
+            blackwall = 0
+            trail = 0
+            glitch = 0
+        }
         var effect = screen(glitch: glitch, time: 0, options: options, curvature: curvature)
-        effect.clockDriven = glitch > 0
+        effect.strain = Float(min(100, max(0, strain.score))) / 100
+        effect.furyVignette = fury
+        effect.blackwall = blackwall
+        effect.sandevistan = trail
+        effect.tearRect = launching || glitch == 0 ? .zero : tearRect
+        if !launching && glitch > 0 { effect.chromaticAberration = 0.0022 }
+        effect.reduceMotion = options.reduceMotion
+        effect.clockDriven = !options.reduceMotion && (glitch > 0 || fury > 0 || blackwall > 0 || trail > 0)
         return effect
     }
 

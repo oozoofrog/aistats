@@ -158,33 +158,48 @@ extension SwiftalMainPanelView {
         let expanded = state.showMenuBarOptions
         let title = L10n.text("settings.menu")
         let summary = options.summaryText + L10n.text(screen.soundEnabled ? "settings.soundOn" : "settings.soundOff")
-        let login = screen.launchAtLogin
+        let reveal = SwiftalSharedComponents.clamp01(state.transitions.settingsReveal)
+        let drawer = expanded || state.transitions.settingsClosing
         return VStack(alignment: .leading, spacing: 6) {
             control(PanelFocus.menuBarToggle.id, (expanded ? "▴ " : "▾ ") + title + " · " + summary, width,
                     label: title, value: summary + L10n.text(expanded ? "control.expanded" : "control.collapsed"),
                     action: actions.onToggleMenuBarOptions)
-            if expanded {
-                HStack(spacing: 3) {
-                    for metric in MenuBarMetric.allCases {
-                        control("cydeck.menuBar." + metric.rawValue, metric.tag, (width - 12) / 5,
-                                checked: options.metrics.contains(metric)) { actions.setMenuBarOptions(options.toggling(metric)) }
-                    }
+            if drawer {
+                if reveal >= 1 {
+                    settingsDrawer(options)
+                } else {
+                    // Drawer slides down 8 pt while fading in; the GPU scroll transition follows on expand.
+                    settingsDrawer(options)
+                        .padding(EdgeInsets(top: 8 * (1 - reveal)))
+                        .opacity(reveal)
                 }
-                overlaySettings
-                HStack(spacing: 4) {
-                    control("cydeck.crtEffect", L10n.text("settings.crt"), (width - 4) / 2, checked: screen.crtEffectEnabled) {
-                        actions.setCRT(!screen.crtEffectEnabled)
-                    }
-                    control("cydeck.soundEffects", L10n.text("settings.sound"), (width - 4) / 2, checked: screen.soundEnabled) {
-                        actions.setSound(!screen.soundEnabled)
-                    }
+            }
+        }
+    }
+
+    private func settingsDrawer(_ options: MenuBarOptions) -> some SwiftalView {
+        let login = screen.launchAtLogin
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 3) {
+                for metric in MenuBarMetric.allCases {
+                    control("cydeck.menuBar." + metric.rawValue, metric.tag, (width - 12) / 5,
+                            checked: options.metrics.contains(metric)) { actions.setMenuBarOptions(options.toggling(metric)) }
                 }
-                control("cydeck.launchAtLogin", L10n.text("settings.login"), width, help: L10n.text("login.help"),
-                        checked: login.isEnabled, enabled: !login.busy) { actions.onSetLaunchAtLogin(!login.isEnabled) }
-                if let text = login.message { message(text, "login.message", ink: login.messageIsError ? .magenta : .amber) }
-                if login.offerSettings {
-                    control("cydeck.loginSettings", L10n.text("login.settings"), width, action: actions.openLoginItemsSettings)
+            }
+            overlaySettings
+            HStack(spacing: 4) {
+                control("cydeck.crtEffect", L10n.text("settings.crt"), (width - 4) / 2, checked: screen.crtEffectEnabled) {
+                    actions.setCRT(!screen.crtEffectEnabled)
                 }
+                control("cydeck.soundEffects", L10n.text("settings.sound"), (width - 4) / 2, checked: screen.soundEnabled) {
+                    actions.setSound(!screen.soundEnabled)
+                }
+            }
+            control("cydeck.launchAtLogin", L10n.text("settings.login"), width, help: L10n.text("login.help"),
+                    checked: login.isEnabled, enabled: !login.busy) { actions.onSetLaunchAtLogin(!login.isEnabled) }
+            if let text = login.message { message(text, "login.message", ink: login.messageIsError ? .magenta : .amber) }
+            if login.offerSettings {
+                control("cydeck.loginSettings", L10n.text("login.settings"), width, action: actions.openLoginItemsSettings)
             }
         }
     }
@@ -238,6 +253,27 @@ extension SwiftalMainPanelView {
         }
     }
 
+    /// Star button with an ink/border morph from the previous state and a one-shot GPU neon sweep on success.
+    private func starControl(_ title: String, help: String, ink: Ink) -> some SwiftalView {
+        let transitions = state.transitions
+        let blend = SwiftalSharedComponents.clamp01(transitions.starBlend)
+        let animated = state.animated
+        return control(PanelFocus.starGitHub.id, title, 84, label: L10n.text("action.starLabel"), help: help,
+                       ink: ink, action: actions.onStarGitHub)
+            .overlay {
+                Canvas { f, out in
+                    if blend < 1, let from = transitions.starFromColor {
+                        out.chamferRect(f, cut: 5, fill: .clear, border: from.opacity(1 - blend), borderWidth: 2)
+                    }
+                    if animated, let epoch = transitions.starFlashEpoch {
+                        let sweep = GPUEffectDescriptor(kind: .pulse, speed: 4, startTime: epoch,
+                                                        duration: Float(Motion.starFlash))
+                        out.effect(sweep, in: f, color: ink.rgba.opacity(0.55), cornerRadius: 5)
+                    }
+                }
+            }
+    }
+
     var footer: some SwiftalView {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let status = screen.sample == nil ? L10n.text("metric.loading") : state.data.strain.tier.label
@@ -263,9 +299,7 @@ extension SwiftalMainPanelView {
             Text(title).font(FontSpec(size: 11)).foregroundColor(Ink.text.rgba)
                 .accessibility(identifier: "panel.status", label: title, role: .staticText)
             Spacer()
-            control(PanelFocus.starGitHub.id, starTitle, 84,
-                    label: L10n.text("action.starLabel"), help: starHelp,
-                    ink: starInk, action: actions.onStarGitHub)
+            starControl(starTitle, help: starHelp, ink: starInk)
             control(PanelFocus.quit.id, L10n.text("action.quit") + "  ⌘Q", 78, label: L10n.text("action.quit"),
                     ink: .danger, action: actions.onQuit)
         }.frame(width: width, height: Float(S.buttonHeight))

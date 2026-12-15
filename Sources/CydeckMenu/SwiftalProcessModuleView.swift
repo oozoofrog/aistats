@@ -7,6 +7,8 @@ final class SwiftalProcessController: @unchecked Sendable {
     let state: Signal<SwiftalProcessPanelState>
     private let defaults: UserDefaults?
     private let changed: @Sendable (SwiftalProcessPanelState) -> Void
+    /// Host observer for tab slide and TRACE reveal transitions. Set once on the main actor before attach.
+    var onChange: (@Sendable (SwiftalProcessPanelState) -> Void)?
     @MainActor private weak var host: SwiftalHostView?
 
     init(_ initial: SwiftalProcessPanelState = .init(), defaults: UserDefaults? = nil,
@@ -41,6 +43,7 @@ final class SwiftalProcessController: @unchecked Sendable {
             }
             state.value = next
             changed(next)
+            onChange?(next)
         }
         if let focus {
             Task { @MainActor [weak self] in
@@ -165,22 +168,66 @@ struct SwiftalProcessModuleView: SwiftalView {
             }
             ChamferCard(cut: 12, fill: Ink.surface.rgba, border: Ink.cyan.rgba, borderWidth: boundary) {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 3) {
-                        ProcessTab.allCases.map { tab in
-                            tabChip(tab, value)
+                    ZStack(alignment: .topLeading) {
+                        tabTrack(value)
+                        HStack(spacing: 3) {
+                            ProcessTab.allCases.map { tab in
+                                tabChip(tab, value)
+                            }
                         }
                     }
-                    switch value.tab {
-                    case .scan: scan(value)
-                    case .trace: trace(value)
-                    case .orphan: orphanSettings(value)
-                    }
+                    tabContent(value)
                 }.padding(Float(S.cardInset))
             }
             if let report = screen.orphans, OrphanDangerCard.isShown(report, results: screen.terminations) {
-                dangerCard(report)
+                revealed(dangerCard(report), progress: panel.transitions.orphanReveal, slide: 10)
             }
         }.frame(width: panel.contentWidth, alignment: .leading))
+    }
+
+    // MARK: Transitions
+
+    private var tabWidth: Float { (width - 6) / 3 }
+
+    /// Track chamfers plus the active yellow chamfer pill. The pill glides between tabs while
+    /// `processTabPosition` interpolates, and rests on the selected tab otherwise.
+    private func tabTrack(_ value: SwiftalProcessPanelState) -> some SwiftalView {
+        let tabs = ProcessTab.allCases
+        let selected = Float(tabs.firstIndex(of: value.tab) ?? 0)
+        let position = min(Float(tabs.count - 1), max(0, panel.transitions.processTabPosition ?? selected))
+        let w = tabWidth
+        return Canvas { f, out in
+            for index in tabs.indices {
+                out.chamferRect(Rect2D(x: f.x + Float(index) * (w + 3), y: f.y, width: w, height: 24),
+                                cut: 4, fill: Ink.track.rgba)
+            }
+            out.chamferRect(Rect2D(x: f.x + position * (w + 3), y: f.y, width: w, height: 24),
+                            cut: 4, fill: Ink.yellow.rgba)
+        }.frame(width: width, height: 24)
+    }
+
+    private func tabContent(_ value: SwiftalProcessPanelState) -> AnySwiftalView {
+        let content: AnySwiftalView
+        switch value.tab {
+        case .scan: content = scan(value)
+        case .trace: content = trace(value)
+        case .orphan: content = orphanSettings(value)
+        }
+        let reveal = SwiftalSharedComponents.clamp01(panel.transitions.processTabReveal)
+        guard reveal < 1 else { return content }
+        // Horizontal micro-slide from the side the pill arrived from, clipped to the card column.
+        return AnySwiftalView(content
+            .padding(EdgeInsets(leading: 10 * (1 - reveal)))
+            .frame(width: width, alignment: .topLeading)
+            .clipped()
+            .opacity(0.25 + 0.75 * reveal))
+    }
+
+    /// Fade + vertical settle for revealed content. Identity once settled.
+    private func revealed(_ view: AnySwiftalView, progress: Float, slide: Float) -> AnySwiftalView {
+        let t = SwiftalSharedComponents.clamp01(progress)
+        guard t < 1 else { return view }
+        return AnySwiftalView(view.padding(EdgeInsets(top: slide * (1 - t))).opacity(t))
     }
 
     private func adjacent<T: CaseIterable & Equatable>(_ current: T, _ delta: Int) -> T {
@@ -201,17 +248,24 @@ struct SwiftalProcessModuleView: SwiftalView {
         let title = narrow && tab == .trace ? L10n.text("process.traceShort") : tab.title
         let count = tab == .orphan ? screen.orphans?.matched ?? 0 : 0
         let label = count > 0 ? L10n.text("alerts.count", tab.title, count) : tab.title
-        return chip("process.tab." + tab.rawValue, title, (width - 6) / 3, selected: value.tab == tab,
+        let index = Float(ProcessTab.allCases.firstIndex(of: tab) ?? 0)
+        let pill = panel.transitions.processTabPosition
+        // Dark label only while the sliding pill covers most of this chip.
+        let covered = pill.map { abs($0 - index) < 0.5 } ?? (value.tab == tab)
+        return chip("process.tab." + tab.rawValue, title, tabWidth, selected: value.tab == tab,
                     label: L10n.text("process.view") + ", " + label, ink: .yellow, count: count,
+                    backdrop: false, covered: covered,
                     adjust: { selectTab(adjacent(value.tab, $0)) }) { selectTab(tab) }
     }
 
     private func chip(_ id: String, _ title: String, _ w: Float, selected: Bool = false, label: String,
                       ink: Ink = .cyan, count: Int = 0, role: AccessibilityRole = .radioButton,
-                      enabled: Bool = true, help: String? = nil, adjust: (@Sendable (Int) -> Void)? = nil,
+                      enabled: Bool = true, help: String? = nil, backdrop: Bool = true, covered: Bool? = nil,
+                      adjust: (@Sendable (Int) -> Void)? = nil,
                       action: @escaping @Sendable () -> Void) -> AnySwiftalView {
         let on = selected && role == .radioButton
-        let foreground: Ink = !enabled ? .muted : on ? .ground : role == .radioButton ? .text : ink
+        let dark = covered ?? on
+        let foreground: Ink = !enabled ? .muted : dark ? .ground : role == .radioButton ? .text : ink
         return AnySwiftalView(Canvas { f, out in
             let badge: Float = count > 0 ? min(w * 0.45, 12 + 7 * Float(String(count).count)) : 0
             let box = Rect2D(x: f.x + 2, y: f.y + 4, width: f.width - 4 - badge, height: 16)
@@ -222,7 +276,7 @@ struct SwiftalProcessModuleView: SwiftalView {
                 out.fitted("▲\(count)", rect, .caption, Ink.ground.rgba, alignment: .center)
             }
         }.frame(width: w, height: 24)
-            .background((on ? ink : Ink.track).rgba)
+            .background(backdrop ? (on ? ink : Ink.track).rgba : .clear)
             .chamfer(4, border: panel.focusedID == id ? Ink.focus.rgba : ink.rgba,
                      borderWidth: panel.focusedID == id ? 2 : role == .button ? boundary : 0)
             .focusable(id: id, action: action, onAdjust: adjust)
@@ -365,12 +419,15 @@ struct SwiftalProcessModuleView: SwiftalView {
                 line(L10n.text("tree.total"), 52, detail)
             }
             rows.map { item in
-                treeRow(item, projection, leaders: leaders, relative: relative, selected: item.id == value.selected)
+                let row = treeRow(item, projection, leaders: leaders, relative: relative, selected: item.id == value.selected)
+                return item.parent != nil && item.parent == panel.transitions.traceRevealParent
+                    ? revealed(row, progress: panel.transitions.traceReveal, slide: 0) : row
             }
             if let item = rows.first(where: { $0.id == value.selected }), item.pids.count == 1,
                let pid = item.pids.first, let node = tree.nodes[pid] {
-                inspector(ProcessOrigin(tree: tree, node: node), scale: projection.scale,
-                          fault: ProcessTreeRows.fault(node, leaders: leaders, strain: projection.scale.strain))
+                revealed(inspector(ProcessOrigin(tree: tree, node: node), scale: projection.scale,
+                                   fault: ProcessTreeRows.fault(node, leaders: leaders, strain: projection.scale.strain)),
+                         progress: panel.transitions.traceReveal, slide: 6)
             }
         })
     }
@@ -502,6 +559,8 @@ struct SwiftalProcessModuleView: SwiftalView {
         let results = OrphanDangerCard.partition(rows: report.processes, results: Array(screen.terminations.prefix(3)))
         let color: Ink = danger ? .danger : .green
         let label = danger ? L10n.text("orphan.count", report.matched) : L10n.text("termination.result")
+        let options = panel.theme.options
+        let accent = danger && !options.reduceMotion && !options.increaseContrast
         return AnySwiftalView(ChamferCard(cut: 12, fill: Ink.surface.rgba, border: color.rgba, borderWidth: boundary) {
             VStack(alignment: .leading, spacing: 6) {
                 if danger {
@@ -524,7 +583,18 @@ struct SwiftalProcessModuleView: SwiftalView {
                 results.unmatched.map { result in outcome(result) }
                 message(OrphanCoverage.text(report), OrphanCoverage.tone(report)?.ink ?? detail, id: "orphan.status")
             }.padding(Float(S.cardInset))
-        }.accessibility(identifier: "orphan.card", label: label, role: .group))
+        }
+        .overlay {
+            if accent {
+                // Subtle crimson GPU pulse along the card's leading edge.
+                Canvas { f, out in
+                    out.effect(panel.effect(.pulse, period: Motion.hazard), in: Rect2D(x: f.x, y: f.y + 12, width: 3,
+                                                                                    height: max(1, f.height - 24)),
+                               color: Ink.fury.rgba)
+                }
+            }
+        }
+        .accessibility(identifier: "orphan.card", label: label, role: .group))
     }
 
     private func orphanRow(_ row: OrphanReport.Row, _ report: OrphanReport) -> AnySwiftalView {

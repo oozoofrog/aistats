@@ -411,7 +411,7 @@ extension CyberStrainTests {
             #expect(gauge.help == L10n.withLocale(locale) { strain.helpText })
             #expect(gauge.role == .staticText && gauge.scrollGroup == 1)
             #expect(scene.textRuns.contains { $0.text == "OVR" })
-            #expect(scene.primitives.contains { $0.effect?.kind == .sparks && $0.frame.midX == gauge.frame.midX })
+            #expect(scene.primitives.contains { $0.effect?.kind == .ember && $0.frame.midX == gauge.frame.midX })
             let memory = try #require(scene.accessibilityNodes.first { $0.identifier == "metric.memory" })
             #expect(strain.causes(for: .memory).allSatisfy { memory.label?.contains($0.text) == true })
         }

@@ -42,6 +42,8 @@ struct SwiftalMacAnatomySection: SwiftalView {
         }
     }
 
+    /// One Canvas draws both chamfer buttons and the active pill gliding left ↔ right with a cyan ↔ magenta
+    /// lerp synced to `implantBlend`. Transparent hit targets keep both radio buttons focusable and accessible.
     private var modeBar: some SwiftalView {
         let count = data.screen.externalDevices?.linkedCount ?? 0
         let blend = SwiftalSharedComponents.clamp01(state.implantBlend)
@@ -52,36 +54,52 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let impTitle = L10n.text("anatomy.implants", count)
         let intFocus = state.focusedID == PanelFocus.anatomyMode(.internal).id
         let impFocus = state.focusedID == PanelFocus.anatomyMode(.implants).id
-        return HStack(spacing: 6) {
-            modeButton(id: PanelFocus.anatomyMode(.internal).id, title: intTitle,
-                       width: half, active: intActive, focused: intFocus, ink: .cyan) {
-                actions.onSelectAnatomyMode(.internal)
-            }
-            modeButton(id: PanelFocus.anatomyMode(.implants).id, title: impTitle,
-                       width: half, active: impActive, focused: impFocus, ink: .magenta) {
-                actions.onSelectAnatomyMode(.implants)
+        let boundary = Float(state.theme.boundary)
+        let contrast = options.increaseContrast
+        return ZStack(alignment: .topLeading) {
+            Canvas { f, out in
+                let left = Rect2D(x: f.x, y: f.y, width: half, height: 24)
+                let right = Rect2D(x: f.x + half + 6, y: f.y, width: half, height: 24)
+                for (rect, ink) in [(left, Ink.cyan), (right, Ink.magenta)] {
+                    out.chamferRect(rect, cut: 5, fill: Ink.surface.rgba,
+                                    border: ink.rgba.opacity(contrast ? 1 : 0.45), borderWidth: boundary)
+                }
+                let pill = SwiftalSharedComponents.lerpRect(left, right, blend)
+                let pillInk = SwiftalSharedComponents.lerpColor(Ink.cyan.rgba, Ink.magenta.rgba, blend)
+                out.chamferRect(pill, cut: 5, fill: pillInk, border: pillInk, borderWidth: 1.5)
+                let titles = [(left, intTitle, Ink.cyan, intActive, 1 - blend), (right, impTitle, Ink.magenta, impActive, blend)]
+                for (rect, title, ink, active, cover) in titles {
+                    let color = SwiftalSharedComponents.lerpColor(ink.rgba, Ink.ground.rgba,
+                                                                  SwiftalSharedComponents.smoothstep(0.35, 0.65, cover))
+                    out.fitted((active ? "▸ " : "") + title,
+                               Rect2D(x: rect.x + 6, y: rect.y + 4, width: max(12, rect.width - 12), height: 16),
+                               FontSpec(family: "Orbitron-Bold", size: 9.5, tracking: 0.4), color, alignment: .center)
+                }
+                for (rect, focused) in [(left, intFocus), (right, impFocus)] where focused {
+                    out.chamferRect(rect, cut: 5, fill: .clear, border: Ink.focus.rgba, borderWidth: 1.5)
+                }
+            }.frame(width: width, height: 24)
+            HStack(spacing: 6) {
+                modeHitTarget(id: PanelFocus.anatomyMode(.internal).id, title: intTitle, width: half, active: intActive) {
+                    actions.onSelectAnatomyMode(.internal)
+                }
+                modeHitTarget(id: PanelFocus.anatomyMode(.implants).id, title: impTitle, width: half, active: impActive) {
+                    actions.onSelectAnatomyMode(.implants)
+                }
             }
         }
         .frame(width: width, height: 24)
     }
 
-    private func modeButton(id: String, title: String, width w: Float, active: Bool,
-                            focused: Bool, ink: Ink, action: @escaping @Sendable () -> Void) -> some SwiftalView {
-        Canvas { f, out in
-            let fill = active ? ink.rgba : Ink.surface.rgba
-            let border = (focused ? Ink.focus : ink).rgba.opacity(active || options.increaseContrast ? 1 : 0.45)
-            out.chamferRect(f, cut: 5, fill: fill, border: border, borderWidth: active || focused ? 1.5 : Float(state.theme.boundary))
-            out.fitted((active ? "▸ " : "") + title,
-                       Rect2D(x: f.x + 6, y: f.y + 4, width: max(12, f.width - 12), height: 16),
-                       FontSpec(family: "Orbitron-Bold", size: 9.5, tracking: 0.4),
-                       (active ? Ink.ground : ink).rgba, alignment: .center)
-        }
-        .frame(width: w, height: 24)
-        .onTap(action)
-        .focusable(id: id, action: action)
-        .cursor(.pointingHand)
-        .accessibility(identifier: id, label: title, help: L10n.text("anatomy.modeHelp"),
-                       role: .radioButton, isSelected: active)
+    private func modeHitTarget(id: String, title: String, width w: Float, active: Bool,
+                               action: @escaping @Sendable () -> Void) -> some SwiftalView {
+        Canvas { _, _ in }
+            .frame(width: w, height: 24)
+            .onTap(action)
+            .focusable(id: id, action: action)
+            .cursor(.pointingHand)
+            .accessibility(identifier: id, label: title, help: L10n.text("anatomy.modeHelp"),
+                           role: .radioButton, isSelected: active)
     }
 
     private func implantSummary(for metric: MetricID) -> ImplantSlotSummary {
@@ -98,7 +116,9 @@ struct SwiftalMacAnatomySection: SwiftalView {
         return Canvas { f, out in
             guard !state.hideSharedElements else { return }
             SwiftalStrainGauge.drawExpanded(&out, frame: f, strain: strain, theme: state.theme,
-                                            options: options, animated: state.animated, pinnedPhase: state.pinnedPhase)
+                                            options: options, animated: state.animated, pinnedPhase: state.pinnedPhase,
+                                            level: state.transitions.smoothedStrain,
+                                            tagScramble: state.transitions.tierScramble)
         }
         .accessibility(identifier: "strain.gauge", label: strain.accessibilityLabel, help: strain.helpText, role: .staticText)
     }
@@ -137,13 +157,26 @@ struct SwiftalMacAnatomySection: SwiftalView {
                 .filter { !$0.isEmpty }.joined(separator: ", ")
             help = causes.joined(separator: "\n")
         }
+        let transitions = state.transitions
+        let pulse = SwiftalSharedComponents.clamp01(transitions.selectionPulse)
+        let wasActive = implantsActive ? transitions.previousImplant == implant.slot : transitions.previousMetric == id
+        let fill = transitions.smoothedFractions[id]
         return Canvas { f, out in
             guard !state.hideSharedElements else { return }
             SwiftalImplantCell.drawBlended(&out, frame: f, id: id, metric: metric, label: label,
                                            fault: fault, metricActive: metricActive,
                                            implant: implant, implantActive: implantActive,
                                            focused: focused, theme: state.theme, options: options,
-                                           detail: detail, blend: state.implantBlend)
+                                           detail: detail, blend: state.implantBlend, fill: fill)
+            guard pulse < 1 else { return }
+            // Border / glow crossfade: the new slot blooms in, the previous one keeps a fading 2 pt rim.
+            let ink = implantsActive ? (implant.connected ? implant.slot.ink : .muted).rgba : id.ink(metric, fault).rgba
+            if active {
+                out.chamferRect(f, cut: Float(S.smallChamfer), fill: .clear, border: ink.opacity(1 - pulse),
+                                borderWidth: 2, glow: options.gutterEffects ? 6 * (1 - pulse) : 0)
+            } else if wasActive {
+                out.chamferRect(f, cut: Float(S.smallChamfer), fill: .clear, border: ink.opacity(1 - pulse), borderWidth: 2)
+            }
         }
         .onTap {
             if implantsActive {
@@ -172,7 +205,10 @@ struct SwiftalMacAnatomySection: SwiftalView {
                                         fanRotors: rotors, proceduralSparks: state.animated,
                                         implantBlend: state.implantBlend,
                                         selectedImplant: state.implantBlend >= 0.5 ? state.selectedImplant : nil,
-                                        externalDevices: data.screen.externalDevices)
+                                        externalDevices: data.screen.externalDevices,
+                                        empEpoch: state.animated ? state.transitions.empEpoch : nil,
+                                        strainTier: data.strain.tier, strainScore: data.strain.score,
+                                        selectionPulse: state.animated ? state.transitions.selectionPulse : 1)
         let rawPort = layout.portBarRect.applying(layout.transform(in: size))
         let portBox = Rect2D(x: max(0, Float(rawPort.minX - 2)), y: max(0, Float(rawPort.minY)),
                              width: min(Float(size.width), Float(rawPort.width + 4)),
@@ -228,7 +264,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
             lines.append(L10n.text("implant.devices") + ": " + names + more)
         }
         let ax = ([slotID.tag, slotID.localizedName, status, title] + lines).filter { !$0.isEmpty }.joined(separator: ", ")
-        return ChamferCard(cut: Float(S.cardChamfer), fill: Ink.surface.rgba, border: ink,
+        return ChamferCard(cut: Float(S.cardChamfer), fill: Ink.surface.rgba, border: inspectorBorder(ink),
                            borderWidth: Float(state.theme.boundary), glow: options.gutterEffects ? 2 : 0) {
             VStack(alignment: .leading, spacing: Float(S.rowGap)) {
                 HStack(spacing: 6) {
@@ -250,7 +286,9 @@ struct SwiftalMacAnatomySection: SwiftalView {
                 Swiftal.HeatBar(fraction: Float(MotionMath.clamp(summary.connected ? summary.fillFraction : 0)),
                                 segments: S.slotCount, fill: ink, track: Ink.track.rgba)
                     .frame(width: inner, height: Float(S.slotHeight))
-            }.padding(Float(S.cardInset))
+            }
+            .padding(inspectorInsets)
+            .opacity(inspectorContentAlpha)
         }.accessibility(identifier: "metric.inspector", label: ax, role: .group)
     }
 
@@ -259,7 +297,8 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let context = data.hardwareContext(id)
         let lines = (metric.detail == context || metric.detail.isEmpty ? [] : [metric.detail]) + data.inspectorLines(id)
         let ax = ([label.tag, label.name, context, metric.reading] + lines).filter { !$0.isEmpty }.joined(separator: ", ")
-        return ChamferCard(cut: Float(S.cardChamfer), fill: Ink.surface.rgba, border: Ink.cyan.rgba,
+        let fill = state.transitions.smoothedFractions[id]
+        return ChamferCard(cut: Float(S.cardChamfer), fill: Ink.surface.rgba, border: inspectorBorder(Ink.cyan.rgba),
                            borderWidth: Float(state.theme.boundary), glow: options.gutterEffects ? 2 : 0) {
             VStack(alignment: .leading, spacing: Float(S.rowGap)) {
                 HStack(spacing: 6) {
@@ -276,13 +315,34 @@ struct SwiftalMacAnatomySection: SwiftalView {
                         .frame(width: inner, alignment: .leading)
                 }
                 if let fraction = metric.fraction {
-                    Swiftal.HeatBar(fraction: Float(MotionMath.clamp(fraction)), segments: S.slotCount,
+                    Swiftal.HeatBar(fraction: SwiftalSharedComponents.clamp01(fill ?? Float(MotionMath.clamp(fraction))),
+                                    segments: S.slotCount,
                                     fill: (metric.warning ? Ink.amber : Ink.cyan).rgba, track: Ink.track.rgba)
                         .frame(width: inner, height: Float(S.slotHeight))
                 }
                 if id == .cpu || id == .gpu { chart(id) }
-            }.padding(Float(S.cardInset))
+            }
+            .padding(inspectorInsets)
+            .opacity(inspectorContentAlpha)
         }.accessibility(identifier: "metric.inspector", label: ax, role: .group)
+    }
+
+    // MARK: Shared inspector morph (border color lerp + content fade and +6 pt settle)
+
+    private var inspectorProgress: Float { SwiftalSharedComponents.clamp01(state.transitions.inspectorTransition) }
+
+    private func inspectorBorder(_ target: ColorRGBA) -> ColorRGBA {
+        guard inspectorProgress < 1, let from = state.transitions.inspectorColor else { return target }
+        return SwiftalSharedComponents.lerpColor(from, target, inspectorProgress)
+    }
+
+    private var inspectorContentAlpha: Float { 0.2 + 0.8 * inspectorProgress }
+
+    /// Card height stays constant: the top inset grows by the settle offset and the bottom shrinks by it.
+    private var inspectorInsets: EdgeInsets {
+        let inset = Float(S.cardInset)
+        let settle = 6 * (1 - inspectorProgress)
+        return EdgeInsets(top: inset + settle, leading: inset, bottom: inset - settle, trailing: inset)
     }
 
     private func chart(_ id: MetricID) -> some SwiftalView {
@@ -337,10 +397,17 @@ extension PrimitiveEmitter {
                 p.param1 += origin.y
                 p.param2 += origin.x
                 p.param3 += origin.y
-                if p.motion != .none {
-                    p.motion.pivot.x += origin.x
-                    p.motion.pivot.y += origin.y
-                }
+            }
+            if p.motion != .none {
+                p.motion.pivot.x += origin.x
+                p.motion.pivot.y += origin.y
+            }
+            // GPU effects (`.ember`, `.arc`, `.shockwave`, `.jitterOutline`, `.pulse`) translate with their frame.
+            // Their parameters are frame-center relative (bolt endpoints, ember half extents, ring radius),
+            // so they stay invariant under the origin shift.
+            if p.clipRect != .infinite {
+                p.clipRect.x += origin.x
+                p.clipRect.y += origin.y
             }
             emit(p)
         }

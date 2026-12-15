@@ -316,7 +316,8 @@ struct OverlayHUDTests {
         #expect(hud.sparkPhase != nil)
         let state = SwiftalOverlayState(presentation: hud, theme: Theme(), unlocked: false)
         let engine = SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport)
-        #expect(engine.buildSceneSync().primitives.contains { $0.effect?.kind == .sparks })
+        // Direction 3: the HUD rim sparks take the blazing `.ember` path.
+        #expect(engine.buildSceneSync().primitives.contains { $0.effect?.kind == .ember })
     }
 
     @MainActor @Test func panelIsFloatingNonactivatingAndClickThrough() {
@@ -731,7 +732,7 @@ struct OverlayHUDTests {
         #expect(renderer.context === context)
         #expect(context.resourceSnapshot().usedPrecompiledLibrary)
         let scene = try #require(host.engine.latestScene)
-        #expect(scene.primitives.contains { $0.effect?.kind == .sparks })
+        #expect(scene.primitives.contains { $0.effect?.kind == .ember })
         func pixels(_ time: Double, _ transition: CRTTransition? = nil) throws -> Data {
             let image = try renderer.renderOffscreen(scene: scene, transition: transition, animationClock: time)
             return try #require(image.dataProvider?.data) as Data
@@ -750,7 +751,7 @@ struct OverlayHUDTests {
         var pinned = state
         pinned.sparkPhaseOverride = 0.37
         let fixture = SwiftalEngine(root: SwiftalOverlayHUDView(state: pinned), viewport: pinned.viewport)
-        #expect(!fixture.buildSceneSync().primitives.contains { $0.effect?.kind == .sparks })
+        #expect(!fixture.buildSceneSync().primitives.contains { $0.effect?.kind.isAdditiveVFX == true || $0.effect?.kind == .sparks })
         await host.engine.waitUntilIdle()
         #expect(host.engine.layoutPassCount == passes)
     }
@@ -800,7 +801,7 @@ struct OverlayHUDTests {
         #expect(model.screen.sample?.cpu.usagePercent == 100)
         let scene = try #require(view.engine.latestScene)
         #expect(scene.primitives.contains { $0.motion.isAnimated })
-        #expect(scene.primitives.contains { $0.effect?.kind == .sparks })
+        #expect(scene.primitives.contains { $0.effect?.kind == .ember })
         #expect(host.isMotionRunning && !host.isSparkTimerRunning)
         let passes = view.engine.layoutPassCount
         let revision = model.screen.revision

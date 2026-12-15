@@ -7,7 +7,8 @@ import Swiftal
 /// Using one implementation guarantees zero visual pop at both endpoints of a seamless layout morph.
 enum SwiftalSharedComponents {
     static func clamp01(_ v: Float) -> Float { max(0, min(1, v)) }
-    static func lerp(_ a: Float, _ b: Float, _ t: Float) -> Float { a + (b - a) * t }
+    /// Exact at both endpoints so settled transitions match the static frame bit-for-bit.
+    static func lerp(_ a: Float, _ b: Float, _ t: Float) -> Float { a * (1 - t) + b * t }
     static func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
         let u = clamp01((x - edge0) / max(1e-5, edge1 - edge0))
         return u * u * (3 - 2 * u)
@@ -54,19 +55,38 @@ enum SwiftalStrainGauge {
                    CGPoint(x: x + 0.5, y: y - 6.5), CGPoint(x: x + 2, y: y - 6.5)], gauge.rgba, 1)
     }
 
+    /// `level` is the smoothed lit-segment level `0...7` while the gauge damps toward a new reading;
+    /// `nil` draws the live `litSegments(strain.score)`. The numeric score label always shows the live value.
     static func drawExpanded(_ out: inout PrimitiveEmitter, frame f: Rect2D, strain: SystemStrain,
-                             theme: Theme, options: DisplayOptions, animated: Bool, pinnedPhase: Double?) {
+                             theme: Theme, options: DisplayOptions, animated: Bool, pinnedPhase: Double?,
+                             level: Float? = nil, tagScramble: Float = 1) {
         let ink = strain.tier.ink.rgba
         let overdrive = strain.tier == .cyberpsychosis
         out.chamferRect(f, cut: 5, fill: Ink.surface.rgba, border: ink, borderWidth: Float(theme.boundary),
                         glow: overdrive && options.gutterEffects ? Float(FX.overdriveGlowRadius) : 0)
-        out.label(strain.tier.tag, Rect2D(x: f.x, y: f.y + 5, width: f.width, height: 14),
+        out.label(SwiftalMainPanelView.scrambledTag(strain.tier.tag, progress: tagScramble),
+                  Rect2D(x: f.x, y: f.y + 5, width: f.width, height: 14),
                   FontSpec(size: 8, weight: .bold, monospaced: true), ink)
         let bars = expandedBarRects(in: f)
         let lit = litSegments(strain.score)
+        let smooth = level.map { max(0, min(7, $0)) }
         for i in 0..<7 {
-            let isLit = i < lit
             let color: Ink = i >= 5 ? .danger : i == 4 ? .yellow : .cyan
+            if let smooth {
+                // Damped fill: track, then the lit part rising from the segment's bottom edge.
+                let amount = SwiftalSharedComponents.clamp01(smooth - Float(i))
+                out.roundedRect(bars[i], fill: Ink.track.rgba,
+                                border: i >= 5 ? Ink.danger.rgba : .clear, borderWidth: 1)
+                if amount > 0.001 {
+                    var part = bars[i]
+                    part.y += part.height * (1 - amount)
+                    part.height *= amount
+                    out.roundedRect(part, fill: color.rgba,
+                                    glow: amount > 0.5 && i >= 5 && options.gutterEffects ? 3 * amount : 0)
+                }
+                continue
+            }
+            let isLit = i < lit
             out.roundedRect(bars[i], fill: isLit ? color.rgba : Ink.track.rgba,
                             border: i >= 5 ? Ink.danger.rgba : .clear, borderWidth: 1,
                             glow: isLit && i >= 5 && options.gutterEffects ? 3 : 0)
@@ -151,7 +171,8 @@ enum SwiftalMetricCell {
     static func drawExpanded(_ out: inout PrimitiveEmitter, frame f: Rect2D, id: MetricID,
                              metric: MetricDisplay, label: (tag: String, name: String),
                              fault: ComponentFault, active: Bool, focused: Bool,
-                             theme: Theme, options: DisplayOptions, detail: ColorRGBA, alpha: Float = 1) {
+                             theme: Theme, options: DisplayOptions, detail: ColorRGBA, alpha: Float = 1,
+                             fill fillOverride: Float? = nil) {
         let ink = id.ink(metric, fault).rgba.opacity(alpha)
         let inset: Float = f.width < 90 ? 4 : 7
         let x = f.x + inset, w = f.width - 2 * inset
@@ -159,6 +180,9 @@ enum SwiftalMetricCell {
         out.chamferRect(f, cut: Float(S.smallChamfer), fill: Ink.surface.rgba.opacity(alpha),
                         border: border.opacity(alpha * (active || fault != .none || options.increaseContrast ? 1 : 0.55)),
                         borderWidth: active ? 2 : Float(theme.boundary))
+        if fault == .critical {
+            kiroshiGhost(&out, frame: f, options: options, alpha: alpha)
+        }
         if focused {
             out.chamferRect(Rect2D(x: f.x - 2, y: f.y - 2, width: f.width + 4, height: f.height + 4),
                             cut: 8, fill: .clear, border: Ink.focus.rgba.opacity(alpha), borderWidth: 2)
@@ -177,13 +201,29 @@ enum SwiftalMetricCell {
         out.roundedRect(bar, fill: Ink.track.rgba.opacity(alpha))
         if let fraction = metric.fraction {
             var filled = bar
-            filled.width *= Float(MotionMath.clamp(fraction))
+            filled.width *= SwiftalSharedComponents.clamp01(fillOverride ?? Float(MotionMath.clamp(fraction)))
             if filled.width > 0 { out.roundedRect(filled, fill: ink) }
         } else if metric.available {
             for i in 0..<3 {
                 out.roundedRect(Rect2D(x: x + Float(i * 7), y: bar.y, width: 5, height: 3), fill: ink)
             }
         }
+    }
+
+    static let kiroshiOffset = (dx: Float(2.5), dy: Float(-1.5))
+
+    /// Tier 2 Kiroshi optics ghost: a magenta chamfer bracket offset `+2.5, -1.5 pt` behind an overloaded
+    /// slot. Outline only, so the slot digits are never duplicated or sheared. Off under Increase Contrast,
+    /// where the slot keeps its crisp 2 pt outline instead.
+    static func kiroshiGhost(_ out: inout PrimitiveEmitter, frame f: Rect2D, options: DisplayOptions, alpha: Float = 1) {
+        if options.increaseContrast {
+            out.chamferRect(f, cut: Float(S.smallChamfer), fill: .clear,
+                            border: Ink.danger.rgba.opacity(alpha), borderWidth: 2)
+            return
+        }
+        let ghost = Rect2D(x: f.x + kiroshiOffset.dx, y: f.y + kiroshiOffset.dy, width: f.width, height: f.height)
+        out.chamferRect(ghost, cut: Float(S.smallChamfer), fill: .clear,
+                        border: Ink.magenta.rgba.opacity(0.35 * alpha), borderWidth: 1)
     }
 
     /// Interpolates seamlessly between `drawCompact` (`t = 0`) and `drawExpanded` (`t = 1`).
@@ -389,12 +429,12 @@ enum SwiftalImplantCell {
                             fault: ComponentFault, metricActive: Bool,
                             implant: ImplantSlotSummary, implantActive: Bool,
                             focused: Bool, theme: Theme, options: DisplayOptions,
-                            detail: ColorRGBA, blend: Float) {
+                            detail: ColorRGBA, blend: Float, fill: Float? = nil) {
         let t = SwiftalSharedComponents.clamp01(blend)
         if t <= 0.001 {
             SwiftalMetricCell.drawExpanded(&out, frame: f, id: id, metric: metric, label: label,
                                            fault: fault, active: metricActive, focused: focused,
-                                           theme: theme, options: options, detail: detail)
+                                           theme: theme, options: options, detail: detail, fill: fill)
             return
         }
         if t >= 0.999 {
@@ -414,7 +454,7 @@ enum SwiftalImplantCell {
         if intAlpha > 0.01 {
             SwiftalMetricCell.drawExpanded(&out, frame: f, id: id, metric: metric, label: label,
                                            fault: fault, active: metricActive, focused: false,
-                                           theme: theme, options: options, detail: detail, alpha: intAlpha)
+                                           theme: theme, options: options, detail: detail, alpha: intAlpha, fill: fill)
         }
         if impAlpha > 0.01 {
             drawExpanded(&out, frame: f, summary: implant, active: implantActive, focused: false,

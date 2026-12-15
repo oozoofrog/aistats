@@ -44,6 +44,12 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     var implantBlend: Float = 0
     var selectedImplant: ImplantSlotID? = nil
     var externalDevices: ExternalDeviceReport? = nil
+    /// Direction 3: one-shot EMP shockwave start (`GPUMotionClock`), stamped on escalation edges.
+    var empEpoch: Double? = nil
+    var strainTier: StrainTier = .nominal
+    var strainScore: Int = 0
+    /// Slot selection pulse `0...1`; below 1 a crisp energy dot travels along the selected leader.
+    var selectionPulse: Float = 1
 
     var body: some SwiftalView {
         Canvas { frame, out in
@@ -83,6 +89,131 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         if showLeaders { leaders(&out, size: size, placement: placement) }
         if let phase, !readings.faults.isEmpty, implantBlend < 0.5 {
             faults(&out, phase: phase, size: size, placement: placement, miniature: miniature)
+        }
+        if implantBlend < 0.5 { empShockwave(&out, transform: transform) }
+    }
+
+    // MARK: - Direction 3 cyberpsychosis VFX
+
+    /// Per-die VFX tier: 1 = warning / elevated, 2 = critical / high strain, 3 = cyberpsychosis.
+    func vfxTier(for fault: ComponentFault) -> Int {
+        guard fault != .none else { return 0 }
+        if fault == .critical || strainScore >= SystemStrain.overdriveScore {
+            return strainTier == .cyberpsychosis ? 3 : 2
+        }
+        return 1
+    }
+
+    private var gpuVFX: Bool { proceduralSparks }
+    private var kineticVFX: Bool { proceduralSparks && !options.reduceMotion && !options.increaseContrast }
+
+    private func socRect(_ transform: CGAffineTransform) -> CGRect? {
+        guard let cpu = layout.components[.cpu]?.first, let gpu = layout.components[.gpu]?.first else { return nil }
+        return cpu.union(gpu).applying(transform)
+    }
+
+    private func empShockwave(_ out: inout PrimitiveEmitter, transform: CGAffineTransform) {
+        guard let empEpoch, kineticVFX, let soc = socRect(transform) else { return }
+        let reach = max(soc.width, soc.height) * 1.6
+        let frame = CGRect(x: soc.midX - reach, y: soc.midY - reach, width: reach * 2, height: reach * 2)
+        out.effect(GPUEffectDescriptor(kind: .shockwave, parameters: SIMD4(Float(reach) * 0.95, 2.6, 0, 0),
+                                       speed: 1, startTime: empEpoch, duration: Float(Motion.empShockwave)),
+                   in: Rect2D(frame), color: Ink.cyan.rgba,
+                   secondary: Ink.fury.rgba, glow: 3.5, intensity: 1.25, staticUnderReduceMotion: false)
+    }
+
+    /// Padded perimeter `.ember` around a die. Additive and rendered entirely on the GPU.
+    static func ember(_ out: inout PrimitiveEmitter, die: CGRect, tier: Int, seed: Int,
+                      options: DisplayOptions, miniature: Bool = false, densityScale: Float = 1) {
+        let pad: (CGFloat, CGFloat) = tier >= 2 ? (16, 18) : (12, 14)
+        let k: CGFloat = miniature ? 0.5 : 1
+        let frame = die.insetBy(dx: -pad.0 * k, dy: -pad.1 * k)
+        let params = SIMD4<Float>(Float(die.width / 2), Float(die.height / 2), 0, 0)
+        if options.increaseContrast {
+            out.effect(GPUEffectDescriptor(kind: .ember, parameters: params, speed: tier >= 2 ? 1.85 : 1.4,
+                                           seed: UInt32(truncatingIfNeeded: seed)),
+                       in: Rect2D(frame), color: Ink.text.rgba, secondary: Ink.text.rgba, glow: 0,
+                       intensity: 1, staticUnderReduceMotion: options.reduceMotion)
+            return
+        }
+        let base: Float = tier >= 3 ? 1.45 : tier == 2 ? 1.25 : 1.0
+        let intensity = max(0.55, base * densityScale)
+        out.effect(GPUEffectDescriptor(kind: .ember, parameters: params, speed: tier >= 2 ? 1.85 : 1.4,
+                                       seed: UInt32(truncatingIfNeeded: seed)),
+                   in: Rect2D(frame), color: Ink.amber.rgba, secondary: Ink.fury.rgba,
+                   glow: tier >= 2 ? 2.6 : 2.2, intensity: intensity, staticUnderReduceMotion: options.reduceMotion)
+    }
+
+    /// Forked plasma bolt between two viewport points. `.arc` parameters are relative to the emitter
+    /// frame's center, so translating the frame keeps the bolt attached to its endpoints.
+    static func arc(_ out: inout PrimitiveEmitter, from a: CGPoint, to b: CGPoint, tier: Int, seed: Int,
+                    options: DisplayOptions, densityScale: Float = 1) {
+        guard !options.increaseContrast, hypot(b.x - a.x, b.y - a.y) > 2 else { return }
+        let frame = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+            .insetBy(dx: -8, dy: -8)
+        let c = CGPoint(x: frame.midX, y: frame.midY)
+        let params = SIMD4<Float>(Float(a.x - c.x), Float(a.y - c.y), Float(b.x - c.x), Float(b.y - c.y))
+        let base: Float = tier >= 3 ? 1.55 : 1.3
+        let intensity = max(0.75, base * densityScale)
+        out.effect(GPUEffectDescriptor(kind: .arc, parameters: params, speed: 2.2, seed: UInt32(truncatingIfNeeded: seed)),
+                   in: Rect2D(frame), color: Ink.cyan.rgba, secondary: Ink.fury.rgba,
+                   glow: 2.8, intensity: intensity, staticUnderReduceMotion: options.reduceMotion)
+    }
+
+    private func gpuFaults(_ out: inout PrimitiveEmitter, size: CGSize, placement: CGAffineTransform, miniature: Bool) {
+        let transform = layout.transform(in: size)
+        let board = layout.board(in: size).applying(placement)
+        let activeFaults = readings.faults.values.filter { $0 != .none }.count
+        let emberScale: Float = activeFaults <= 1 ? 1.0 : activeFaults == 2 ? 0.78 : activeFaults == 3 ? 0.60 : 0.45
+        let arcScale: Float = activeFaults <= 1 ? 1.0 : activeFaults == 2 ? 0.85 : activeFaults == 3 ? 0.70 : 0.58
+        var faultedCenters: [MetricID: CGPoint] = [:]
+        for id in MetricID.allCases {
+            guard let fault = readings.faults[id], fault != .none, let bank = layout.components[id] else { continue }
+            let tier = vfxTier(for: fault)
+            for (index, unit) in bank.enumerated() {
+                let die = unit.applying(transform).applying(placement)
+                if index == 0 { faultedCenters[id] = CGPoint(x: die.midX, y: die.midY) }
+                Self.ember(&out, die: die, tier: tier, seed: id.seed * 16 + index, options: options,
+                           miniature: miniature, densityScale: emberScale)
+                if options.increaseContrast {
+                    // Crisp 2 pt outline instead of glow, jitter or bloom.
+                    out.roundedRect(Rect2D(die.insetBy(dx: -2, dy: -2)), fill: .clear, cornerRadius: 1,
+                                    border: (fault == .critical ? Ink.danger : Ink.text).rgba, borderWidth: 2)
+                    continue
+                }
+                guard tier >= 2, !miniature else { continue }
+                if kineticVFX {
+                    out.effect(GPUEffectDescriptor(kind: .jitterOutline, parameters: SIMD4(0, 0.8, 0, 0), speed: 1,
+                                                   seed: UInt32(truncatingIfNeeded: id.seed * 16 + index)),
+                               in: Rect2D(die.insetBy(dx: -2, dy: -2)), color: Ink.cyan.rgba.opacity(0.6),
+                               cornerRadius: 1, secondary: Ink.danger.rgba.opacity(0.6), glow: 0, intensity: 1,
+                               staticUnderReduceMotion: false)
+                }
+                guard index == 0 else { continue }
+                // Bolt 1: die edge toward its slot rim along the leader.
+                let leader = layout.leader(id, in: size).map { $0.applying(placement) }
+                if let anchor = leader.last, let rim = leader.first {
+                    let reach = CGPoint(x: anchor.x + (rim.x - anchor.x) * 0.55, y: anchor.y + (rim.y - anchor.y) * 0.55)
+                    Self.arc(&out, from: anchor, to: reach, tier: tier, seed: id.seed * 31 + 1, options: options, densityScale: arcScale)
+                }
+                // Bolt 2: die edge toward the nearest outer chassis wall.
+                let center = CGPoint(x: die.midX, y: die.midY)
+                let walls = [(CGPoint(x: board.minX, y: center.y), center.x - board.minX),
+                             (CGPoint(x: board.maxX, y: center.y), board.maxX - center.x),
+                             (CGPoint(x: center.x, y: board.minY), center.y - board.minY),
+                             (CGPoint(x: center.x, y: board.maxY), board.maxY - center.y)]
+                if let wall = walls.min(by: { $0.1 < $1.1 })?.0 {
+                    let edge = CGPoint(x: min(die.maxX, max(die.minX, wall.x)), y: min(die.maxY, max(die.minY, wall.y)))
+                    Self.arc(&out, from: edge, to: wall, tier: tier, seed: id.seed * 31 + 2, options: options, densityScale: arcScale)
+                }
+            }
+        }
+        // Tier 3: bridge bolts between faulted neighbours.
+        guard strainTier == .cyberpsychosis, !miniature, !options.increaseContrast else { return }
+        for (a, b) in [(MetricID.cpu, MetricID.gpu), (.memory, .disk)] {
+            if let p = faultedCenters[a], let q = faultedCenters[b] {
+                Self.arc(&out, from: p, to: q, tier: 3, seed: a.seed * 97 + b.seed, options: options, densityScale: arcScale)
+            }
         }
     }
 
@@ -144,6 +275,13 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                                 border: heatRGB.rgba.opacity(Float(0.24 + heat * 0.56)),
                                 borderWidth: (0.7 + Float(heat) * 0.8) * scale,
                                 glow: haloGlow)
+            }
+            let stressed = !readings.faults.isEmpty || strainScore >= SystemStrain.elevatedScore
+            if kineticVFX && heat > 0.25 && stressed {
+                let inset = -5 * CGFloat(scale)
+                out.effect(GPUEffectDescriptor(kind: .pulse, speed: Float(1 / Motion.thermalBreath)),
+                           in: Rect2D(socRect.insetBy(dx: inset, dy: inset)),
+                           color: heatRGB.rgba.opacity(Float(0.10 + heat * 0.18)), cornerRadius: 3 * scale)
             }
             if !miniature {
                 let socBorder = options.increaseContrast
@@ -292,11 +430,43 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                 out.circle(Rect2D(end.x - 2.5, end.y - 2.5, 5, 5), fill: Ink.ground.rgba)
                 out.circle(Rect2D(end.x - 1.5, end.y - 1.5, 3, 3), fill: ink)
             }
+            if isSelected, selectionPulse < 1, let dot = Self.point(along: mapped, at: CGFloat(max(0, selectionPulse))) {
+                // Crisp energy pulse from the slot card toward the die; fades as it lands.
+                let alpha = 1 - 0.6 * max(0, selectionPulse)
+                out.circle(Rect2D(dot.x - 2.2, dot.y - 2.2, 4.4, 4.4), fill: Ink.text.rgba.opacity(alpha))
+                if options.gutterEffects {
+                    out.roundedRect(Rect2D(dot.x - 3, dot.y - 3, 6, 6), fill: ink.opacity(0.35 * alpha),
+                                    cornerRadius: 3, glow: 4 * alpha)
+                }
+            }
         }
+    }
+
+    /// Point at arc-length fraction `t` along a polyline.
+    static func point(along points: [CGPoint], at t: CGFloat) -> CGPoint? {
+        guard let first = points.first else { return nil }
+        let lengths = zip(points, points.dropFirst()).map { hypot($1.x - $0.x, $1.y - $0.y) }
+        let total = lengths.reduce(0, +)
+        guard total > 0 else { return first }
+        var remaining = min(1, max(0, t)) * total
+        for ((a, b), length) in zip(zip(points, points.dropFirst()), lengths) {
+            if remaining <= length, length > 0 {
+                let u = remaining / length
+                return CGPoint(x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u)
+            }
+            remaining -= length
+        }
+        return points.last
     }
 
     private func faults(_ out: inout PrimitiveEmitter, phase: Double, size: CGSize,
                         placement: CGAffineTransform, miniature: Bool) {
+        if gpuVFX {
+            gpuFaults(&out, size: size, placement: placement, miniature: miniature)
+            criticalNodes(&out, phase: phase, size: size, placement: placement, miniature: miniature)
+            return
+        }
+        // Pinned snapshots and the static fallback keep the deterministic CPU arcs.
         let transform = layout.transform(in: size)
         for id in MetricID.allCases {
             guard let fault = readings.faults[id], let bank = layout.components[id] else { continue }
@@ -311,8 +481,16 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                     }
                 }
                 Self.sparks(&out, rect, fault, phase, id.seed * 16 + index, placement, options: options,
-                            procedural: proceduralSparks)
+                            procedural: false)
             }
+        }
+        criticalNodes(&out, phase: phase, size: size, placement: placement, miniature: miniature)
+    }
+
+    private func criticalNodes(_ out: inout PrimitiveEmitter, phase: Double, size: CGSize,
+                               placement: CGAffineTransform, miniature: Bool) {
+        for id in MetricID.allCases {
+            guard let fault = readings.faults[id] else { continue }
             if !miniature, fault == .critical, let node = SparkGeometry.kink(layout.leader(id, in: size))?.node {
                 let placedNode = node.applying(placement)
                 for ray in SparkGeometry.node(at: node, phase: phase, seed: id.seed) {
@@ -425,10 +603,25 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                        _ phase: Double, _ seed: Int, _ transform: CGAffineTransform, options: DisplayOptions,
                        procedural: Bool = false) {
         if procedural && !options.reduceMotion {
-            let ink: Ink = options.increaseContrast ? .text : fault == .warning ? .amber : .danger
-            let bounds = rect.applying(transform).insetBy(dx: -3, dy: -4)
-            out.effect(GPUEffectDescriptor(kind: .sparks, speed: Float(1 / Motion.spark), seed: UInt32(seed)),
-                       in: Rect2D(bounds), color: ink.rgba)
+            // Blazing Direction 3 path: perimeter embers, plus a forked bolt across critical zones.
+            let zone = rect.applying(transform)
+            let tier = fault == .critical ? 2 : 1
+            let params = SIMD4<Float>(Float(zone.width / 2), Float(zone.height / 2), 0, 0)
+            let frame = Rect2D(zone.insetBy(dx: -3, dy: -4))
+            if options.increaseContrast {
+                out.effect(GPUEffectDescriptor(kind: .ember, parameters: params, speed: 1.4, seed: UInt32(seed)),
+                           in: frame, color: Ink.text.rgba, secondary: Ink.text.rgba, glow: 0, intensity: 1,
+                           staticUnderReduceMotion: false)
+                return
+            }
+            out.effect(GPUEffectDescriptor(kind: .ember, parameters: params, speed: tier == 2 ? 1.85 : 1.4,
+                                           seed: UInt32(seed)),
+                       in: frame, color: Ink.amber.rgba, secondary: Ink.fury.rgba,
+                       glow: tier == 2 ? 4.0 : 3.0, intensity: tier == 2 ? 1.5 : 1.1, staticUnderReduceMotion: false)
+            if tier == 2 && zone.width > 8 {
+                arc(&out, from: CGPoint(x: zone.minX + 1, y: zone.midY), to: CGPoint(x: zone.maxX - 1, y: zone.midY),
+                    tier: 2, seed: seed &+ 5, options: options)
+            }
             return
         }
         let bolt = SparkGeometry(rect: rect, fault: fault, phase: phase, seed: seed)
