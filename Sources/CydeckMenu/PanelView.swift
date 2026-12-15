@@ -11,6 +11,8 @@ enum PanelFocus: Hashable {
     /// One SCAN row of the process module, by pid and Start Token ("" when the sampler had none).
     case process(Int32, String)
     case metric(MetricID)
+    case anatomyMode(AnatomyMode)
+    case implant(ImplantSlotID)
     case menuBarToggle
     case starGitHub
     case quit
@@ -42,10 +44,15 @@ struct FocusRequest: Equatable {
 @Observable final class PanelSelection {
     var showMenuBarOptions: Bool
     var metric: MetricID
+    var anatomyMode: AnatomyMode
+    var selectedImplant: ImplantSlotID
 
-    init(showMenuBarOptions: Bool = false, metric: MetricID = .cpu) {
+    init(showMenuBarOptions: Bool = false, metric: MetricID = .cpu,
+         anatomyMode: AnatomyMode = .internal, selectedImplant: ImplantSlotID = .dock) {
         self.showMenuBarOptions = showMenuBarOptions
         self.metric = metric
+        self.anatomyMode = anatomyMode
+        self.selectedImplant = selectedImplant
     }
 }
 
@@ -80,6 +87,7 @@ enum PanelView {
             default: return L10n.text("calls.wait")
             }
         case "get_environment": return L10n.text("calls.environment")
+        case "get_external_devices": return L10n.text("calls.externalDevices")
         default: return call.tool
         }
     }

@@ -18,7 +18,7 @@ struct MorphTargets: Equatable, Sendable {
         let contentWidth = max(120, size.width - 2 * inset)
         let fallbackHeader = Rect2D(x: inset, y: inset, width: contentWidth, height: 66)
         let columns = MacAnatomyLayout.columns(for: CGFloat(contentWidth))
-        let stageTop = inset + 66 + Float(S.sectionGap) + Float(S.xs)
+        let stageTop = inset + 66 + Float(S.sectionGap) + Float(S.xs) + 24 + Float(S.rowGap)
         let stageH = Float(MacAnatomyLayout.stageHeight)
         let fallbackGauge = Rect2D(x: inset, y: stageTop, width: Float(columns.gauge), height: stageH)
 
@@ -37,6 +37,11 @@ struct MorphTargets: Equatable, Sendable {
                     let raw = String(ident.dropFirst("metric.".count))
                     if let id = MetricID(rawValue: raw) {
                         metrics[id] = node.frame
+                    }
+                } else if ident.hasPrefix("implant.") {
+                    let raw = String(ident.dropFirst("implant.".count))
+                    if let slot = ImplantSlotID(rawValue: raw) {
+                        metrics[slot.pairedMetric] = node.frame
                     }
                 }
             }
@@ -189,6 +194,8 @@ struct SwiftalMorphState: Sendable {
     var targets: MorphTargets
     var fanRotors: [GPURotor]
     var selectedMetric: MetricID = .cpu
+    var selectedImplant: ImplantSlotID = .dock
+    var implantBlend: Float = 0
     /// `0.0` = compact Overlay HUD layout, `1.0` = expanded Main Panel layout.
     var progress: Float = 0
 
@@ -274,12 +281,16 @@ struct SwiftalMorphView: SwiftalView {
         let layout = MacAnatomyLayout(state.panel.screen.hardware.formFactor)
         let readings = CutawayReadings(state.panel.screen, strain: state.panel.strain,
                                        options: state.theme.options, metrics: state.panel.metrics)
+        let effectiveImplantBlend = state.implantBlend * SwiftalSharedComponents.smoothstep(0.25, 0.95, t)
         let scene = SwiftalMacSchematic(layout: layout, readings: readings,
                                         selection: t > 0.55 ? state.selectedMetric : nil,
                                         options: state.theme.options,
                                         phase: state.theme.options.reduceMotion ? SparkGeometry.restingPhase : state.hud.sparkPhase,
                                         fanRotors: state.fanRotors,
-                                        proceduralSparks: !state.theme.options.reduceMotion)
+                                        proceduralSparks: !state.theme.options.reduceMotion,
+                                        implantBlend: effectiveImplantBlend,
+                                        selectedImplant: effectiveImplantBlend >= 0.5 ? state.selectedImplant : nil,
+                                        externalDevices: state.panel.screen.externalDevices)
         scene.draw(&out, in: CGRect(x: CGFloat(rect.x), y: CGFloat(rect.y),
                                     width: CGFloat(rect.width), height: CGFloat(rect.height)),
                    scale: scale, showLeaders: t > 0.72, miniatureFillAlpha: 1 - t)
@@ -294,6 +305,7 @@ struct SwiftalMorphView: SwiftalView {
         )
         let xray = state.hud.style == .xray
         let nonSharedAlpha = SwiftalSharedComponents.smoothstep(0.35, 0.90, t)
+        let effectiveImplantBlend = state.implantBlend * SwiftalSharedComponents.smoothstep(0.30, 0.96, t)
 
         for id in MetricID.allCases {
             guard let target = state.targets.metricRects[id],
@@ -301,23 +313,44 @@ struct SwiftalMorphView: SwiftalView {
             let fault = state.panel.slotFault(id)
             let active = id == state.selectedMetric
             let label = state.panel.label(id)
+            let implantID = ImplantSlotID.forMetric(id)
+            let implant = state.panel.screen.externalDevices?.slot(implantID) ?? .vacant(implantID)
+            let implantActive = implantID == state.selectedImplant
 
             if let slot = hudGeo.metricSlots[id], let hudCell = cellByID[id] {
-                SwiftalMetricCell.drawInterpolated(&out,
-                                                   compactLeft: slot.left, compactCenterY: slot.centerY, compactWidth: slot.width,
-                                                   xray: xray, cellCount: state.hud.cells.count, showUpload: state.hud.showUpload,
-                                                   hudCell: hudCell, expandedFrame: target, id: id, metric: display,
-                                                   label: label, fault: fault, active: active,
-                                                   theme: state.theme, options: options, detail: detail, t: t)
+                if effectiveImplantBlend > 0.01 && t > 0.65 {
+                    let startRect = Rect2D(slot.left, slot.centerY - 18, slot.width, 38)
+                    let rect = SwiftalSharedComponents.lerpRect(startRect, target, t)
+                    SwiftalImplantCell.drawBlended(&out, frame: rect, id: id, metric: display, label: label,
+                                                   fault: fault, metricActive: active,
+                                                   implant: implant, implantActive: implantActive,
+                                                   focused: false, theme: state.theme, options: options,
+                                                   detail: detail, blend: effectiveImplantBlend)
+                } else {
+                    SwiftalMetricCell.drawInterpolated(&out,
+                                                       compactLeft: slot.left, compactCenterY: slot.centerY, compactWidth: slot.width,
+                                                       xray: xray, cellCount: state.hud.cells.count, showUpload: state.hud.showUpload,
+                                                       hudCell: hudCell, expandedFrame: target, id: id, metric: display,
+                                                       label: label, fault: fault, active: active,
+                                                       theme: state.theme, options: options, detail: detail, t: t)
+                }
             } else if nonSharedAlpha > 0.01 {
                 let grow = SwiftalSharedComponents.lerp(0.88, 1.0, nonSharedAlpha)
                 let w = target.width * grow, h = target.height * grow
                 let rect = Rect2D(x: target.x + (target.width - w) * 0.5,
                                   y: target.y + (target.height - h) * 0.5,
                                   width: w, height: h)
-                SwiftalMetricCell.drawExpanded(&out, frame: rect, id: id, metric: display, label: label,
-                                               fault: fault, active: active, focused: false,
-                                               theme: state.theme, options: options, detail: detail, alpha: nonSharedAlpha)
+                if effectiveImplantBlend > 0.01 {
+                    SwiftalImplantCell.drawBlended(&out, frame: rect, id: id, metric: display, label: label,
+                                                   fault: fault, metricActive: active,
+                                                   implant: implant, implantActive: implantActive,
+                                                   focused: false, theme: state.theme, options: options,
+                                                   detail: detail, blend: effectiveImplantBlend)
+                } else {
+                    SwiftalMetricCell.drawExpanded(&out, frame: rect, id: id, metric: display, label: label,
+                                                   fault: fault, active: active, focused: false,
+                                                   theme: state.theme, options: options, detail: detail, alpha: nonSharedAlpha)
+                }
             }
         }
     }

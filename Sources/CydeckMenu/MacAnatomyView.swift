@@ -1,6 +1,11 @@
 import CydeckCore
 import Foundation
 
+enum AnatomyMode: String, Equatable, Sendable, CaseIterable {
+    case `internal`
+    case implants
+}
+
 /// Dimensions are percentages of the chassis, independent of the panel's scale.
 /// The first package in a bank carries the callout.
 struct MacAnatomyLayout: Equatable {
@@ -15,10 +20,10 @@ struct MacAnatomyLayout: Equatable {
 
     static let gaugeGap: CGFloat = 4
 
-    /// Gauge and slot column widths for a stage width: 26 pt gauge at the 380 pt panel, 22 pt at 320 pt.
+    /// Gauge and slot column widths for a stage width: 26 pt gauge at 380–440 pt, 22 pt at 320 pt.
     static func columns(for width: CGFloat) -> (gauge: CGFloat, column: CGFloat) {
         let gauge: CGFloat = width < 320 ? 22 : 26
-        return (gauge, min(100, ((width - gauge - gaugeGap) * 0.30).rounded()))
+        return (gauge, min(124, ((width - gauge - gaugeGap) * 0.30).rounded()))
     }
 
     /// The chassis rect inside the schematic canvas.
@@ -50,6 +55,37 @@ struct MacAnatomyLayout: Equatable {
         // Land above the storage bank so the MEM and SSD traces stay separate.
         let y = id == .memory ? rect.minY + rect.height * 0.16 : rect.midY
         return CGPoint(x: id.onLeft ? rect.minX : rect.maxX, y: y)
+    }
+
+    /// Normalized bottom I/O port bar rect along the chassis rear bezel (clear of all internal dies).
+    var portBarRect: CGRect {
+        CGRect(x: 0.14, y: 0.97, width: 0.72, height: 0.09)
+    }
+
+    /// Normalized chassis anchor for one of the 6 Concept B external implant slots.
+    func implantAnchor(_ slot: ImplantSlotID) -> CGPoint {
+        let bar = portBarRect
+        let onLeft = ImplantSlotID.left.contains(slot)
+        let row = CGFloat(ImplantSlotID.left.firstIndex(of: slot) ?? ImplantSlotID.right.firstIndex(of: slot) ?? 0)
+        let x: CGFloat = onLeft ? bar.minX + 0.04 : bar.maxX - 0.04
+        let y = bar.minY + bar.height * (0.28 + row * 0.22)
+        return CGPoint(x: x, y: y)
+    }
+
+    /// Callout trace smoothly interpolated between internal die anchor (`blend = 0`) and I/O port anchor (`blend = 1`).
+    func blendedLeader(metric id: MetricID, implant: ImplantSlotID, in size: CGSize, blend: Float) -> [CGPoint] {
+        let row = CGFloat((MetricID.left.firstIndex(of: id) ?? MetricID.right.firstIndex(of: id)) ?? 0)
+        let h = Self.slotHeight
+        let start = CGPoint(x: id.onLeft ? 0 : size.width, y: h / 2 + row * (h + Self.gap))
+        let t = CGFloat(max(0, min(1, blend)))
+        let a = anchor(id)
+        let b = implantAnchor(implant)
+        let normEnd = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+        let end = normEnd.applying(transform(in: size))
+        let sign: CGFloat = id.onLeft ? 1 : -1
+        let length = min(abs(end.y - start.y), max(0, abs(end.x - start.x) - 8), 23)
+        let elbow = CGPoint(x: start.x + 5 * sign, y: end.y + (start.y > end.y ? length : -length))
+        return [start, CGPoint(x: elbow.x, y: start.y), elbow, CGPoint(x: elbow.x + sign * length, y: end.y), end]
     }
 
     init(_ factor: MacFormFactor) {

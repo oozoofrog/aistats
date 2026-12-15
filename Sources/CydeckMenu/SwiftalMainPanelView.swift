@@ -33,6 +33,9 @@ struct SwiftalPanelState: Equatable, Sendable {
     var theme = Theme()
     var size: CGSize
     var selectedMetric: MetricID = .cpu
+    var anatomyMode: AnatomyMode = .internal
+    var selectedImplant: ImplantSlotID = .dock
+    var implantBlend: Float = 0
     var resultEpochs: [AgentTarget: Double] = [:]
     var fanRotors: [GPURotor] = []
     var showMenuBarOptions = false
@@ -70,7 +73,9 @@ struct SwiftalPanelState: Equatable, Sendable {
             && a.screen.overlayUnlocked == b.screen.overlayUnlocked && a.screen.soundEnabled == b.screen.soundEnabled
             && a.screen.crtEffectEnabled == b.screen.crtEffectEnabled && a.metrics == b.metrics
             && lhs.theme == rhs.theme && lhs.size == rhs.size
-            && lhs.selectedMetric == rhs.selectedMetric && lhs.fanRotors == rhs.fanRotors
+            && lhs.selectedMetric == rhs.selectedMetric && lhs.anatomyMode == rhs.anatomyMode
+            && lhs.selectedImplant == rhs.selectedImplant && lhs.implantBlend == rhs.implantBlend
+            && lhs.fanRotors == rhs.fanRotors
             && lhs.showMenuBarOptions == rhs.showMenuBarOptions && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
             && lhs.standalone == rhs.standalone && lhs.bezelless == rhs.bezelless
@@ -80,6 +85,7 @@ struct SwiftalPanelState: Equatable, Sendable {
             && a.screen.tree?.observedAt == b.screen.tree?.observedAt
             && a.screen.orphans?.observedAt == b.screen.orphans?.observedAt
             && a.screen.orphans?.processes == b.screen.orphans?.processes
+            && a.screen.externalDevices == b.screen.externalDevices
             && a.strain == b.strain && lhs.readings == rhs.readings
             && a.hardwareContext(lhs.selectedMetric) == b.hardwareContext(rhs.selectedMetric)
             && a.inspectorLines(lhs.selectedMetric) == b.inspectorLines(rhs.selectedMetric)
@@ -93,6 +99,8 @@ struct SwiftalPanelState: Equatable, Sendable {
 
 struct SwiftalPanelActions: Sendable {
     var onSelectMetric: @Sendable (MetricID) -> Void = { _ in }
+    var onSelectAnatomyMode: @Sendable (AnatomyMode) -> Void = { _ in }
+    var onSelectImplant: @Sendable (ImplantSlotID) -> Void = { _ in }
     var perform: @Sendable (AppModel.Action, AgentTarget) -> Void = { _, _ in }
     var confirm: @Sendable (AgentTarget) -> Void = { _ in }
     var refreshRegistrations: @Sendable () -> Void = {}

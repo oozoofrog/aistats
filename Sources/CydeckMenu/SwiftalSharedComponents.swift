@@ -280,3 +280,199 @@ enum SwiftalMetricCell {
         }
     }
 }
+
+// MARK: - Concept B Ripperdoc Bay Shared Implant Primitives & Responsive Stage Layout
+
+extension ImplantSlotID {
+    var ink: Theme.Ink {
+        switch self {
+        case .dock: return .magenta
+        case .optics: return .cyan
+        case .audio: return .blue
+        case .storage: return .yellow
+        case .link, .uplink: return .green
+        }
+    }
+
+    var tag: String {
+        switch self {
+        case .dock: return "TB5 DOCK"
+        case .optics: return "OPTICS"
+        case .audio: return "AUDIO"
+        case .storage: return "STORAGE"
+        case .link: return "LINK"
+        case .uplink: return "UPLINK"
+        }
+    }
+
+    var localizedName: String {
+        L10n.text("implant." + rawValue)
+    }
+
+    /// Paired internal metric occupying the exact same physical slot container in Concept B (0pt layout shift).
+    var pairedMetric: MetricID {
+        switch self {
+        case .dock: return .cpu
+        case .optics: return .gpu
+        case .audio: return .network
+        case .storage: return .memory
+        case .link: return .disk
+        case .uplink: return .battery
+        }
+    }
+
+    static func forMetric(_ id: MetricID) -> ImplantSlotID {
+        switch id {
+        case .cpu: return .dock
+        case .gpu: return .optics
+        case .network: return .audio
+        case .memory: return .storage
+        case .disk: return .link
+        case .battery: return .uplink
+        }
+    }
+}
+
+/// Shared Ripperdoc Bay implant slot renderer occupying the exact 60pt chamfered slot container as `SwiftalMetricCell`.
+enum SwiftalImplantCell {
+    static func drawExpanded(_ out: inout PrimitiveEmitter, frame f: Rect2D, summary: ImplantSlotSummary,
+                             active: Bool, focused: Bool, theme: Theme, options: DisplayOptions,
+                             detail: ColorRGBA, alpha: Float = 1) {
+        guard alpha > 0.01 else { return }
+        let slot = summary.slot
+        let baseInk = summary.connected ? slot.ink : .muted
+        let ink = baseInk.rgba.opacity(alpha)
+        let inset: Float = f.width < 90 ? 4 : 7
+        let x = f.x + inset, w = f.width - 2 * inset
+        let borderColor = (active && options.increaseContrast ? Ink.focus.rgba : baseInk.rgba)
+        let borderOpacity = active || options.increaseContrast ? 1.0 : (summary.connected ? 0.62 : 0.35)
+        out.chamferRect(f, cut: Float(S.smallChamfer), fill: Ink.surface.rgba.opacity(alpha),
+                        border: borderColor.opacity(alpha * Float(borderOpacity)),
+                        borderWidth: active ? 2 : Float(theme.boundary))
+        if focused {
+            out.chamferRect(Rect2D(x: f.x - 2, y: f.y - 2, width: f.width + 4, height: f.height + 4),
+                            cut: 8, fill: .clear, border: Ink.focus.rgba.opacity(alpha), borderWidth: 2)
+        }
+        let badge = summary.badge ?? L10n.text("implant.vacantBadge")
+        let badgeFont = FontSpec(size: f.width < 90 ? 7.5 : 8.5, monospaced: true)
+        let badgeW = min(w * 0.40, CoreTextMeasurer.shared.measure(badge, font: badgeFont).width + 1)
+        let tag = (active ? "▸" : "") + slot.tag
+        let tagAvail = max(12, w - badgeW - 2)
+        var tagFont = FontSpec(family: "Orbitron-Bold", size: f.width < 90 ? 7.5 : 8.5)
+        let tagMeasured = CoreTextMeasurer.shared.measure(tag, font: tagFont).width
+        if tagMeasured > tagAvail {
+            tagFont.size = max(6.2, tagFont.size * tagAvail / tagMeasured)
+        }
+        out.emit(TextRun(text: tag, frame: Rect2D(x: x, y: f.y + 6, width: tagAvail, height: 14),
+                         font: tagFont, color: ink, alignment: .leading, lineLimit: 1))
+        out.fitted(badge, Rect2D(x: x + w - badgeW, y: f.y + 6, width: badgeW, height: 14),
+                   badgeFont, detail.opacity(alpha), alignment: .trailing)
+
+        let title = summary.connected ? (summary.primaryName ?? slot.localizedName) : L10n.text("implant.vacant")
+        let titleColor = (summary.connected ? Ink.text.rgba : detail).opacity(alpha)
+        out.fitted(title, Rect2D(x: x, y: f.y + 23, width: w, height: 20),
+                   FontSpec(family: "JetBrainsMono-Bold", size: f.width < 90 ? 10 : 11, monospaced: true), titleColor)
+
+        let bar = Rect2D(x: x, y: f.maxY - 10, width: w, height: 3)
+        out.roundedRect(bar, fill: Ink.track.rgba.opacity(alpha))
+        if summary.connected {
+            var filled = bar
+            filled.width *= Float(MotionMath.clamp(summary.fillFraction))
+            if filled.width > 0 { out.roundedRect(filled, fill: ink) }
+        }
+    }
+
+    /// Seamlessly crossfades ONE shared 60pt slot container between `SwiftalMetricCell` (`blend = 0`)
+    /// and `SwiftalImplantCell` (`blend = 1`) with zero layout shift.
+    static func drawBlended(_ out: inout PrimitiveEmitter, frame f: Rect2D,
+                            id: MetricID, metric: MetricDisplay, label: (tag: String, name: String),
+                            fault: ComponentFault, metricActive: Bool,
+                            implant: ImplantSlotSummary, implantActive: Bool,
+                            focused: Bool, theme: Theme, options: DisplayOptions,
+                            detail: ColorRGBA, blend: Float) {
+        let t = SwiftalSharedComponents.clamp01(blend)
+        if t <= 0.001 {
+            SwiftalMetricCell.drawExpanded(&out, frame: f, id: id, metric: metric, label: label,
+                                           fault: fault, active: metricActive, focused: focused,
+                                           theme: theme, options: options, detail: detail)
+            return
+        }
+        if t >= 0.999 {
+            drawExpanded(&out, frame: f, summary: implant, active: implantActive, focused: focused,
+                         theme: theme, options: options, detail: detail)
+            return
+        }
+        let intAlpha = 1 - SwiftalSharedComponents.smoothstep(0.08, 0.72, t)
+        let impAlpha = SwiftalSharedComponents.smoothstep(0.28, 0.92, t)
+        let intBorder = id.ink(metric, fault).rgba
+        let impBorder = (implant.connected ? implant.slot.ink : .muted).rgba
+        let border = SwiftalSharedComponents.lerpColor(intBorder, impBorder, t)
+        let active = t < 0.5 ? metricActive : implantActive
+        out.chamferRect(f, cut: Float(S.smallChamfer), fill: Ink.surface.rgba,
+                        border: border.opacity(active || options.increaseContrast ? 1 : 0.58),
+                        borderWidth: active ? 2 : Float(theme.boundary))
+        if intAlpha > 0.01 {
+            SwiftalMetricCell.drawExpanded(&out, frame: f, id: id, metric: metric, label: label,
+                                           fault: fault, active: metricActive, focused: false,
+                                           theme: theme, options: options, detail: detail, alpha: intAlpha)
+        }
+        if impAlpha > 0.01 {
+            drawExpanded(&out, frame: f, summary: implant, active: implantActive, focused: false,
+                         theme: theme, options: options, detail: detail, alpha: impAlpha)
+        }
+    }
+}
+
+/// Unified responsive stage geometry across S0 Minimal, S1 X-Ray HUD, S2 Internal Panel, and S3 Implants Bay.
+enum CydeckStage: Int, Equatable, Sendable, CaseIterable {
+    case minimal = 0
+    case xray = 1
+    case panelInternal = 2
+    case panelImplants = 3
+}
+
+struct CydeckStageLayout: Equatable, Sendable {
+    let stage: CydeckStage
+    let contentWidth: Float
+    let gaugeWidth: Float
+    let slotColumnWidth: Float
+    let centerWidth: Float
+    let stageHeight: Float
+    let slotRects: [MetricID: Rect2D]
+    let schematicRect: Rect2D
+    let gaugeRect: Rect2D
+
+    static func resolve(stage: CydeckStage, width: CGFloat) -> CydeckStageLayout {
+        let contentW = max(240, width)
+        let cols = MacAnatomyLayout.columns(for: contentW)
+        let gaugeW = Float(cols.gauge)
+        let colW = Float(cols.column)
+        let gap = Float(MacAnatomyLayout.gaugeGap)
+        let centerW = max(56, Float(contentW) - gaugeW - gap - 2 * colW)
+        let stageH = Float(MacAnatomyLayout.stageHeight)
+        let slotH = Float(MacAnatomyLayout.slotHeight)
+        let slotGap = Float(MacAnatomyLayout.gap)
+        let leftX = gaugeW + gap
+        let centerX = leftX + colW
+        let rightX = centerX + centerW
+
+        var rects: [MetricID: Rect2D] = [:]
+        for (idx, id) in MetricID.left.enumerated() {
+            rects[id] = Rect2D(x: leftX, y: Float(idx) * (slotH + slotGap), width: colW, height: slotH)
+        }
+        for (idx, id) in MetricID.right.enumerated() {
+            rects[id] = Rect2D(x: rightX, y: Float(idx) * (slotH + slotGap), width: colW, height: slotH)
+        }
+        return CydeckStageLayout(
+            stage: stage,
+            contentWidth: Float(contentW),
+            gaugeWidth: gaugeW,
+            slotColumnWidth: colW,
+            centerWidth: centerW,
+            stageHeight: stageH,
+            slotRects: rects,
+            schematicRect: Rect2D(x: centerX, y: 0, width: centerW, height: stageH),
+            gaugeRect: Rect2D(x: 0, y: 0, width: gaugeW, height: stageH)
+        )
+    }
+}

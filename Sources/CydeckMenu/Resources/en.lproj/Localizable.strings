@@ -50,6 +50,9 @@
 "alerts.step" = "←/→ adjusts by %@ %@. Hold Shift for 10×.";
 "alerts.threshold" = "Alert threshold · %@";
 "alerts.toggle" = "Alert at Threshold";
+"anatomy.implants" = "IMPLANTS (%@)";
+"anatomy.internal" = "INTERNAL";
+"anatomy.modeHelp" = "Switch between internal telemetry and connected external implants.";
 "battery.charging" = "Charging";
 "battery.connected" = "Plugged in";
 "battery.discharging" = "On battery";
@@ -57,6 +60,7 @@
 "calls.environment" = "Environment";
 "calls.error" = "Couldn’t save history. Agents can’t see recent trends: %@";
 "calls.exit" = "Wait for exit";
+"calls.externalDevices" = "External devices";
 "calls.find" = "Find processes";
 "calls.history" = "History %@";
 "calls.idle" = "Wait for CPU idle";
@@ -108,6 +112,19 @@
 "hud.lock" = "Lock";
 "hud.openPanel" = "Open Panel";
 "hud.strip" = "Strip";
+"implant.audio" = "Audio";
+"implant.bus" = "Bus";
+"implant.devices" = "Devices";
+"implant.dock" = "TB Dock";
+"implant.link" = "Link";
+"implant.optics" = "Display";
+"implant.statusLinked" = "ONLINE · 0 TCC";
+"implant.statusVacant" = "SOCKET EMPTY";
+"implant.storage" = "Storage";
+"implant.uplink" = "Uplink";
+"implant.vacant" = "No Device";
+"implant.vacantBadge" = "--";
+"implant.vendor" = "Vendor";
 "login.approval" = "Allow Cydeck in System Settings › Login Items.";
 "login.disableFailed" = "Couldn’t disable Launch at Login. Check System Settings › Login Items.";
 "login.enableFailed" = "Couldn’t enable Launch at Login. Check System Settings › Login Items.";

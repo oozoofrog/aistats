@@ -17,6 +17,7 @@ struct ScreenSnapshot {
     var topProcesses: [ProcessUsage] = []
     var tree: ProcessTree?
     var orphans: OrphanReport?
+    var externalDevices: ExternalDeviceReport?
     var terminations: [AppModel.TerminationResult] = []
     var agents: [ActivityStore.Presence] = []
     var recentCalls: [ActivityStore.Call] = []
@@ -144,11 +145,14 @@ final class AppModel {
     struct SamplingLanes: Sendable {
         let fast: @Sendable () -> Snapshot
         let processes: @Sendable (ProcessScanRequest) -> ProcessScanResult
+        let externalDevices: @Sendable () -> ExternalDeviceReport
 
         init(fast: @escaping @Sendable () -> Snapshot,
-             processes: @escaping @Sendable (ProcessScanRequest) -> ProcessScanResult) {
+             processes: @escaping @Sendable (ProcessScanRequest) -> ProcessScanResult,
+             externalDevices: @escaping @Sendable () -> ExternalDeviceReport = { ExternalDeviceProbe.collect() }) {
             self.fast = fast
             self.processes = processes
+            self.externalDevices = externalDevices
         }
 
         fileprivate static func live(gate: ProcessGeneration, orphanPoll: OrphanPoll) -> SamplingLanes {
@@ -220,6 +224,8 @@ final class AppModel {
     private var processRescan = false
     private var scanPolicy = HighLoadPolicy()
     private var activityInFlight = false
+    private var devicesInFlight = false
+    private var lastDevicesSample: TimeInterval = -.infinity
     private var historyBacklog: [HistoryPoint] = []
     private var historyWriting = false
     private let termination: OrphanTermination.System
@@ -255,10 +261,12 @@ final class AppModel {
             processRescan = false
             exposureChanged?(false)
             orphanPoll.reset()
-            if !screen.topProcesses.isEmpty || screen.tree != nil || screen.orphans != nil {
+            if !screen.topProcesses.isEmpty || screen.tree != nil || screen.orphans != nil || screen.externalDevices != nil {
                 screen.tree = nil
                 screen.orphans = nil
                 screen.topProcesses = []
+                screen.externalDevices = nil
+                lastDevicesSample = -.infinity
                 publishScreen()
             }
         case .unchanged:
@@ -345,6 +353,30 @@ final class AppModel {
         refreshTelemetry()
         refreshProcesses()
         refreshActivity()
+        refreshExternalDevices()
+    }
+
+    /// Zero-TCC external implant probe, polled every 4s only while a Host is exposed.
+    private func refreshExternalDevices() {
+        guard processGate.ticket() != nil, !devicesInFlight else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard screen.externalDevices == nil || now - lastDevicesSample >= 4.0 else { return }
+        devicesInFlight = true
+        lastDevicesSample = now
+        let gate = processGate
+        let ticket = gate.ticket()
+        samplerQueue.async(qos: .utility, flags: .enforceQoS) { [weak self, lanes] in
+            let report = lanes.externalDevices()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.devicesInFlight = false
+                guard let ticket, gate.allows(ticket) else { return }
+                if self.screen.externalDevices?.slots != report.slots {
+                    self.screen.externalDevices = report
+                    self.publishScreen()
+                }
+            }
+        }
     }
 
     /// Fast lane: system metrics, sparklines and the menu bar. One pass in flight plus one coalesced follow-up.

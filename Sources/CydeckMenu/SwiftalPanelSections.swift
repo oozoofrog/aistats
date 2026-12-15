@@ -10,6 +10,8 @@ extension PanelFocus {
         case .orphan(let pid, let token): "orphan.\(pid).\(token)"
         case .process(let pid, let token): "process.\(pid).\(token)"
         case .metric(let metric): "metric." + metric.rawValue
+        case .anatomyMode(let mode): "panel.mode." + mode.rawValue
+        case .implant(let slot): "implant." + slot.rawValue
         case .menuBarToggle: "cydeck.menuBarToggle"
         case .starGitHub: "panel.githubStar"
         case .quit: "panel.quit"

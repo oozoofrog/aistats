@@ -50,6 +50,9 @@
 "alerts.step" = "←/→ %@ %@씩, Shift는 10배";
 "alerts.threshold" = "알림 기준 · %@";
 "alerts.toggle" = "도달 시 알림";
+"anatomy.implants" = "임플란트 (%@)";
+"anatomy.internal" = "내부 구조";
+"anatomy.modeHelp" = "내부 텔레메트리와 연결된 외장 임플란트 뷰를 전환합니다.";
 "battery.charging" = "충전 중";
 "battery.connected" = "전원 연결됨";
 "battery.discharging" = "배터리 사용";
@@ -57,6 +60,7 @@
 "calls.environment" = "환경 정보";
 "calls.error" = "기록을 저장하지 못해 에이전트가 최근 추이를 볼 수 없습니다: %@";
 "calls.exit" = "프로세스 종료 대기";
+"calls.externalDevices" = "외장 기기 조회";
 "calls.find" = "프로세스 찾기";
 "calls.history" = "추이 %@";
 "calls.idle" = "CPU 유휴 상태 대기";
@@ -108,6 +112,19 @@
 "hud.lock" = "고정";
 "hud.openPanel" = "패널 열기";
 "hud.strip" = "스트립";
+"implant.audio" = "오디오";
+"implant.bus" = "버스";
+"implant.devices" = "연결 장치";
+"implant.dock" = "TB 독";
+"implant.link" = "링크";
+"implant.optics" = "디스플레이";
+"implant.statusLinked" = "연결됨 · 0 TCC";
+"implant.statusVacant" = "빈 소켓";
+"implant.storage" = "외장 디스크";
+"implant.uplink" = "네트워크";
+"implant.vacant" = "미연결";
+"implant.vacantBadge" = "--";
+"implant.vendor" = "제조사";
 "login.approval" = "시스템 설정 › 로그인 항목에서 Cydeck을 허용하세요.";
 "login.disableFailed" = "로그인 시 자동 실행을 끄지 못했습니다. 시스템 설정 › 로그인 항목에서 확인하세요.";
 "login.enableFailed" = "로그인 시 자동 실행을 켜지 못했습니다. 시스템 설정 › 로그인 항목에서 확인하세요.";

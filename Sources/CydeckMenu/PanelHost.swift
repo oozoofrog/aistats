@@ -84,6 +84,8 @@ final class PanelHost {
     private var minimizing = false
     private var wantsImmediateSample = false
     private var hideSharedElements = false
+    private var implantBlend: Float = 0
+    private var implantBlendTask: Task<Void, Never>?
     private(set) var gitHubStarState: GitHubStarState
 
     weak var window: NSWindow?
@@ -92,6 +94,9 @@ final class PanelHost {
     var isExposed: Bool { exposure?.isCurrent == true }
     var size: CGSize { dimensions }
     var selectedMetric: MetricID { selection.metric }
+    var anatomyMode: AnatomyMode { selection.anatomyMode }
+    var selectedImplant: ImplantSlotID { selection.selectedImplant }
+    var currentImplantBlend: Float { implantBlend }
     var currentFanRotors: [GPURotor] { rotors.rotors }
     private(set) var appliedData: PanelData?
     private(set) var appliedFocusRequest: FocusRequest?
@@ -224,6 +229,7 @@ final class PanelHost {
         crt.reduceMotion = theme.options.reduceMotion
         if theme.options.reduceMotion {
             cancelTransition()
+            cancelImplantBlend(snap: true)
             bootEpoch = nil
         }
         render()
@@ -317,6 +323,8 @@ final class PanelHost {
     private func render() {
         guard let data = appliedData, let streams, let exposure else { return }
         var state = SwiftalPanelState(data: data, theme: theme, size: dimensions, selectedMetric: selection.metric,
+                                      anatomyMode: selection.anatomyMode, selectedImplant: selection.selectedImplant,
+                                      implantBlend: implantBlend,
                                       resultEpochs: resultEpochs, showMenuBarOptions: selection.showMenuBarOptions,
                                       bootEpoch: bootEpoch, standalone: standalone, bezelless: bezelless,
                                       hideSharedElements: hideSharedElements, gitHubStarState: gitHubStarState)
@@ -392,6 +400,14 @@ final class PanelHost {
                 CyberSoundPlayer.shared.play(.select)
                 $0.render()
             } },
+            onSelectAnatomyMode: { mode in run {
+                $0.setAnatomyMode(mode)
+            } },
+            onSelectImplant: { slot in run {
+                $0.selection.selectedImplant = slot
+                CyberSoundPlayer.shared.play(.select)
+                $0.render()
+            } },
             perform: { action, target in run { $0.model.perform(action, target) } },
             confirm: { target in run { $0.confirm($0, target) } },
             refreshRegistrations: { run { $0.model.refreshRegistrations() } },
@@ -407,6 +423,47 @@ final class PanelHost {
             onTerminateOrphan: { row in run { $0.terminate($0, row) } },
             onToggleMenuBarOptions: { run { $0.toggleSettings() } },
             onSetLaunchAtLogin: { enabled in run { $0.model.setLaunchAtLogin(enabled) } })
+    }
+
+    func setAnatomyMode(_ mode: AnatomyMode, animated: Bool = true) {
+        let target: Float = mode == .implants ? 1 : 0
+        guard selection.anatomyMode != mode || abs(implantBlend - target) > 0.001 else { return }
+        selection.anatomyMode = mode
+        CyberSoundPlayer.shared.play(.select)
+        cancelImplantBlend(snap: false)
+        if !animated || theme.options.reduceMotion || !isExposed {
+            implantBlend = target
+            render()
+            return
+        }
+        let start = implantBlend
+        let startTime = CACurrentMediaTime()
+        let duration: CFTimeInterval = 0.26
+        implantBlendTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.isExposed else { return }
+                let raw = min(1.0, max(0.0, (CACurrentMediaTime() - startTime) / duration))
+                let u = Float(raw)
+                let eased = 1 - pow(1 - u, 3)
+                self.implantBlend = start + (target - start) * eased
+                self.render()
+                if raw >= 1.0 {
+                    self.implantBlend = target
+                    self.implantBlendTask = nil
+                    self.render()
+                    return
+                }
+                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+            }
+        }
+    }
+
+    private func cancelImplantBlend(snap: Bool) {
+        implantBlendTask?.cancel()
+        implantBlendTask = nil
+        if snap {
+            implantBlend = selection.anatomyMode == .implants ? 1 : 0
+        }
     }
 
     func syncGitHubStarState() {
@@ -497,6 +554,7 @@ final class PanelHost {
         updateState()
         guard closing || wasExposed else { return }
         cancelTransition()
+        cancelImplantBlend(snap: true)
         updates = nil
         exposure?.invalidate()
         exposure = nil

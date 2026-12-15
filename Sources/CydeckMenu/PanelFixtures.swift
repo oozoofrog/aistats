@@ -79,6 +79,7 @@ enum PanelFixtures {
             gpuHistory: (0..<60).map { CPUPoint(id: UInt64($0), value: 42 + 21 * sin(Double($0) * 0.33) + Double($0 % 5) * 3) },
             cpuHistory: (0..<60).map { CPUPoint(id: UInt64($0), value: 26 + 15 * sin(Double($0) * 0.64) + Double($0 % 7) * 2) },
             topProcesses: sample.topProcesses ?? [],
+            externalDevices: fixtureExternalDevices(at: now),
             agents: [
                 .init(name: "Claude Code", pid: 1, client: "claude-code", connectedAt: now, lastSeen: now),
                 .init(name: "Codex", pid: 2, client: "codex", connectedAt: now, lastSeen: now),
@@ -99,6 +100,27 @@ enum PanelFixtures {
             ],
             crtEffectEnabled: false
         )
+    }
+
+    static func fixtureExternalDevices(at now: Date) -> ExternalDeviceReport {
+        ExternalDeviceProbe.assemble(.init(
+            thunderbolt: [.init(depth: 1, name: nil, vendor: nil)],
+            usb: [
+                .init(name: "UGREEN TBT5 Docking Station 10-in-1", vendor: "UGREEN", speedCode: 5),
+                .init(name: "USB3.1 Hub", vendor: "VIA Labs", speedCode: 5),
+                .init(name: "RTL9210B-CG", vendor: "Realtek", speedCode: 3),
+                .init(name: "Apple iPad", vendor: "Apple Inc.", speedCode: 3),
+                .init(name: "AX88179A", vendor: "ASIX", speedCode: 3),
+                .init(name: "USB PnP Audio Device", vendor: nil, speedCode: 1),
+            ],
+            volumes: [
+                .init(name: "eyemac", path: "/", totalBytes: 2_000_000_000_000, availableBytes: 1_118_000_000_000),
+                .init(name: "medias", path: "/Volumes/medias", totalBytes: 525_000_000_000, availableBytes: 406_000_000_000),
+                .init(name: "datas", path: "/Volumes/datas", totalBytes: 480_000_000_000, availableBytes: 357_000_000_000),
+            ],
+            displays: [.init(name: "LS32D80xU", width: 3840, height: 2160, refreshHz: 60)],
+            audio: [.init(name: "USB PnP Audio Device", transport: "USB")]
+        ), now: now)
     }
 
     static func macBookProScreen() throws -> ScreenSnapshot {
@@ -211,6 +233,8 @@ enum PanelFixtures {
         typealias Fixture = (name: String, warning: Bool, width: CGFloat, frame: Double?, options: DisplayOptions)
         let fixtures: [Fixture] = [
             ("normal", false, S.panelWidth, nil, .init()),
+            ("implants", false, S.panelWidth, nil, .init()),
+            ("implants-narrow", false, 320, nil, .init()),
             ("menubar-expanded", false, S.panelWidth, nil, .init()),
             ("menubar-expanded-narrow", false, 320, nil, .init(increaseContrast: true)),
             ("warning", true, S.panelWidth, nil, .init()),
@@ -253,7 +277,7 @@ enum PanelFixtures {
         ]
         let english = L10n.language == .en
         let panels = englishPreview ? fixtures.filter {
-            ["normal", "cyberpsychosis", "processes-scan", "menubar-expanded-narrow",
+            ["normal", "implants", "implants-narrow", "cyberpsychosis", "processes-scan", "menubar-expanded-narrow",
              "processes-narrow-accessible", "processes-narrow-orphans", "narrow-actions"].contains($0.name)
         } : fixtures
         for fixture in panels {
@@ -306,8 +330,12 @@ enum PanelFixtures {
             let effect: CRTScreenEffect = snapshot.crtEffectEnabled ? .screen(
                 glitch: CRTMath.launchGlitch(progress: progress), time: Float(progress * CRTMath.launchDuration),
                 options: fixture.options) : .off
+            let isImplants = fixture.name.hasPrefix("implants")
             var state = SwiftalPanelState(data: data, theme: Theme(options: fixture.options),
                                           size: CGSize(width: width, height: S.panelHeight), selectedMetric: selected,
+                                          anatomyMode: isImplants ? .implants : .internal,
+                                          selectedImplant: .dock,
+                                          implantBlend: isImplants ? 1 : 0,
                                           showMenuBarOptions: expanded, pinnedBoot: fixture.frame, pinnedPhase: sparkPhase)
             if let pin = pins[fixture.name] {
                 state.processState.tab = pin.tab

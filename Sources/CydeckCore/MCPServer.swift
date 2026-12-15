@@ -302,19 +302,20 @@ public final class MCPServer: @unchecked Sendable {
 
     static let instructions = """
     Current user's processes only.
-    Slow Mac, heavy job readiness: diagnose_system
+    Slow Mac, job readiness: diagnose_system
     Live readings: get_system_stats
-    Rank CPU or memory: get_top_processes
-    PID, name, path or TCP listener: find_processes
+    Rank CPU/mem: get_top_processes
+    PID, name, path, port: find_processes
     Monitor over time: track_processes
     Wait for condition: wait_for
     OS, chip, toolchain: get_environment
     Past trends: get_stats_history
-    Sessions, process owners: get_agent_sessions
+    Sessions, owners: get_agent_sessions
     Process tree: get_process_tree
     Simulators: get_simulator_usage
     Disk use: get_developer_storage
-    Left by ended agents: get_orphan_processes
+    Orphans: get_orphan_processes
+    External devices: get_external_devices
     History needs the menu app. A wait lasts at most 55 seconds. Keep a startToken to guard against PID reuse. Structured content fits 4096 bytes. Omission counts mark trimmed lists.
     """
 
@@ -503,6 +504,12 @@ public final class MCPServer: @unchecked Sendable {
             "inputSchema": ["type": "object", "properties": [String: Any]()],
             "annotations": ["readOnlyHint": true, "openWorldHint": false]
         ],
+        [
+            "name": "get_external_devices", "title": "External devices",
+            "description": "List connected external devices grouped into six hardware slots (dock, optics, audio, storage, link, uplink) via non-root IOKit, display, volume, and CoreAudio probes.",
+            "inputSchema": ["type": "object", "properties": [String: Any]()],
+            "annotations": ["readOnlyHint": true, "openWorldHint": false]
+        ],
     ]
 
     static let toolNames = Set(tools.compactMap { $0["name"] as? String })
@@ -543,6 +550,10 @@ public final class MCPServer: @unchecked Sendable {
                 guard args.isEmpty else { throw ToolError("get_orphan_processes takes no arguments") }
                 record(name)
                 return try orphanResponse(OrphanReport.collect(home: activity.directory, presences: activity.connectedAgents()), id: id)
+            case "get_external_devices":
+                guard args.isEmpty else { throw ToolError("get_external_devices takes no arguments") }
+                record(name)
+                return try externalDevicesResponse(ExternalDeviceProbe.collect(), id: id)
             case "get_agent_sessions":
                 for key in ["calls", "limit"] where args[key] != nil && !(args[key] is NSNumber) {
                     throw ToolError("\(key) requires an integer")
@@ -695,6 +706,17 @@ public final class MCPServer: @unchecked Sendable {
             if fits(body, id: id) { return result(id: id, body) }
         } while report.trim()
         throw ToolError("Orphan report exceeds response budget")
+    }
+
+    func externalDevicesResponse(_ devices: ExternalDeviceReport, id: Any) throws -> [String: Any] {
+        var report = devices
+        let summary = "External devices: \(report.linkedCount)/\(report.slots.count) implant slots linked (\(report.totalDeviceCount) devices)."
+        repeat {
+            let body = try toolResult(text: summary, json: report)
+            if fits(body, id: id) { return result(id: id, body) }
+        } while report.trim()
+        let body = try toolResult(text: summary, json: report)
+        return result(id: id, body)
     }
 
     func storageResponse(_ storage: DeveloperStorage, id: Any) throws -> [String: Any] {

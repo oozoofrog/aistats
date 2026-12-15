@@ -206,7 +206,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let rotors = overlayHost.currentFanRotors.isEmpty ? windowHost.currentFanRotors : overlayHost.currentFanRotors
         let startState = SwiftalMorphState(hud: hudPres, panel: windowHost.appliedData ?? PanelData(model.screen),
                                            theme: theme, corner: corner, hudRectInPanel: hudRect, targets: targets,
-                                           fanRotors: rotors, selectedMetric: windowHost.selectedMetric, progress: 0)
+                                           fanRotors: rotors, selectedMetric: windowHost.selectedMetric,
+                                           selectedImplant: windowHost.selectedImplant,
+                                           implantBlend: windowHost.currentImplantBlend, progress: 0)
         morph.animate(on: window, signal: windowHost.morphSignal, initialState: startState,
                       duration: 0.36, to: 1,
                       panelHost: { [weak self] in self?.windowHost.swiftalHostView }) { [weak self, weak window] in
@@ -297,7 +299,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             let startState = SwiftalMorphState(hud: hudPres, panel: windowHost.appliedData ?? PanelData(model.screen),
                                                theme: theme, corner: corner, hudRectInPanel: hudRect, targets: targets,
                                                fanRotors: windowHost.currentFanRotors,
-                                               selectedMetric: windowHost.selectedMetric, progress: 1)
+                                               selectedMetric: windowHost.selectedMetric,
+                                               selectedImplant: windowHost.selectedImplant,
+                                               implantBlend: windowHost.currentImplantBlend, progress: 1)
             windowHost.setHideSharedElements(true)
             morph.animate(on: window, signal: windowHost.morphSignal, initialState: startState,
                           duration: 0.28, to: 0,

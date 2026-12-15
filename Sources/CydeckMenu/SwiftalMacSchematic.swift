@@ -41,6 +41,9 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     var fanRotors: [GPURotor] = []
     var proceduralSparks = false
     var omitFanBlades: Bool = false
+    var implantBlend: Float = 0
+    var selectedImplant: ImplantSlotID? = nil
+    var externalDevices: ExternalDeviceReport? = nil
 
     var body: some SwiftalView {
         Canvas { frame, out in
@@ -71,9 +74,14 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         for (index, unit) in layout.fans.enumerated() {
             fan(&out, unit.applying(transform), index: index, scale: scale)
         }
-        packages(&out, transform: transform, miniature: miniature, scale: scale)
+        if implantBlend < 0.99 {
+            packages(&out, transform: transform, miniature: miniature, scale: scale, alpha: 1 - implantBlend)
+        }
+        if implantBlend > 0.01 && !miniature {
+            implantMatrix(&out, transform: transform, scale: scale, alpha: implantBlend)
+        }
         if showLeaders { leaders(&out, size: size, placement: placement) }
-        if let phase, !readings.faults.isEmpty {
+        if let phase, !readings.faults.isEmpty, implantBlend < 0.5 {
             faults(&out, phase: phase, size: size, placement: placement, miniature: miniature)
         }
     }
@@ -165,7 +173,7 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         }
     }
 
-    private func packages(_ out: inout PrimitiveEmitter, transform: CGAffineTransform, miniature: Bool, scale: Float) {
+    private func packages(_ out: inout PrimitiveEmitter, transform: CGAffineTransform, miniature: Bool, scale: Float, alpha: Float = 1) {
         for id in MetricID.allCases {
             guard let bank = layout.components[id], let metric = readings.components[id] else { continue }
             let fault = readings.faults[id] ?? .none
@@ -173,17 +181,17 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
             for (index, unit) in bank.enumerated() {
                 let rect = unit.applying(transform)
                 let level = Float(min(1, max(0, metric.fraction ?? 0)))
-                let active = id == selection
+                let active = id == selection && implantBlend < 0.5
                 let busy = active || (miniature && level > 0) || (id == .disk && readings.diskThroughputActive)
                 let outline = options.increaseContrast && metric.available && fault != .critical ? Ink.text : ink
                 let thick = active || options.increaseContrast || fault == .critical
                 let dashed = !miniature && !metric.available
                 let dieHeat = readings.componentHeat(id)
-                out.roundedRect(Rect2D(rect), fill: Ink.ground.rgba, cornerRadius: scale)
-                out.roundedRect(Rect2D(rect), fill: ink.rgba.opacity(0.09 + level * (miniature ? 0.48 : 0.21)),
-                                cornerRadius: scale, border: outline.rgba,
+                out.roundedRect(Rect2D(rect), fill: Ink.ground.rgba.opacity(alpha), cornerRadius: scale)
+                out.roundedRect(Rect2D(rect), fill: ink.rgba.opacity((0.09 + level * (miniature ? 0.48 : 0.21)) * alpha),
+                                cornerRadius: scale, border: outline.rgba.opacity(alpha),
                                 borderWidth: dashed ? 0 : miniature ? 0.9 : thick ? 2 : 1,
-                                glow: busy && options.gutterEffects ? 4 * scale : 0)
+                                glow: busy && options.gutterEffects ? 4 * scale * alpha : 0)
                 if dieHeat > 0.2 && !options.increaseContrast && metric.available {
                     let thermalRGB = CutawayReadings.thermalColor(for: dieHeat)
                     out.roundedRect(Rect2D(rect.insetBy(dx: 0.5 * CGFloat(scale), dy: 0.5 * CGFloat(scale))),
@@ -216,25 +224,70 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                     }
                 }
                 if index == 0 {
-                    stencil(&out, rect, id, ink.rgba, miniature: miniature)
+                    stencil(&out, rect, id, ink.rgba.opacity(alpha), miniature: miniature)
                 } else if !miniature {
                     out.roundedRect(Rect2D(rect.minX + 2, rect.minY + 2, max(1, rect.width - 4), 2),
-                                    fill: ink.rgba.opacity(0.65))
+                                    fill: ink.rgba.opacity(0.65 * alpha))
                 }
             }
         }
     }
 
+    /// Concept B Ripperdoc Bay I/O Matrix + glowing 5-port implant LED bar inside the same Mac chassis.
+    private func implantMatrix(_ out: inout PrimitiveEmitter, transform: CGAffineTransform, scale: Float, alpha: Float) {
+        let matrix = CGRect(x: 0.14, y: 0.52, width: 0.72, height: 0.24).applying(transform)
+        out.roundedRect(Rect2D(matrix), fill: Ink.ground.rgba.opacity(0.92 * alpha), cornerRadius: 3 * scale,
+                        border: Ink.yellow.rgba.opacity(0.85 * alpha), borderWidth: 1.2 * scale,
+                        glow: options.gutterEffects ? 2.5 * scale * alpha : 0)
+        let linked = externalDevices?.linkedCount ?? 0
+        out.fitted("I / O MATRIX", Rect2D(matrix.minX + 3, matrix.minY + 3, max(8, matrix.width - 6), matrix.height * 0.48),
+                   FontSpec(family: "Orbitron-Bold", size: 7.2), Ink.yellow.rgba.opacity(alpha), alignment: .center)
+        out.fitted("\(linked) LINKED", Rect2D(matrix.minX + 3, matrix.minY + matrix.height * 0.48, max(8, matrix.width - 6), matrix.height * 0.46),
+                   FontSpec(family: "JetBrainsMono-Bold", size: 7.2), Ink.cyan.rgba.opacity(alpha), alignment: .center)
+
+        let bar = layout.portBarRect.applying(transform)
+        out.roundedRect(Rect2D(bar), fill: Ink.ground.rgba.opacity(0.95 * alpha), cornerRadius: 3 * scale,
+                        border: Ink.green.rgba.opacity(0.65 * alpha), borderWidth: 1 * scale)
+        let slotColors: [(ImplantSlotID, Ink)] = [
+            (.dock, .magenta), (.optics, .cyan), (.storage, .yellow), (.link, .green), (.audio, .blue)
+        ]
+        let dotR: CGFloat = max(2.2, min(3.4, bar.height * 0.26))
+        for (i, (slot, ink)) in slotColors.enumerated() {
+            let t = (CGFloat(i) + 0.5) / CGFloat(slotColors.count)
+            let cx = bar.minX + t * bar.width
+            let cy = bar.midY
+            let active = externalDevices?.slot(slot).connected ?? false
+            let color = active ? ink.rgba.opacity(alpha) : Ink.track.rgba.opacity(alpha)
+            if active && options.gutterEffects {
+                let haloR = dotR * 1.8
+                out.circle(Rect2D(cx - haloR, cy - haloR, haloR * 2, haloR * 2),
+                           fill: ink.rgba.opacity(0.28 * alpha))
+            }
+            out.circle(Rect2D(cx - dotR, cy - dotR, dotR * 2, dotR * 2), fill: color)
+        }
+    }
+
     private func leaders(_ out: inout PrimitiveEmitter, size: CGSize, placement: CGAffineTransform = .identity) {
+        let blend = SwiftalSharedComponents.clamp01(implantBlend)
         for id in MetricID.left + MetricID.right {
             guard let metric = readings.components[id] else { continue }
-            var points = layout.leader(id, in: size)
+            let implantSlot = ImplantSlotID.forMetric(id)
+            var points = blend > 0.001
+                ? layout.blendedLeader(metric: id, implant: implantSlot, in: size, blend: blend)
+                : layout.leader(id, in: size)
             let fault = readings.faults[id] ?? .none
-            if fault == .critical, let kink = SparkGeometry.kink(points) { points = kink.points }
+            if blend < 0.5, fault == .critical, let kink = SparkGeometry.kink(points) { points = kink.points }
             let mapped = points.map { $0.applying(placement) }
-            let ink = id.ink(metric, fault).rgba
+            let internalColor = id.ink(metric, fault).rgba
+            let implantConnected = externalDevices?.slot(implantSlot).connected ?? false
+            let implantColor = (implantConnected ? implantSlot.ink : .track).rgba
+            let ink = blend > 0.001
+                ? SwiftalSharedComponents.lerpColor(internalColor, implantColor, blend)
+                : internalColor
+            let isSelected = blend < 0.5 ? (selection == id) : (selectedImplant == implantSlot)
             out.trace(mapped, Ink.ground.rgba, 3)
-            out.trace(mapped, ink, selection == id ? 2 : 1)
+            out.trace(mapped, ink, isSelected ? 2 : 1,
+                      glow: isSelected && options.gutterEffects ? 2 : 0)
             if let end = mapped.last {
                 out.circle(Rect2D(end.x - 2.5, end.y - 2.5, 5, 5), fill: Ink.ground.rgba)
                 out.circle(Rect2D(end.x - 1.5, end.y - 1.5, 3, 3), fill: ink)

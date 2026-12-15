@@ -21,6 +21,7 @@ USAGE
   cydeck sims [--json]                           CPU and memory per booted simulator device
   cydeck storage [--json]                        volume free space, developer folder sizes, drain rate
   cydeck orphans [--json]                        live processes left by ended agent sessions (read-only)
+  cydeck devices [--json]                        connected external hardware grouped into six implant slots
   cydeck agents [--json] [--calls N] [--no-attribute]  connected agents and their recent calls
   cydeck mcp [--name NAME]                       run the MCP server on stdio
   cydeck status [AGENT|all] [--json]             is the MCP server registered with each agent
@@ -169,6 +170,11 @@ func run() throws {
     case "orphans":
         guard args.options.isEmpty, args.flags.isSubset(of: ["json"]) else { throw CLIError("usage: cydeck orphans [--json]") }
         let report = OrphanReport.collect()
+        if args.flags.contains("json") { try printJSON(report) } else { print(report.text()) }
+
+    case "devices":
+        guard args.options.isEmpty, args.flags.isSubset(of: ["json"]) else { throw CLIError("usage: cydeck devices [--json]") }
+        let report = ExternalDeviceProbe.collect()
         if args.flags.contains("json") { try printJSON(report) } else { print(report.text()) }
 
     case "agents":

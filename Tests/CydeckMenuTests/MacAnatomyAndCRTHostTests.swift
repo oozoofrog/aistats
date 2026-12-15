@@ -279,10 +279,16 @@ extension MacAnatomyAndCRTHostTests {
                 let children = try #require(host.metalView.accessibilityChildren() as? [NSAccessibilityElement])
                 let layout = MacAnatomyLayout(factor)
                 let columns = MacAnatomyLayout.columns(for: CGFloat(state.contentWidth))
+                let gauge = try #require(scene.accessibilityNodes.first { $0.identifier == "strain.gauge" })
                 let left = S.panelInset + columns.gauge + MacAnatomyLayout.gaugeGap + columns.column
                 let size = CGSize(width: width - S.panelInset - columns.column - left, height: MacAnatomyLayout.stageHeight)
-                let top = CGFloat(scene.scrollViewport.y) + S.xs
+                let top = CGFloat(gauge.frame.y)
                 #expect(!tap(Point2D(x: Float(left + 1), y: Float(top + 1))))
+                // Advance past the two anatomy mode radio buttons (INTERNAL | IMPLANTS).
+                #expect(host.engine.moveFocus())
+                #expect(host.focusedID == "panel.mode.internal")
+                #expect(host.engine.moveFocus())
+                #expect(host.focusedID == "panel.mode.implants")
                 for id in MetricID.left + MetricID.right {
                     let key = "metric." + id.rawValue
                     let node = try #require(scene.accessibilityNodes.first { $0.identifier == key })
@@ -430,5 +436,112 @@ extension MacAnatomyAndCRTHostTests {
         let loading = scene()
         #expect(loading.textRuns.contains { $0.text == L10n.text("metric.loading") })
         #expect(!loading.accessibilityNodes.contains { $0.identifier?.hasPrefix("metric.") == true })
+    }
+
+    @Test func swiftalImplantsModeZeroHeightJumpAndSharedInspector() throws {
+        for locale in ["en", "ko"] {
+            try L10n.withLocale(locale) {
+                let screen = try PanelFixtures.screen(formFactor: .macMini)
+                let data = PanelData(screen)
+                let streams = SwiftalPanelChartStreams(screen)
+                for width: CGFloat in [320, 380, 440] {
+                    let viewport = Size2D(width: Float(width), height: 760)
+                    let internalState = SwiftalPanelState(data: data, size: CGSize(width: width, height: 760),
+                                                          anatomyMode: .internal, selectedImplant: .dock,
+                                                          implantBlend: 0, pinnedPhase: 0.37)
+                    let implantsState = SwiftalPanelState(data: data, size: CGSize(width: width, height: 760),
+                                                          anatomyMode: .implants, selectedImplant: .dock,
+                                                          implantBlend: 1, pinnedPhase: 0.37)
+                    let internalScene = SwiftalEngine(root: SwiftalMainPanelView(state: internalState, streams: streams),
+                                                      viewport: viewport).buildSceneSync()
+                    let implantsScene = SwiftalEngine(root: SwiftalMainPanelView(state: implantsState, streams: streams),
+                                                      viewport: viewport).buildSceneSync()
+
+                    let intGauge = try #require(internalScene.accessibilityNodes.first { $0.identifier == "strain.gauge" })
+                    let impGauge = try #require(implantsScene.accessibilityNodes.first { $0.identifier == "strain.gauge" })
+                    #expect(intGauge.frame == impGauge.frame)
+
+                    // Every one of the 6 slots occupies the exact same physical Rect2D (0pt shift).
+                    for slot in ImplantSlotID.allCases {
+                        let metricNode = try #require(internalScene.accessibilityNodes.first {
+                            $0.identifier == "metric." + slot.pairedMetric.rawValue
+                        })
+                        let implantNode = try #require(implantsScene.accessibilityNodes.first {
+                            $0.identifier == "implant." + slot.rawValue
+                        })
+                        #expect(metricNode.frame == implantNode.frame)
+                    }
+
+                    // Shared inspector card switches to selected implant details with zero horizontal clipping.
+                    let inspector = try #require(implantsScene.accessibilityNodes.first { $0.identifier == "metric.inspector" })
+                    let label = try #require(inspector.label)
+                    #expect(label.contains("TB5 DOCK"))
+                    #expect(label.contains("UGREEN TBT5"))
+                    #expect(implantsScene.textRuns.allSatisfy { $0.frame.x >= 0 && $0.frame.maxX <= viewport.width })
+                    #expect(implantsScene.accessibilityNodes.allSatisfy { $0.frame.x >= 0 && $0.frame.maxX <= viewport.width })
+
+                    // Vacant slot renders cleanly too.
+                    var vacantState = implantsState
+                    vacantState.selectedImplant = .uplink
+                    var emptyScreen = screen
+                    emptyScreen.externalDevices = ExternalDeviceReport(
+                        observedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                        slots: ImplantSlotID.allCases.map { .vacant($0) }
+                    )
+                    vacantState.data = PanelData(emptyScreen)
+                    let vacantScene = SwiftalEngine(root: SwiftalMainPanelView(state: vacantState, streams: streams),
+                                                    viewport: viewport).buildSceneSync()
+                    let vacantInspector = try #require(vacantScene.accessibilityNodes.first { $0.identifier == "metric.inspector" })
+                    #expect(vacantInspector.label?.contains(L10n.text("implant.vacant")) == true)
+                }
+            }
+        }
+    }
+
+    @MainActor @Test func swiftalImplantsModeToggleFromButtonAndPortBar() async throws {
+        let context = try SwiftalMetalContext.shared()
+        let screen = try PanelFixtures.screen(formFactor: .macMini)
+        let toggled = Signal<[AnatomyMode]>([])
+        let picked = Signal<[ImplantSlotID]>([])
+        let actions = SwiftalPanelActions(
+            onSelectAnatomyMode: { mode in toggled.update { $0.append(mode) } },
+            onSelectImplant: { slot in picked.update { $0.append(slot) } }
+        )
+        let state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 380, height: 760),
+                                      anatomyMode: .internal, selectedImplant: .dock, implantBlend: 0)
+        let host = try SwiftalHostView(root: SwiftalMainPanelView(state: state, actions: actions, streams: .init(screen)),
+                                       context: context)
+        host.frame.size = state.size
+        await host.engine.waitUntilIdle()
+        let scene = try #require(host.engine.latestScene)
+        let tap = try #require(host.metalView.onPointerTap)
+
+        let impBtn = try #require(scene.accessibilityNodes.first { $0.identifier == "panel.mode.implants" })
+        #expect(tap(Point2D(x: impBtn.frame.midX, y: impBtn.frame.midY)))
+        #expect(toggled.value == [.implants])
+        toggled.value = []
+
+        // Tapping the Mac chassis bottom I/O port bar also toggles INTERNAL <-> IMPLANTS.
+        let layout = MacAnatomyLayout(.macMini)
+        let stage = CydeckStageLayout.resolve(stage: .panelInternal, width: CGFloat(state.contentWidth))
+        let gauge = try #require(scene.accessibilityNodes.first { $0.identifier == "strain.gauge" })
+        let schemOrigin = CGPoint(x: S.panelInset + CGFloat(stage.schematicRect.x), y: CGFloat(gauge.frame.y))
+        let port = layout.portBarRect.applying(layout.transform(in: CGSize(width: CGFloat(stage.centerWidth), height: CGFloat(stage.stageHeight))))
+        #expect(tap(Point2D(x: Float(schemOrigin.x + port.midX), y: Float(schemOrigin.y + port.midY))))
+        #expect(toggled.value == [.implants])
+
+        // In IMPLANTS mode, tapping a shared slot triggers onSelectImplant.
+        var impState = state
+        impState.anatomyMode = .implants
+        impState.implantBlend = 1
+        let impHost = try SwiftalHostView(root: SwiftalMainPanelView(state: impState, actions: actions, streams: .init(screen)),
+                                          context: context)
+        impHost.frame.size = impState.size
+        await impHost.engine.waitUntilIdle()
+        let impScene = try #require(impHost.engine.latestScene)
+        let impTap = try #require(impHost.metalView.onPointerTap)
+        let optics = try #require(impScene.accessibilityNodes.first { $0.identifier == "implant.optics" })
+        #expect(impTap(Point2D(x: optics.frame.midX, y: optics.frame.midY)))
+        #expect(picked.value == [.optics])
     }
 }
