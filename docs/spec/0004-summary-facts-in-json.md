@@ -1,11 +1,11 @@
 # SDD 0004 · Summary Facts in Structured Content
 
 Status · Proposed
-Issue · [#3](https://github.com/oozoofrog/aistats/issues/3)
+Issue · [#3](https://github.com/oozoofrog/cydeck/issues/3)
 
 ## Purpose and scope
 
-This specification covers the successful results of the eight `aistats` MCP tools and the output of `aistats history --json`. Each tool result has a Summary in its Text block and a JSON object in Structured content. Some MCP clients give the model only Structured content. In those clients, a Fact that exists only in the Summary does not reach the model. This specification requires every Fact in a Summary to be present in Structured content. It keeps the serialized JSON copy in the Text block, as the MCP specification recommends. It does not change tool names, tool arguments, sampling, or the Summary wording.
+This specification covers the successful results of the eight `cydeck` MCP tools and the output of `cydeck history --json`. Each tool result has a Summary in its Text block and a JSON object in Structured content. Some MCP clients give the model only Structured content. In those clients, a Fact that exists only in the Summary does not reach the model. This specification requires every Fact in a Summary to be present in Structured content. It keeps the serialized JSON copy in the Text block, as the MCP specification recommends. It does not change tool names, tool arguments, sampling, or the Summary wording.
 
 The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals.
 
@@ -31,12 +31,12 @@ Requirements use the ASD-STE100 sentence rules and the Terms below. Each active 
 
 ### Result construction
 
-- `toolResult` writes a multi-line Summary, a blank line, and the JSON into the Text block. It puts the same JSON bytes into Structured content. See [MCPServer.swift:605](../../Sources/StatsCore/MCPServer.swift#L605) to [MCPServer.swift:613](../../Sources/StatsCore/MCPServer.swift#L613).
-- `leanResult` writes one summary line, a newline, and the compact JSON. It also puts the JSON into Structured content. See [MCPServer.swift:615](../../Sources/StatsCore/MCPServer.swift#L615) to [MCPServer.swift:624](../../Sources/StatsCore/MCPServer.swift#L624).
-- `get_system_stats`, `get_top_processes`, and `get_stats_history` use `toolResult`. See [MCPServer.swift:431](../../Sources/StatsCore/MCPServer.swift#L431), [MCPServer.swift:439](../../Sources/StatsCore/MCPServer.swift#L439), [MCPServer.swift:451](../../Sources/StatsCore/MCPServer.swift#L451), and [MCPServer.swift:457](../../Sources/StatsCore/MCPServer.swift#L457). The other five tools use `leanResult`.
-- Structured content is present only when the JSON starts with `{`. See [MCPServer.swift:611](../../Sources/StatsCore/MCPServer.swift#L611) and [MCPServer.swift:622](../../Sources/StatsCore/MCPServer.swift#L622). All current result types encode as objects.
-- Error results carry only text and no Structured content. See [MCPServer.swift:626](../../Sources/StatsCore/MCPServer.swift#L626).
-- No tool declares `outputSchema`. See the tool list at [MCPServer.swift:318](../../Sources/StatsCore/MCPServer.swift#L318).
+- `toolResult` writes a multi-line Summary, a blank line, and the JSON into the Text block. It puts the same JSON bytes into Structured content. See [MCPServer.swift:605](../../Sources/CydeckCore/MCPServer.swift#L605) to [MCPServer.swift:613](../../Sources/CydeckCore/MCPServer.swift#L613).
+- `leanResult` writes one summary line, a newline, and the compact JSON. It also puts the JSON into Structured content. See [MCPServer.swift:615](../../Sources/CydeckCore/MCPServer.swift#L615) to [MCPServer.swift:624](../../Sources/CydeckCore/MCPServer.swift#L624).
+- `get_system_stats`, `get_top_processes`, and `get_stats_history` use `toolResult`. See [MCPServer.swift:431](../../Sources/CydeckCore/MCPServer.swift#L431), [MCPServer.swift:439](../../Sources/CydeckCore/MCPServer.swift#L439), [MCPServer.swift:451](../../Sources/CydeckCore/MCPServer.swift#L451), and [MCPServer.swift:457](../../Sources/CydeckCore/MCPServer.swift#L457). The other five tools use `leanResult`.
+- Structured content is present only when the JSON starts with `{`. See [MCPServer.swift:611](../../Sources/CydeckCore/MCPServer.swift#L611) and [MCPServer.swift:622](../../Sources/CydeckCore/MCPServer.swift#L622). All current result types encode as objects.
+- Error results carry only text and no Structured content. See [MCPServer.swift:626](../../Sources/CydeckCore/MCPServer.swift#L626).
+- No tool declares `outputSchema`. See the tool list at [MCPServer.swift:318](../../Sources/CydeckCore/MCPServer.swift#L318).
 
 ### Client behavior
 
@@ -48,29 +48,29 @@ Requirements use the ASD-STE100 sentence rules and the Terms below. Each active 
 
 | Tool and branch | Fact in the Summary | Summary source | Structured content today | Gap |
 | --- | --- | --- | --- | --- |
-| `get_stats_history`, no points in the window | The window length in minutes | [MCPServer.swift:452](../../Sources/StatsCore/MCPServer.swift#L452) | `recording` only ([MCPServer.swift:453](../../Sources/StatsCore/MCPServer.swift#L453)) | Summary-only Fact |
-| `get_stats_history`, no points, `recording` false | Start command `open -b <appBundleIdentifier>` | [MCPServer.swift:450](../../Sources/StatsCore/MCPServer.swift#L450), [Store.swift:15](../../Sources/StatsCore/Store.swift#L15) | None | Summary-only Fact |
-| `get_stats_history`, no points | `get_system_stats` works without the app | [MCPServer.swift:452](../../Sources/StatsCore/MCPServer.swift#L452) | None | Summary-only Fact |
-| `get_stats_history`, no points, `recording` true | The app runs but has not recorded this window | [MCPServer.swift:449](../../Sources/StatsCore/MCPServer.swift#L449) | `recording` true, `summary` absent | None. The state is derivable. |
-| `get_stats_history`, points present, `recording` false | The history ends at the last recorded sample | [MCPServer.swift:456](../../Sources/StatsCore/MCPServer.swift#L456) | `recording` false, `summary.to` | Hint wording only |
-| `get_system_stats`, CPU unreadable | CPU usage could not be measured | [Snapshot.swift:156](../../Sources/StatsCore/Snapshot.swift#L156) | `unavailable` has `cpu`. `cpu.usagePercent`, `userPercent`, and `systemPercent` are 0 ([SystemSampler.swift:116](../../Sources/StatsCore/SystemSampler.swift#L116) to [SystemSampler.swift:122](../../Sources/StatsCore/SystemSampler.swift#L122)) | Placeholder contradicts the Summary |
-| `get_system_stats`, memory unreadable | Memory usage could not be read | [Snapshot.swift:163](../../Sources/StatsCore/Snapshot.swift#L163) | Used, app, wired, compressed, and cached bytes are 0. `usedPercent` is 0 ([SystemSampler.swift:166](../../Sources/StatsCore/SystemSampler.swift#L166) to [SystemSampler.swift:169](../../Sources/StatsCore/SystemSampler.swift#L169)) | Placeholder contradicts the Summary |
-| `get_system_stats`, swap unreadable | Swap is unknown | [Snapshot.swift:159](../../Sources/StatsCore/Snapshot.swift#L159) | `swapUsedBytes` is 0 ([SystemSampler.swift:161](../../Sources/StatsCore/SystemSampler.swift#L161) to [SystemSampler.swift:162](../../Sources/StatsCore/SystemSampler.swift#L162)) | Placeholder contradicts the Summary |
-| `get_system_stats`, network unreadable or first reading | Network throughput not measured | [Snapshot.swift:173](../../Sources/StatsCore/Snapshot.swift#L173) | Rates are 0. Totals are 0 and `interfaces` is empty when the counters are unreadable ([SystemSampler.swift:261](../../Sources/StatsCore/SystemSampler.swift#L261), [SystemSampler.swift:271](../../Sources/StatsCore/SystemSampler.swift#L271)) | Placeholder contradicts the Summary |
-| `get_system_stats`, memory pressure unreadable | Pressure is unknown | [Snapshot.swift:158](../../Sources/StatsCore/Snapshot.swift#L158) | `memory.pressure` is `unknown` | None |
-| `get_system_stats`, disk unreadable | Disk free space could not be read | [Snapshot.swift:168](../../Sources/StatsCore/Snapshot.swift#L168) | `disk` absent, `unavailable` has `disk` ([SystemSampler.swift:76](../../Sources/StatsCore/SystemSampler.swift#L76)) | None |
-| `get_top_processes` | Table of pid, CPU, memory, and name | [MCPServer.swift:806](../../Sources/StatsCore/MCPServer.swift#L806) | Same rows in `processes` | None |
-| `diagnose_system` | Status, readiness, evidence, busiest process | [Diagnosis.swift:35](../../Sources/StatsCore/Diagnosis.swift#L35) | Same fields | None |
-| `find_processes` | Match count, shown rows, note, skipped count | [ProcessFinder.swift:32](../../Sources/StatsCore/ProcessFinder.swift#L32) | Same fields | None |
-| `track_processes` | Track state, members, CPU, footprint, restarts, forks, spikes | [ProcessTracker.swift:199](../../Sources/StatsCore/ProcessTracker.swift#L199) | Same fields | None |
-| `wait_for` | State, elapsed time, last observation, culprits, reason | [Waiter.swift:55](../../Sources/StatsCore/Waiter.swift#L55) | Same fields | None |
-| `get_environment` | macOS, chip, RAM, cores, Xcode, Swift | [Diagnosis.swift:136](../../Sources/StatsCore/Diagnosis.swift#L136) | Same fields | None |
+| `get_stats_history`, no points in the window | The window length in minutes | [MCPServer.swift:452](../../Sources/CydeckCore/MCPServer.swift#L452) | `recording` only ([MCPServer.swift:453](../../Sources/CydeckCore/MCPServer.swift#L453)) | Summary-only Fact |
+| `get_stats_history`, no points, `recording` false | Start command `open -b <appBundleIdentifier>` | [MCPServer.swift:450](../../Sources/CydeckCore/MCPServer.swift#L450), [Store.swift:15](../../Sources/CydeckCore/Store.swift#L15) | None | Summary-only Fact |
+| `get_stats_history`, no points | `get_system_stats` works without the app | [MCPServer.swift:452](../../Sources/CydeckCore/MCPServer.swift#L452) | None | Summary-only Fact |
+| `get_stats_history`, no points, `recording` true | The app runs but has not recorded this window | [MCPServer.swift:449](../../Sources/CydeckCore/MCPServer.swift#L449) | `recording` true, `summary` absent | None. The state is derivable. |
+| `get_stats_history`, points present, `recording` false | The history ends at the last recorded sample | [MCPServer.swift:456](../../Sources/CydeckCore/MCPServer.swift#L456) | `recording` false, `summary.to` | Hint wording only |
+| `get_system_stats`, CPU unreadable | CPU usage could not be measured | [Snapshot.swift:156](../../Sources/CydeckCore/Snapshot.swift#L156) | `unavailable` has `cpu`. `cpu.usagePercent`, `userPercent`, and `systemPercent` are 0 ([SystemSampler.swift:116](../../Sources/CydeckCore/SystemSampler.swift#L116) to [SystemSampler.swift:122](../../Sources/CydeckCore/SystemSampler.swift#L122)) | Placeholder contradicts the Summary |
+| `get_system_stats`, memory unreadable | Memory usage could not be read | [Snapshot.swift:163](../../Sources/CydeckCore/Snapshot.swift#L163) | Used, app, wired, compressed, and cached bytes are 0. `usedPercent` is 0 ([SystemSampler.swift:166](../../Sources/CydeckCore/SystemSampler.swift#L166) to [SystemSampler.swift:169](../../Sources/CydeckCore/SystemSampler.swift#L169)) | Placeholder contradicts the Summary |
+| `get_system_stats`, swap unreadable | Swap is unknown | [Snapshot.swift:159](../../Sources/CydeckCore/Snapshot.swift#L159) | `swapUsedBytes` is 0 ([SystemSampler.swift:161](../../Sources/CydeckCore/SystemSampler.swift#L161) to [SystemSampler.swift:162](../../Sources/CydeckCore/SystemSampler.swift#L162)) | Placeholder contradicts the Summary |
+| `get_system_stats`, network unreadable or first reading | Network throughput not measured | [Snapshot.swift:173](../../Sources/CydeckCore/Snapshot.swift#L173) | Rates are 0. Totals are 0 and `interfaces` is empty when the counters are unreadable ([SystemSampler.swift:261](../../Sources/CydeckCore/SystemSampler.swift#L261), [SystemSampler.swift:271](../../Sources/CydeckCore/SystemSampler.swift#L271)) | Placeholder contradicts the Summary |
+| `get_system_stats`, memory pressure unreadable | Pressure is unknown | [Snapshot.swift:158](../../Sources/CydeckCore/Snapshot.swift#L158) | `memory.pressure` is `unknown` | None |
+| `get_system_stats`, disk unreadable | Disk free space could not be read | [Snapshot.swift:168](../../Sources/CydeckCore/Snapshot.swift#L168) | `disk` absent, `unavailable` has `disk` ([SystemSampler.swift:76](../../Sources/CydeckCore/SystemSampler.swift#L76)) | None |
+| `get_top_processes` | Table of pid, CPU, memory, and name | [MCPServer.swift:806](../../Sources/CydeckCore/MCPServer.swift#L806) | Same rows in `processes` | None |
+| `diagnose_system` | Status, readiness, evidence, busiest process | [Diagnosis.swift:35](../../Sources/CydeckCore/Diagnosis.swift#L35) | Same fields | None |
+| `find_processes` | Match count, shown rows, note, skipped count | [ProcessFinder.swift:32](../../Sources/CydeckCore/ProcessFinder.swift#L32) | Same fields | None |
+| `track_processes` | Track state, members, CPU, footprint, restarts, forks, spikes | [ProcessTracker.swift:199](../../Sources/CydeckCore/ProcessTracker.swift#L199) | Same fields | None |
+| `wait_for` | State, elapsed time, last observation, culprits, reason | [Waiter.swift:55](../../Sources/CydeckCore/Waiter.swift#L55) | Same fields | None |
+| `get_environment` | macOS, chip, RAM, cores, Xcode, Swift | [Diagnosis.swift:136](../../Sources/CydeckCore/Diagnosis.swift#L136) | Same fields | None |
 
-The `Snapshot` type documents that Placeholder fields "must not be read as real zeros". See [Snapshot.swift:103](../../Sources/StatsCore/Snapshot.swift#L103). The model does not see that source comment.
+The `Snapshot` type documents that Placeholder fields "must not be read as real zeros". See [Snapshot.swift:103](../../Sources/CydeckCore/Snapshot.swift#L103). The model does not see that source comment.
 
 ### CLI
 
-`aistats history --json` prints only the history summary object. It has no `recording` field. When the window has no points, the output has no history object. See [main.swift:114](../../Sources/aistats/main.swift#L114) to [main.swift:115](../../Sources/aistats/main.swift#L115). The start Hint exists only in the text output. See [main.swift:118](../../Sources/aistats/main.swift#L118) and [main.swift:120](../../Sources/aistats/main.swift#L120).
+`cydeck history --json` prints only the history summary object. It has no `recording` field. When the window has no points, the output has no history object. See [main.swift:114](../../Sources/cydeck/main.swift#L114) to [main.swift:115](../../Sources/cydeck/main.swift#L115). The start Hint exists only in the text output. See [main.swift:118](../../Sources/cydeck/main.swift#L118) and [main.swift:120](../../Sources/cydeck/main.swift#L120).
 
 ## Requirements
 
@@ -89,7 +89,7 @@ The `Snapshot` type documents that Placeholder fields "must not be read as real 
 | --- | --- | --- |
 | SUM-005 | Structured content MUST include `minutes`, the window length that the server used. | Call with `minutes` 7 and an empty history directory. Assert `minutes` is 7. |
 | SUM-006 | When `recording` is false, Structured content MUST include `startCommand`. | Empty history directory. Assert `startCommand` is present. |
-| SUM-007 | The `startCommand` value MUST be `open -b` followed by `AIStatsPaths.appBundleIdentifier`. | Compare the value with the constant at [Store.swift:15](../../Sources/StatsCore/Store.swift#L15). |
+| SUM-007 | The `startCommand` value MUST be `open -b` followed by `CydeckPaths.appBundleIdentifier`. | Compare the value with the constant at [Store.swift:15](../../Sources/CydeckCore/Store.swift#L15). |
 | SUM-008 | When the window has no points, Structured content MUST include `fallbackTool` with the value `get_system_stats`. | Empty history directory. Assert `fallbackTool`. Write one point that is 2 hours old. Call with `minutes` 60. Assert `fallbackTool` again. |
 | SUM-009 | When the window has points, Structured content MUST NOT include `fallbackTool`. | Fixture with 300 recent points. Assert that `fallbackTool` is absent. |
 
@@ -118,7 +118,7 @@ The `Snapshot` type documents that Placeholder fields "must not be read as real 
 | ID | Requirement | Acceptance check |
 | --- | --- | --- |
 | SUM-013 | Fields added by this specification MUST keep each Result within the budget of [SDD 0005](0005-response-size-budget.md). | Run the SDD 0005 size checks after this change. |
-| SUM-014 | `aistats history --json` SHOULD print the same object as the `get_stats_history` Structured content for the same window. | Run the command with an empty `AISTATS_HOME`. Assert `recording` false and `startCommand`. Compare with an MCP call on the same directory. |
+| SUM-014 | `cydeck history --json` SHOULD print the same object as the `get_stats_history` Structured content for the same window. | Run the command with an empty `CYDECK_HOME`. Assert `recording` false and `startCommand`. Compare with an MCP call on the same directory. |
 
 ## Non-goals
 
@@ -140,6 +140,6 @@ The `Snapshot` type documents that Placeholder fields "must not be read as real 
 
 - The Structured-content-only behavior was observed once, on Claude Code 2.1.328. The behavior of Codex, Gemini CLI, Cursor, and other clients was not checked.
 - It is not verified which content an error result delivers to the model in clients that drop the Summary.
-- One fresh-process call to `get_system_stats` once returned `usagePercent` 0 with `unavailable` set to `["cpu"]`. The cause is unknown. `measure` takes a priming reading before the reported one ([SystemSampler.swift:47](../../Sources/StatsCore/SystemSampler.swift#L47)), so the second reading should have previous CPU ticks.
-- `null` changes the JSON type of the Table 2 fields. A JSON consumer that expects numbers can fail. No external consumer is known. The app decodes `Snapshot` in its own Fixtures ([PanelFixtures.swift:17](../../Sources/AIStatsMenu/PanelFixtures.swift#L17)).
+- One fresh-process call to `get_system_stats` once returned `usagePercent` 0 with `unavailable` set to `["cpu"]`. The cause is unknown. `measure` takes a priming reading before the reported one ([SystemSampler.swift:47](../../Sources/CydeckCore/SystemSampler.swift#L47)), so the second reading should have previous CPU ticks.
+- `null` changes the JSON type of the Table 2 fields. A JSON consumer that expects numbers can fail. No external consumer is known. The app decodes `Snapshot` in its own Fixtures ([PanelFixtures.swift:17](../../Sources/CydeckMenu/PanelFixtures.swift#L17)).
 - The exact wording of `notes` strings is not fixed. Tests can match a stable prefix.

@@ -1,7 +1,7 @@
 # SDD 0010 · Delta Responses
 
 Status · Proposed
-Issue · [#9](https://github.com/oozoofrog/aistats/issues/9)
+Issue · [#9](https://github.com/oozoofrog/cydeck/issues/9)
 
 ## Purpose and scope
 
@@ -22,7 +22,7 @@ Requirements use the ASD-STE100 sentence rules and the Terms below. Each active 
 | Structured content | The `structuredContent` object of a Result. |
 | Summary | The part of the Text block (`content[0]`) before the serialized JSON. See [SDD 0004](0004-summary-facts-in-json.md). |
 | Payload Size | The UTF-8 byte count of Structured content. See [SDD 0005](0005-response-size-budget.md). |
-| Session | One running `aistats mcp` server process and its client connection. |
+| Session | One running `cydeck mcp` server process and its client connection. |
 | Cursor | An opaque string in a Result. It identifies the data that the caller holds after it reads that Result. |
 | Base | The data that a Cursor identifies. |
 | Full Result | A Result with all Sections, as in version 0.3.0. |
@@ -36,24 +36,24 @@ Requirements use the ASD-STE100 sentence rules and the Terms below. Each active 
 
 ### get_system_stats
 
-- The tool takes no arguments. See [MCPServer.swift:323](../../Sources/StatsCore/MCPServer.swift#L323).
-- Each call measures for 0.5 seconds and adds the top 5 processes. See [MCPServer.swift:427](../../Sources/StatsCore/MCPServer.swift#L427) to [MCPServer.swift:431](../../Sources/StatsCore/MCPServer.swift#L431).
-- The Result has CPU, memory, disk, network totals and interface names, battery, uptime, thermal state, and processes. See [Snapshot.swift:76](../../Sources/StatsCore/Snapshot.swift#L76) to [Snapshot.swift:105](../../Sources/StatsCore/Snapshot.swift#L105).
+- The tool takes no arguments. See [MCPServer.swift:323](../../Sources/CydeckCore/MCPServer.swift#L323).
+- Each call measures for 0.5 seconds and adds the top 5 processes. See [MCPServer.swift:427](../../Sources/CydeckCore/MCPServer.swift#L427) to [MCPServer.swift:431](../../Sources/CydeckCore/MCPServer.swift#L431).
+- The Result has CPU, memory, disk, network totals and interface names, battery, uptime, thermal state, and processes. See [Snapshot.swift:76](../../Sources/CydeckCore/Snapshot.swift#L76) to [Snapshot.swift:105](../../Sources/CydeckCore/Snapshot.swift#L105).
 - Some values do not change between calls in normal use: `cpu.logicalCores`, `memory.totalBytes`, `disk.mountPath`, and `disk.totalBytes`. Network totals change on each call.
 
 ### track_processes status
 
-- Each status call returns the whole report, trimmed to a 4,096-byte line. See [MCPServer.swift:517](../../Sources/StatsCore/MCPServer.swift#L517) to [MCPServer.swift:539](../../Sources/StatsCore/MCPServer.swift#L539).
-- The track keeps the last 32 events and shows the last 8. It counts all events in `eventsTotal`. See [ProcessTracker.swift:583](../../Sources/StatsCore/ProcessTracker.swift#L583), [ProcessTracker.swift:1074](../../Sources/StatsCore/ProcessTracker.swift#L1074) to [ProcessTracker.swift:1077](../../Sources/StatsCore/ProcessTracker.swift#L1077), and [ProcessTracker.swift:1149](../../Sources/StatsCore/ProcessTracker.swift#L1149).
-- The track keeps the last 3 spikes. Each spike gets an id from `spikesTotal`. See [ProcessTracker.swift:1038](../../Sources/StatsCore/ProcessTracker.swift#L1038) and [ProcessTracker.swift:1058](../../Sources/StatsCore/ProcessTracker.swift#L1058) to [ProcessTracker.swift:1059](../../Sources/StatsCore/ProcessTracker.swift#L1059).
-- A `sample` capture can finish after the spike was reported. The capture then changes that spike. See [ProcessTracker.swift:1062](../../Sources/StatsCore/ProcessTracker.swift#L1062) to [ProcessTracker.swift:1070](../../Sources/StatsCore/ProcessTracker.swift#L1070).
-- The report shows the top 5 members, the last 3 instances, and up to 8 executables. See [ProcessTracker.swift:1094](../../Sources/StatsCore/ProcessTracker.swift#L1094), [ProcessTracker.swift:1103](../../Sources/StatsCore/ProcessTracker.swift#L1103), and [ProcessTracker.swift:1122](../../Sources/StatsCore/ProcessTracker.swift#L1122).
-- Status works after the Session that started the track ends. The server then loads the saved report. See [ProcessTracker.swift:1318](../../Sources/StatsCore/ProcessTracker.swift#L1318) to [ProcessTracker.swift:1321](../../Sources/StatsCore/ProcessTracker.swift#L1321).
-- A track lasts up to 7,200 seconds. See [ProcessTracker.swift:14](../../Sources/StatsCore/ProcessTracker.swift#L14). An agent can call status many times during one track.
+- Each status call returns the whole report, trimmed to a 4,096-byte line. See [MCPServer.swift:517](../../Sources/CydeckCore/MCPServer.swift#L517) to [MCPServer.swift:539](../../Sources/CydeckCore/MCPServer.swift#L539).
+- The track keeps the last 32 events and shows the last 8. It counts all events in `eventsTotal`. See [ProcessTracker.swift:583](../../Sources/CydeckCore/ProcessTracker.swift#L583), [ProcessTracker.swift:1074](../../Sources/CydeckCore/ProcessTracker.swift#L1074) to [ProcessTracker.swift:1077](../../Sources/CydeckCore/ProcessTracker.swift#L1077), and [ProcessTracker.swift:1149](../../Sources/CydeckCore/ProcessTracker.swift#L1149).
+- The track keeps the last 3 spikes. Each spike gets an id from `spikesTotal`. See [ProcessTracker.swift:1038](../../Sources/CydeckCore/ProcessTracker.swift#L1038) and [ProcessTracker.swift:1058](../../Sources/CydeckCore/ProcessTracker.swift#L1058) to [ProcessTracker.swift:1059](../../Sources/CydeckCore/ProcessTracker.swift#L1059).
+- A `sample` capture can finish after the spike was reported. The capture then changes that spike. See [ProcessTracker.swift:1062](../../Sources/CydeckCore/ProcessTracker.swift#L1062) to [ProcessTracker.swift:1070](../../Sources/CydeckCore/ProcessTracker.swift#L1070).
+- The report shows the top 5 members, the last 3 instances, and up to 8 executables. See [ProcessTracker.swift:1094](../../Sources/CydeckCore/ProcessTracker.swift#L1094), [ProcessTracker.swift:1103](../../Sources/CydeckCore/ProcessTracker.swift#L1103), and [ProcessTracker.swift:1122](../../Sources/CydeckCore/ProcessTracker.swift#L1122).
+- Status works after the Session that started the track ends. The server then loads the saved report. See [ProcessTracker.swift:1318](../../Sources/CydeckCore/ProcessTracker.swift#L1318) to [ProcessTracker.swift:1321](../../Sources/CydeckCore/ProcessTracker.swift#L1321).
+- A track lasts up to 7,200 seconds. See [ProcessTracker.swift:14](../../Sources/CydeckCore/ProcessTracker.swift#L14). An agent can call status many times during one track.
 
 ### Evidence gaps
 
-- The initial design lacked repeat-rate evidence. The activity log keeps the last 200 calls and records `status` for track status calls. See [Store.swift:278](../../Sources/StatsCore/Store.swift#L278) and [MCPServer.swift:519](../../Sources/StatsCore/MCPServer.swift#L519). It can supply that measurement.
+- The initial design lacked repeat-rate evidence. The activity log keeps the last 200 calls and records `status` for track status calls. See [Store.swift:278](../../Sources/CydeckCore/Store.swift#L278) and [MCPServer.swift:519](../../Sources/CydeckCore/MCPServer.swift#L519). It can supply that measurement.
 - Byte savings in this document are estimates. Token counts use about 4 bytes per token. No tokenizer measurement exists.
 - A client can drop old tool results from the model context, for example after context compaction. A Delta Result is then hard to use, because the model no longer has the Base.
 
@@ -155,7 +155,7 @@ Requirements use the ASD-STE100 sentence rules and the Terms below. Each active 
 - Delta Results for `get_top_processes`, `get_stats_history`, `diagnose_system`, `find_processes`, `wait_for`, and `get_environment`.
 - Delta Results as the default behavior.
 - Per-member differences inside the `members` Section.
-- Server push, subscriptions, or MCP resources. The server lists no resources today ([MCPServer.swift:254](../../Sources/StatsCore/MCPServer.swift#L254)).
+- Server push, subscriptions, or MCP resources. The server lists no resources today ([MCPServer.swift:254](../../Sources/CydeckCore/MCPServer.swift#L254)).
 - `get_system_stats` Cursors that survive the Session.
 - A `since` option in the CLI.
 

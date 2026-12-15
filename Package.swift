@@ -2,26 +2,26 @@
 import PackageDescription
 
 let package = Package(
-    name: "AIStats",
+    name: "Cydeck",
     defaultLocalization: "en",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "aistats", targets: ["aistats"]),
-        .executable(name: "AIStatsMenu", targets: ["AIStatsMenu"]),
+        .executable(name: "cydeck", targets: ["cydeck"]),
+        .executable(name: "CydeckMenu", targets: ["CydeckMenu"]),
     ],
     dependencies: [
         .package(url: "https://github.com/oozoofrog/Swiftal.git", from: "0.6.0"),
     ],
     targets: [
-        .target(name: "StatsCore"),
-        .executableTarget(name: "aistats", dependencies: ["StatsCore"]),
+        .target(name: "CydeckCore"),
+        .executableTarget(name: "cydeck", dependencies: ["CydeckCore"]),
         .executableTarget(
-            name: "AIStatsMenu",
-            dependencies: ["StatsCore", .product(name: "Swiftal", package: "Swiftal")],
+            name: "CydeckMenu",
+            dependencies: ["CydeckCore", .product(name: "Swiftal", package: "Swiftal")],
             resources: [.copy("Fonts"), .process("Resources")]
         ),
-        .testTarget(name: "AIStatsMenuTests", dependencies: ["AIStatsMenu"]),
-        .testTarget(name: "StatsCoreTests", dependencies: ["StatsCore"]),
+        .testTarget(name: "CydeckMenuTests", dependencies: ["CydeckMenu"]),
+        .testTarget(name: "CydeckCoreTests", dependencies: ["CydeckCore"]),
     ],
     swiftLanguageModes: [.v5]
 )

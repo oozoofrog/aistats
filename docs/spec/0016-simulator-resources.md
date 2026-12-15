@@ -1,7 +1,7 @@
 # SDD 0016 · Simulator Resources
 
 Status · Proposed
-Issue · [#15](https://github.com/oozoofrog/aistats/issues/15)
+Issue · [#15](https://github.com/oozoofrog/cydeck/issues/15)
 Decision · [ADR 0012 · Account for visible simulator process trees without an owner registry](../adr/0012-simulator-accounting.md)
 
 ## Purpose and scope
@@ -18,7 +18,7 @@ An ADR MUST be accepted before implementation of this specification. That ADR mu
 
 This specification adds a read-only report of CPU and memory use for each booted simulator device. An agent can then see whether simulators cause the load before it starts a build or a test. ADR 0012 selects no owner source for v1. Each v1 row therefore reports `ownerUnknown: "no_source"` and names no Session. A later ADR can add an owner source.
 
-AIStats MUST NOT duplicate the Boot Budget or the Claims of a Simulator Manager. SIM-030 to SIM-033 give the checks. AIStats reports use; it does not manage devices.
+Cydeck MUST NOT duplicate the Boot Budget or the Claims of a Simulator Manager. SIM-030 to SIM-033 give the checks. Cydeck reports use; it does not manage devices.
 
 The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals.
 
@@ -35,7 +35,7 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this docu
 | Ancestor Walk | The sequence of observed parent links from a process up to pid 1. An observed link requires that the parent started no later than the child, as in `ProcessTree`. |
 | Host Service | A simulator support process outside every Device Root, for example `CoreSimulatorService`, `SimLaunchHost`, or `simdiskimaged`. |
 | Start Token | The decimal `ri_proc_start_abstime` value that `find_processes` returns as `startToken`. |
-| Session | One running `aistats mcp` server process and its presence record. See [SDD 0009](0009-agent-sessions-mcp.md). |
+| Session | One running `cydeck mcp` server process and its presence record. See [SDD 0009](0009-agent-sessions-mcp.md). |
 | Owner | The Session that started or claimed a device, from an owner source. ADR 0012 selects no owner source for v1. |
 | Synthetic Device Root | A current-user test process named `launchd_sim` that the procedure below starts. It is not a simulator device. |
 | Simulator Manager | A separate tool that limits concurrently booted devices and records which session uses each device. |
@@ -46,15 +46,15 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this docu
 
 | Fact | Evidence |
 | --- | --- |
-| The sampler reads usage for every pid and skips processes it cannot read. | [SystemSampler.swift:300](../../Sources/StatsCore/SystemSampler.swift#L300), [SystemSampler.swift:317](../../Sources/StatsCore/SystemSampler.swift#L317) |
-| One sysctl call lists pid and ppid of all current-user processes. | [Proc.swift:155](../../Sources/StatsCore/Proc.swift#L155) |
-| `get_top_processes` measures CPU for 1.0 s. | [MCPServer.swift:437](../../Sources/StatsCore/MCPServer.swift#L437) |
-| aistats already runs `xcrun` as a cancellable subprocess with a timeout and caches the result for 300 s. | [Subprocess.swift:66](../../Sources/StatsCore/Subprocess.swift#L66), [Diagnosis.swift:150](../../Sources/StatsCore/Diagnosis.swift#L150), [Diagnosis.swift:212](../../Sources/StatsCore/Diagnosis.swift#L212) |
-| `ProcessTree.measure` takes one 1.0 s sample and builds the current-user tree. | [ProcessTree.swift:82](../../Sources/StatsCore/ProcessTree.swift#L82) |
-| The tree adds each own reading to every observed ancestor and stops at agent roots. `TreeMetrics.partial` marks totals with an unreadable reading. | [ProcessTree.swift:158](../../Sources/StatsCore/ProcessTree.swift#L158), [ProcessTree.swift:7](../../Sources/StatsCore/ProcessTree.swift#L7) |
-| The tree panel lists `launchd_sim` roots under “출발점 불명 · launchd”. ORG-019 checks simulator fixtures there. | [ProcessTreeView.swift:62](../../Sources/AIStatsMenu/ProcessTreeView.swift#L62), [SDD 0017](0017-process-origin.md) |
+| The sampler reads usage for every pid and skips processes it cannot read. | [SystemSampler.swift:300](../../Sources/CydeckCore/SystemSampler.swift#L300), [SystemSampler.swift:317](../../Sources/CydeckCore/SystemSampler.swift#L317) |
+| One sysctl call lists pid and ppid of all current-user processes. | [Proc.swift:155](../../Sources/CydeckCore/Proc.swift#L155) |
+| `get_top_processes` measures CPU for 1.0 s. | [MCPServer.swift:437](../../Sources/CydeckCore/MCPServer.swift#L437) |
+| cydeck already runs `xcrun` as a cancellable subprocess with a timeout and caches the result for 300 s. | [Subprocess.swift:66](../../Sources/CydeckCore/Subprocess.swift#L66), [Diagnosis.swift:150](../../Sources/CydeckCore/Diagnosis.swift#L150), [Diagnosis.swift:212](../../Sources/CydeckCore/Diagnosis.swift#L212) |
+| `ProcessTree.measure` takes one 1.0 s sample and builds the current-user tree. | [ProcessTree.swift:82](../../Sources/CydeckCore/ProcessTree.swift#L82) |
+| The tree adds each own reading to every observed ancestor and stops at agent roots. `TreeMetrics.partial` marks totals with an unreadable reading. | [ProcessTree.swift:158](../../Sources/CydeckCore/ProcessTree.swift#L158), [ProcessTree.swift:7](../../Sources/CydeckCore/ProcessTree.swift#L7) |
+| The tree panel lists `launchd_sim` roots under “출발점 불명 · launchd”. ORG-019 checks simulator fixtures there. | [ProcessTreeView.swift:62](../../Sources/CydeckMenu/ProcessTreeView.swift#L62), [SDD 0017](0017-process-origin.md) |
 | The Agent Identity of a Session is specified in SDD 0009, not implemented. | [SDD 0009](0009-agent-sessions-mcp.md) |
-| Process arguments can hold secrets and are never returned. | [Proc.swift:80](../../Sources/StatsCore/Proc.swift#L80) |
+| Process arguments can hold secrets and are never returned. | [Proc.swift:80](../../Sources/CydeckCore/Proc.swift#L80) |
 
 Live observations on one development Mac with two booted devices (`ps`, not repeated):
 
@@ -129,16 +129,16 @@ In v1, only `no_source` occurs. ADR 0012 reserves `not_recorded` and `ended` for
 
 | ID | Requirement | Acceptance check |
 | --- | --- | --- |
-| SIM-030 | AIStats MUST NOT compute, report, or enforce a Boot Budget. | Inspect the schema and output of every surface for a budget, limit, or free slot field. |
-| SIM-031 | AIStats MUST NOT create, change, or delete a Claim. | Record modification times of the Simulator Manager data before and after 20 calls. Verify no change. |
-| SIM-032 | AIStats MUST NOT boot, shut down, erase, create, or delete a simulator device. | Inspect the subprocess calls of the tool with a test hook. Verify zero subprocess calls, because ADR 0012 uses no identity source. |
-| SIM-033 | AIStats MUST NOT install, launch, or terminate an app in a simulator device. | Same check as SIM-032. |
+| SIM-030 | Cydeck MUST NOT compute, report, or enforce a Boot Budget. | Inspect the schema and output of every surface for a budget, limit, or free slot field. |
+| SIM-031 | Cydeck MUST NOT create, change, or delete a Claim. | Record modification times of the Simulator Manager data before and after 20 calls. Verify no change. |
+| SIM-032 | Cydeck MUST NOT boot, shut down, erase, create, or delete a simulator device. | Inspect the subprocess calls of the tool with a test hook. Verify zero subprocess calls, because ADR 0012 uses no identity source. |
+| SIM-033 | Cydeck MUST NOT install, launch, or terminate an app in a simulator device. | Same check as SIM-032. |
 
 ### Other surfaces
 
 | ID | Requirement | Acceptance check |
 | --- | --- | --- |
-| SIM-040 | `aistats sims --json` MUST print the JSON object of `get_simulator_usage`. | Run the command and the stdio probe. Compare the field sets. |
+| SIM-040 | `cydeck sims --json` MUST print the JSON object of `get_simulator_usage`. | Run the command and the stdio probe. Compare the field sets. |
 | SIM-041 | `diagnose_system` with `purpose: "heavy_work"` MAY add the combined simulator CPU as evidence. | Not applicable. |
 | SIM-042 | The app MAY show one row per booted device with CPU and memory. | Not applicable. |
 | SIM-043 | An app simulator section MUST NOT show a Boot Budget or Claim state. | Inspect the section with two booted devices. |

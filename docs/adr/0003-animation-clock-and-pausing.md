@@ -4,7 +4,7 @@ Status: Accepted
 
 ## Context
 
-AIStats uses one model with two possible Hosts. Popover and window lifecycle callbacks update a set of visible panels. The model's two-second timer also supports the Status Item and history while both Hosts are closed. The redesign adds ambient loops and bounded transitions with a separate rendering lifetime. [main.swift:74](../../Sources/AIStatsMenu/main.swift#L74), [AppModel.swift:47](../../Sources/AIStatsMenu/AppModel.swift#L47), [AppModel.swift:71](../../Sources/AIStatsMenu/AppModel.swift#L71), [AppModel.swift:90](../../Sources/AIStatsMenu/AppModel.swift#L90)
+Cydeck uses one model with two possible Hosts. Popover and window lifecycle callbacks update a set of visible panels. The model's two-second timer also supports the Status Item and history while both Hosts are closed. The redesign adds ambient loops and bounded transitions with a separate rendering lifetime. [main.swift:74](../../Sources/CydeckMenu/main.swift#L74), [AppModel.swift:47](../../Sources/CydeckMenu/AppModel.swift#L47), [AppModel.swift:71](../../Sources/CydeckMenu/AppModel.swift#L71), [AppModel.swift:90](../../Sources/CydeckMenu/AppModel.swift#L90)
 
 ## Decision drivers
 

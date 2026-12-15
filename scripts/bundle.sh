@@ -2,10 +2,10 @@
 # Build in a temporary directory and atomically install the signed app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ "$PWD" == /Volumes/eyedisk/* || -d /Volumes/eyedisk ]]; then
-  [[ "$(stat -f %d /Volumes/eyedisk)" != "$(stat -f %d /Volumes)" ]] || exit 1
-  export TMPDIR=/Volumes/eyedisk/tmp
-  BUILD_ROOT=/Volumes/eyedisk/build/aistats
+if [[ "$PWD" == /Volumes/InternalFast/* || -d /Volumes/InternalFast ]]; then
+  [[ "$(stat -f %d /Volumes/InternalFast)" != "$(stat -f %d /Volumes)" ]] || exit 1
+  export TMPDIR=/Volumes/InternalFast/tmp
+  BUILD_ROOT=/Volumes/InternalFast/build/cydeck
 else
   BUILD_ROOT="${TMPDIR:-/tmp}"
 fi
@@ -18,17 +18,17 @@ cleanup() {
 }
 trap cleanup EXIT
 SWIFT=(swift build --scratch-path "$BUILD" -c release)
-"${SWIFT[@]}" --product AIStatsMenu
-"${SWIFT[@]}" --product aistats
+"${SWIFT[@]}" --product CydeckMenu
+"${SWIFT[@]}" --product cydeck
 BIN=$("${SWIFT[@]}" --show-bin-path)
 
-APP=/Applications/AIStats.app
-INSTALL_STAGE=$(mktemp -d /Applications/.aistats-install.XXXXXX)
-STAGE="$INSTALL_STAGE/AIStats.app"
+APP=/Applications/Cydeck.app
+INSTALL_STAGE=$(mktemp -d /Applications/.cydeck-install.XXXXXX)
+STAGE="$INSTALL_STAGE/Cydeck.app"
 mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
-cp "$BIN/AIStatsMenu" "$STAGE/Contents/MacOS/AIStatsMenu"
-cp "$BIN/aistats" "$STAGE/Contents/MacOS/aistats"
-FONT_BUNDLE="$BIN/AIStats_AIStatsMenu.bundle"
+cp "$BIN/CydeckMenu" "$STAGE/Contents/MacOS/CydeckMenu"
+cp "$BIN/cydeck" "$STAGE/Contents/MacOS/cydeck"
+FONT_BUNDLE="$BIN/Cydeck_CydeckMenu.bundle"
 FONT_DIR="$FONT_BUNDLE/Contents/Resources/Fonts"
 if [ ! -d "$FONT_DIR" ]; then FONT_DIR="$FONT_BUNDLE/Fonts"; fi
 for file in Orbitron-{Black,Bold}.ttf JetBrainsMono-{Regular,Bold}.ttf {Orbitron,JetBrainsMono}-OFL.txt NOTICE.md; do
@@ -40,14 +40,14 @@ done
 cp -R "$FONT_BUNDLE" "$STAGE/Contents/Resources/"
 cp Resources/Info.plist "$STAGE/Contents/Info.plist"
 cp Resources/AppIcon.icns "$STAGE/Contents/Resources/AppIcon.icns"
-CLI_VERSION=$("$STAGE/Contents/MacOS/aistats" version)
+CLI_VERSION=$("$STAGE/Contents/MacOS/cydeck" version)
 APP_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$STAGE/Contents/Info.plist")
 if [[ "$CLI_VERSION" != "$APP_VERSION" ]]; then
   echo "Version mismatch: CLI $CLI_VERSION, app $APP_VERSION" >&2
   exit 1
 fi
-IDENTITY="${AISTATS_SIGN_IDENTITY:--}"
-codesign --force --sign "$IDENTITY" "$STAGE/Contents/MacOS/aistats"
+IDENTITY="${CYDECK_SIGN_IDENTITY:--}"
+codesign --force --sign "$IDENTITY" "$STAGE/Contents/MacOS/cydeck"
 codesign --force --sign "$IDENTITY" "$STAGE"
 codesign --verify --strict "$STAGE"
 if [ -d "$APP" ]; then

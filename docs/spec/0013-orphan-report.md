@@ -1,7 +1,7 @@
 # SDD 0013 · Orphan Report
 
 Status · Proposed
-Issue · [#12](https://github.com/oozoofrog/aistats/issues/12)
+Issue · [#12](https://github.com/oozoofrog/cydeck/issues/12)
 Decision · [ADR 0009 · Record observed descendant identities for the orphan report](../adr/0009-orphan-lineage.md)
 
 ## Purpose and scope
@@ -30,7 +30,7 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this docu
 
 | Term | Meaning |
 | --- | --- |
-| Session | One running `aistats mcp` server process and its presence record. See [SDD 0009](0009-agent-sessions-mcp.md). |
+| Session | One running `cydeck mcp` server process and its presence record. See [SDD 0009](0009-agent-sessions-mcp.md). |
 | Agent Process | The parent process of a Server Process, recorded on `initialize`. See [SDD 0009](0009-agent-sessions-mcp.md). |
 | Agent Identity | The pid and Start Token of an Agent Process. |
 | Start Token | The decimal `ri_proc_start_abstime` value that `find_processes` returns as `startToken`. |
@@ -50,19 +50,19 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this docu
 
 | Fact | Evidence |
 | --- | --- |
-| The Server Process removes its presence record at shutdown. No record of the Session remains after it ends. | [MCPServer.swift:127](../../Sources/StatsCore/MCPServer.swift#L127) |
-| A presence record of an exited pid is deleted when any reader lists Sessions. | [Store.swift:415](../../Sources/StatsCore/Store.swift#L415) |
-| A presence record holds the Server Process identity and the Agent Identity recorded on `initialize`. | [Store.swift:332](../../Sources/StatsCore/Store.swift#L332), [MCPServer.swift:321](../../Sources/StatsCore/MCPServer.swift#L321) |
-| Tracks stop with reason `session_ended` when the Session ends. | [MCPServer.swift:126](../../Sources/StatsCore/MCPServer.swift#L126) |
-| One sysctl call lists pid and ppid of all current-user processes without root. | [Proc.swift:162](../../Sources/StatsCore/Proc.swift#L162) |
-| The executable name is the last path component of the executable path, or the kernel command name. | [Proc.swift:274](../../Sources/StatsCore/Proc.swift#L274) |
-| The tracker already polls for new children every 250 ms during a track. | [ProcessTracker.swift:540](../../Sources/StatsCore/ProcessTracker.swift#L540) |
-| aistats terminates only the process group of its own subprocesses. | [Subprocess.swift:135](../../Sources/StatsCore/Subprocess.swift#L135) |
-| The app has a Confirmation Dialog with Cancel as the default. It accepts only a registration replacement consent. | [ConfirmationDialog.swift:5](../../Sources/AIStatsMenu/ConfirmationDialog.swift#L5), [ConfirmationDialog.swift:21](../../Sources/AIStatsMenu/ConfirmationDialog.swift#L21), [ADR 0007](../adr/0007-confirmation-dialog-hosting.md) |
-| The app refreshes every 2 s. It reads the process table only while a Host is exposed. | [AppModel.swift:37](../../Sources/AIStatsMenu/AppModel.swift#L37), [AppModel.swift:142](../../Sources/AIStatsMenu/AppModel.swift#L142) |
-| Existing JSON Lines compaction keeps a line count. It has no age or byte limit. | [Store.swift:50](../../Sources/StatsCore/Store.swift#L50) |
-| The agents directory is created with mode 0700. | [Store.swift:399](../../Sources/StatsCore/Store.swift#L399) |
-| Process arguments can hold secrets and are never returned. | [Proc.swift:80](../../Sources/StatsCore/Proc.swift#L80) |
+| The Server Process removes its presence record at shutdown. No record of the Session remains after it ends. | [MCPServer.swift:127](../../Sources/CydeckCore/MCPServer.swift#L127) |
+| A presence record of an exited pid is deleted when any reader lists Sessions. | [Store.swift:415](../../Sources/CydeckCore/Store.swift#L415) |
+| A presence record holds the Server Process identity and the Agent Identity recorded on `initialize`. | [Store.swift:332](../../Sources/CydeckCore/Store.swift#L332), [MCPServer.swift:321](../../Sources/CydeckCore/MCPServer.swift#L321) |
+| Tracks stop with reason `session_ended` when the Session ends. | [MCPServer.swift:126](../../Sources/CydeckCore/MCPServer.swift#L126) |
+| One sysctl call lists pid and ppid of all current-user processes without root. | [Proc.swift:162](../../Sources/CydeckCore/Proc.swift#L162) |
+| The executable name is the last path component of the executable path, or the kernel command name. | [Proc.swift:274](../../Sources/CydeckCore/Proc.swift#L274) |
+| The tracker already polls for new children every 250 ms during a track. | [ProcessTracker.swift:540](../../Sources/CydeckCore/ProcessTracker.swift#L540) |
+| cydeck terminates only the process group of its own subprocesses. | [Subprocess.swift:135](../../Sources/CydeckCore/Subprocess.swift#L135) |
+| The app has a Confirmation Dialog with Cancel as the default. It accepts only a registration replacement consent. | [ConfirmationDialog.swift:5](../../Sources/CydeckMenu/ConfirmationDialog.swift#L5), [ConfirmationDialog.swift:21](../../Sources/CydeckMenu/ConfirmationDialog.swift#L21), [ADR 0007](../adr/0007-confirmation-dialog-hosting.md) |
+| The app refreshes every 2 s. It reads the process table only while a Host is exposed. | [AppModel.swift:37](../../Sources/CydeckMenu/AppModel.swift#L37), [AppModel.swift:142](../../Sources/CydeckMenu/AppModel.swift#L142) |
+| Existing JSON Lines compaction keeps a line count. It has no age or byte limit. | [Store.swift:50](../../Sources/CydeckCore/Store.swift#L50) |
+| The agents directory is created with mode 0700. | [Store.swift:399](../../Sources/CydeckCore/Store.swift#L399) |
+| Process arguments can hold secrets and are never returned. | [Proc.swift:80](../../Sources/CydeckCore/Proc.swift#L80) |
 
 Live observations on one development Mac (not repeated for this document):
 
@@ -80,7 +80,7 @@ ADR 0009 gives the cost of one current-user table read measured with a read-only
 
 | ID | Requirement | Acceptance check |
 | --- | --- | --- |
-| ORP-001 | During Active Recording, AIStats MUST write a Lineage Record for each observed Descendant. | Expose a Host. Test agent starts a shell that runs `sleep 600` in the foreground for 10 s. Read the store. Verify one Lineage Record for `sleep`. Repeat with both Hosts closed and Closed-Panel Recording on. |
+| ORP-001 | During Active Recording, Cydeck MUST write a Lineage Record for each observed Descendant. | Expose a Host. Test agent starts a shell that runs `sleep 600` in the foreground for 10 s. Read the store. Verify one Lineage Record for `sleep`. Repeat with both Hosts closed and Closed-Panel Recording on. |
 | ORP-002 | A Lineage Record MUST contain pid, Start Token, executable name, Agent Identity, Session name, and first-seen time. | Validate one record from the ORP-001 check. |
 | ORP-003 | A Lineage Record MUST NOT contain arguments, environment values, working directories, or executable paths. | Start a Descendant with a unique marker argument and environment value. Search the store files for both markers. |
 | ORP-004 | During Active Recording, the recorder MUST observe each Descendant that remains a Descendant for at least 2 s. | Test agent starts 20 children that each live 2 s at random offsets. Verify 20 Lineage Records. Run once with a Host exposed and once with both Hosts closed and Closed-Panel Recording on. |
@@ -88,7 +88,7 @@ ADR 0009 gives the cost of one current-user table read measured with a read-only
 | ORP-006 | Recording MUST NOT require root, an entitlement, or Endpoint Security. | Inspect the signed binary entitlements. Run ORP-001 as a standard user. |
 | ORP-007 | Recording MUST add at most 0.5% of one core, averaged over 60 s with 8 Sessions. This applies with a Host exposed and with both Hosts closed. | Run `scripts/measure-cpu.swift` on the app process with and without recording, with 8 live Sessions. Exposed run: one Host exposed as in the SDD 0001 Open quiet scenario. Closed run: both Hosts closed and Closed-Panel Recording on. Compare the averages of each run separately. |
 | ORP-008 | The store MUST stay within the ADR 0009 size limit and retention rules. | Write fixture records beyond 2 MiB. Include Descendant records of exited processes, a live Descendant record first seen 8 days earlier, unreferenced Session records of exited agents, coverage intervals that ended more than 7 days ago, and more than 2,000 coverage intervals. Run a compaction. Verify the ADR 0009 removal order: exited Descendant records, unreferenced Session records, coverage older than 7 days, coverage beyond 2,000 intervals, then Descendant records with the newest first-seen time first. Verify that the 8-day live record remains, each coverage interval is one line, and the file is at most 1.5 MiB after eviction. |
-| ORP-009 | The store MUST reside under the AIStats data directory in a directory with mode 0700. | Run with `AISTATS_HOME` set to a disposable directory. Inspect the path and mode. |
+| ORP-009 | The store MUST reside under the Cydeck data directory in a directory with mode 0700. | Run with `CYDECK_HOME` set to a disposable directory. Inspect the path and mode. |
 
 ### Activation, storage, and coverage
 
@@ -96,7 +96,7 @@ ADR 0009 gives the cost of one current-user table read measured with a read-only
 | --- | --- | --- |
 | ORP-040 | The app MUST be the only process that writes the store. | Run every MCP and CLI report path against a fixture store. Compare file bytes, modes, and modification times before and after. Start a second app instance. Verify that it does not write. |
 | ORP-041 | The Lineage Recorder MUST read the process table only during Active Recording. | Trace recorder reads with one live Session. Expose a Host and verify reads at 1 s intervals. Close both Hosts with Closed-Panel Recording off. Verify zero reads from 2 s after close. End the last Session. Verify zero reads from 62 s after its end. |
-| ORP-042 | Closed-Panel Recording MUST be off in a fresh profile. The app MUST store the setting in its user defaults domain under the key `lineageClosedPanelRecording`. | Delete the key from the app's defaults domain. Launch with an empty `AISTATS_HOME`. Close both Hosts with a live Session. Verify zero recorder reads. Turn the setting on. Verify reads and the key value `true`. Turn it off. Verify zero reads from 2 s later. Verify that no file under `AISTATS_HOME` holds the setting. |
+| ORP-042 | Closed-Panel Recording MUST be off in a fresh profile. The app MUST store the setting in its user defaults domain under the key `lineageClosedPanelRecording`. | Delete the key from the app's defaults domain. Launch with an empty `CYDECK_HOME`. Close both Hosts with a live Session. Verify zero recorder reads. Turn the setting on. Verify reads and the key value `true`. Turn it off. Verify zero reads from 2 s later. Verify that no file under `CYDECK_HOME` holds the setting. |
 | ORP-043 | A Descendant record MUST NOT contain the Chain, intermediate pids, or intermediate names. | Test agent → shell → child. Read the child record. Verify only the ORP-002 fields, `lastConfirmedAt`, and the record type. |
 | ORP-044 | The store MUST keep one Session record per Agent Identity. Each Session line MUST hold the complete record. A reader MUST use the last decodable Session line of an Agent Identity. | Restart the Server Process under one test agent. Start a second Session under the same agent. Before a compaction, verify that the last Session line of that Agent Identity lists three server identities and that the report resolves one Session. Run a compaction. Verify exactly one Session line with three server identities. Verify that the first server exit does not end the Session. |
 | ORP-045 | The writer MUST hold an exclusive lock for each append and compaction and replace the file atomically. | Run 100 report calls during repeated compactions. Verify that no call reports `unreadableRecords`. Verify file mode 0600 after each compaction. |
@@ -110,10 +110,10 @@ ADR 0009 gives the cost of one current-user table read measured with a read-only
 
 | ID | Requirement | Acceptance check |
 | --- | --- | --- |
-| ORP-010 | AIStats MUST report a process as an Orphan Candidate only with evidence from Table 1. | Start `sleep 600` from a Terminal shell outside any agent. Verify that the report does not contain it. |
-| ORP-011 | AIStats MUST verify the Start Token of a candidate before each report. | Fixture store with a record whose pid now belongs to a newer process. Verify that the report omits it. |
-| ORP-012 | AIStats MUST NOT report a process whose Ancestor Walk reaches a live Agent Process. | Agent A ends while its child runs under a still-live agent B. Verify that the report omits the child. |
-| ORP-013 | AIStats MUST NOT report Agent Processes or aistats Server Processes. | Fixture store that records a nested agent and an `aistats mcp` process. Verify that the report omits both. |
+| ORP-010 | Cydeck MUST report a process as an Orphan Candidate only with evidence from Table 1. | Start `sleep 600` from a Terminal shell outside any agent. Verify that the report does not contain it. |
+| ORP-011 | Cydeck MUST verify the Start Token of a candidate before each report. | Fixture store with a record whose pid now belongs to a newer process. Verify that the report omits it. |
+| ORP-012 | Cydeck MUST NOT report a process whose Ancestor Walk reaches a live Agent Process. | Agent A ends while its child runs under a still-live agent B. Verify that the report omits the child. |
+| ORP-013 | Cydeck MUST NOT report Agent Processes or cydeck Server Processes. | Fixture store that records a nested agent and an `cydeck mcp` process. Verify that the report omits both. |
 | ORP-014 | A Lineage Record MUST become an Orphan Candidate within 10 s after its Agent Process ends. | Test agent starts `sleep 600` in the foreground and exits. Poll the report every second. Repeat with the app quit after the record is written. |
 
 #### Table 1 · Evidence values
@@ -135,8 +135,8 @@ ADR 0009 gives the cost of one current-user table read measured with a read-only
 | ORP-025 | `structuredContent` MUST fit the response budget of [SDD 0005](0005-response-size-budget.md). | Measure the ORP-024 result in bytes. |
 | ORP-026 | The tool description MUST state that an empty list covers only the time since `coverageSince`. | Read the tool description in `tools/list`. |
 | ORP-027 | The MCP tool and the CLI MUST NOT signal, stop, or terminate any process. | Inspect the tool schema and CLI usage for such an action. Run every report path with a fixture candidate. Verify that it still runs. |
-| ORP-028 | `aistats orphans --json` MUST print the JSON object of the MCP report. | Run the command and the stdio probe. Compare the field sets. |
-| ORP-029 | `aistats orphans` MUST exit with 0 for an empty or non-empty report. | Run with an empty store and with one candidate. Check the exit code. |
+| ORP-028 | `cydeck orphans --json` MUST print the JSON object of the MCP report. | Run the command and the stdio probe. Compare the field sets. |
+| ORP-029 | `cydeck orphans` MUST exit with 0 for an empty or non-empty report. | Run with an empty store and with one candidate. Check the exit code. |
 
 ### App action
 
@@ -153,7 +153,7 @@ ADR 0009 gives the cost of one current-user table read measured with a read-only
 
 ## Non-goals
 
-- Automatic termination, by AIStats, an agent, a hook, or a timer.
+- Automatic termination, by Cydeck, an agent, a hook, or a timer.
 - Termination through MCP or the CLI.
 - Attribution of processes that were never Descendants, such as Xcode build services or simulators under launchd.
 - Processes of other users.
@@ -177,7 +177,7 @@ ADR 0009 gives the cost of one current-user table read measured with a read-only
 Resolved by ADR 0009:
 
 - The recorder is the app. A detached job that reparents before the first observation has unknown origin.
-- AIStats does not read process groups, session ids, or environment markers as evidence.
+- Cydeck does not read process groups, session ids, or environment markers as evidence.
 - A Server Process restart during one agent run keeps the same Session record. Only the Agent Process exit ends ownership.
 - App downtime and Closed-Panel Recording off leave Coverage Gaps. The report discloses them.
 - No dismiss action exists. A separate ADR must decide one.

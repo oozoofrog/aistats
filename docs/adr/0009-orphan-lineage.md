@@ -4,15 +4,15 @@ Status: Accepted
 
 ## Context
 
-[SDD 0013](../spec/0013-orphan-report.md) needs evidence from before a parent exits. A live tree cannot recover a parent that has already disappeared. A Server Process removes its presence record at shutdown. [MCPServer.swift:127](../../Sources/StatsCore/MCPServer.swift#L127) A detached job reparents to pid 1 when its intermediate shell exits.
+[SDD 0013](../spec/0013-orphan-report.md) needs evidence from before a parent exits. A live tree cannot recover a parent that has already disappeared. A Server Process removes its presence record at shutdown. [MCPServer.swift:127](../../Sources/CydeckCore/MCPServer.swift#L127) A detached job reparents to pid 1 when its intermediate shell exits.
 
 Existing rules constrain a recorder in the app:
 
 - [SDD 0001](../spec/0001-cyberpunk-panel.md#performance-budgets) PERF-010 prohibited every process scan without an Exposed Host. PERF-004 limits the closed-panel mean CPU Percentage to below 1%.
-- The app refreshes every 2 s. [AppModel.swift:37](../../Sources/AIStatsMenu/AppModel.swift#L37) It reads the process table only for an Exposed Host. [AppModel.swift:142](../../Sources/AIStatsMenu/AppModel.swift#L142)
+- The app refreshes every 2 s. [AppModel.swift:37](../../Sources/CydeckMenu/AppModel.swift#L37) It reads the process table only for an Exposed Host. [AppModel.swift:142](../../Sources/CydeckMenu/AppModel.swift#L142)
 - [SDD 0017](../spec/0017-process-origin.md) ORG-013 stops process sampling when both Hosts close.
-- Existing JSON Lines compaction keeps a line count. It has no age or byte limit. [Store.swift:50](../../Sources/StatsCore/Store.swift#L50)
-- The Confirmation Dialog accepts only a registration `ReplacementConsent`. [ConfirmationDialog.swift:5](../../Sources/AIStatsMenu/ConfirmationDialog.swift#L5)
+- Existing JSON Lines compaction keeps a line count. It has no age or byte limit. [Store.swift:50](../../Sources/CydeckCore/Store.swift#L50)
+- The Confirmation Dialog accepts only a registration `ReplacementConsent`. [ConfirmationDialog.swift:5](../../Sources/CydeckMenu/ConfirmationDialog.swift#L5)
 
 A read-only probe ran on 2026-11-21 on one Apple silicon development Mac with macOS 27.2.1. The probe is context for the budgets. It is not evidence for any limit, and it is not in the repository. Its method is given here so that a reader can repeat it:
 
@@ -153,7 +153,7 @@ Case 2 applies when the agent exits while the app does not run, while the settin
 
 ### Storage, format, and concurrency
 
-The store is `lineage/v1.jsonl` under the AIStats data directory (`AISTATS_HOME`). The directory mode is 0700. The file mode is 0600.
+The store is `lineage/v1.jsonl` under the Cydeck data directory (`CYDECK_HOME`). The directory mode is 0700. The file mode is 0600.
 
 The file name carries the format version. A reader reads only the file of its own version. If only another version file exists, the report returns no rows and the reason `lineage_version_unsupported`. A new format version starts a new file and a new coverage interval. A reader skips a line that fails to decode. The report gives the number of skipped lines in `unreadableRecords`.
 
@@ -164,7 +164,7 @@ Concurrency follows the precedent of [ADR 0008](0008-cross-session-track-cursors
 - Compaction writes a temporary 0600 file in the same directory. It then renames that file over `v1.jsonl`.
 - A reader never writes, renames, or deletes a store file. This differs from the presence listing, which deletes records of exited pids.
 
-The Closed-Panel Recording setting is a Boolean in the app's user defaults domain under the key `lineageClosedPanelRecording`. This follows the existing `originAlerts` setting. A missing key means off. The store under `AISTATS_HOME` does not hold the setting. The MCP server and the CLI do not read it.
+The Closed-Panel Recording setting is a Boolean in the app's user defaults domain under the key `lineageClosedPanelRecording`. This follows the existing `originAlerts` setting. A missing key means off. The store under `CYDECK_HOME` does not hold the setting. The MCP server and the CLI do not read it.
 
 ### Retention
 
@@ -209,13 +209,13 @@ With every record within its budget, steps 2 to 5 keep the file below 2 MiB, and
 
 The recorder reads no arguments, environment values, working directories, process group ids, or session ids.
 
-The recorder reads the executable path of each new pid with `proc_pidpath`. [Proc.swift:273](../../Sources/StatsCore/Proc.swift#L273) It derives the executable name from the path: the last path component, or the kernel command name when the path is unreadable or empty. [Proc.swift:274](../../Sources/StatsCore/Proc.swift#L274) The path stays in memory only for this derivation. The recorder does not store, log, cache, or report the path. ORP-003 checks the store.
+The recorder reads the executable path of each new pid with `proc_pidpath`. [Proc.swift:273](../../Sources/CydeckCore/Proc.swift#L273) It derives the executable name from the path: the last path component, or the kernel command name when the path is unreadable or empty. [Proc.swift:274](../../Sources/CydeckCore/Proc.swift#L274) The path stays in memory only for this derivation. The recorder does not store, log, cache, or report the path. ORP-003 checks the store.
 
 A custom binary name can reveal a project name. The name stays on disk while the process runs. After the process exits, the name stays until the next successful compaction: at most 10 minutes during Active Recording, or until the next recorder start while the app does not record. The report returns the same name that `find_processes` already returns for a live process.
 
 ### Report surface
 
-The report is the separate MCP tool `get_orphan_processes` and the CLI command `aistats orphans`. This ADR rejects a section of `get_agent_sessions`. `get_agent_sessions` measures CPU over an interval (AGT-030). ORP-023 prohibits interval measurement in the orphan report. A section would also share one 4,096-byte budget with session and origin rows.
+The report is the separate MCP tool `get_orphan_processes` and the CLI command `cydeck orphans`. This ADR rejects a section of `get_agent_sessions`. `get_agent_sessions` measures CPU over an interval (AGT-030). ORP-023 prohibits interval measurement in the orphan report. A section would also share one 4,096-byte budget with session and origin rows.
 
 The report object always contains these fields. SDD 0013 ORP-021 and ORP-022 list them.
 

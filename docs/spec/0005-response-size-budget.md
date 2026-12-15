@@ -1,11 +1,11 @@
 # SDD 0005 · Response Size Budget
 
 Status · Proposed
-Issue · [#4](https://github.com/oozoofrog/aistats/issues/4)
+Issue · [#4](https://github.com/oozoofrog/cydeck/issues/4)
 
 ## Purpose and scope
 
-This specification covers the size of successful results from the eight `aistats` MCP tools. A Result goes into the context of an AI agent. Today only `find_processes`, `track_processes`, and error text have a size limit. Other Results can exceed 10 KB per line. This specification sets one Payload Budget for Structured content and a limit for the Summary. It defines how the server trims a Result that would exceed the budget. It removes one redundant per-point field from `get_stats_history`. It does not cover `tools/list`, the server instructions, CLI output, or files on disk.
+This specification covers the size of successful results from the eight `cydeck` MCP tools. A Result goes into the context of an AI agent. Today only `find_processes`, `track_processes`, and error text have a size limit. Other Results can exceed 10 KB per line. This specification sets one Payload Budget for Structured content and a limit for the Summary. It defines how the server trims a Result that would exceed the budget. It removes one redundant per-point field from `get_stats_history`. It does not cover `tools/list`, the server instructions, CLI output, or files on disk.
 
 The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals.
 
@@ -45,34 +45,34 @@ Token counts in this document are estimates at about 4 bytes per token. No token
 
 ### Current limits
 
-- `maxResponseBytes` is 4,096. Its comment says that every tool response stays within it. See [MCPServer.swift:13](../../Sources/StatsCore/MCPServer.swift#L13) to [MCPServer.swift:14](../../Sources/StatsCore/MCPServer.swift#L14).
+- `maxResponseBytes` is 4,096. Its comment says that every tool response stays within it. See [MCPServer.swift:13](../../Sources/CydeckCore/MCPServer.swift#L13) to [MCPServer.swift:14](../../Sources/CydeckCore/MCPServer.swift#L14).
 - The server enforces the limit on the Line Size only in three places:
-  - `find_processes` drops rows until the line fits. See [MCPServer.swift:471](../../Sources/StatsCore/MCPServer.swift#L471) to [MCPServer.swift:475](../../Sources/StatsCore/MCPServer.swift#L475).
-  - `track_processes` trims the report. See [MCPServer.swift:533](../../Sources/StatsCore/MCPServer.swift#L533) to [MCPServer.swift:539](../../Sources/StatsCore/MCPServer.swift#L539) and [ProcessTracker.swift:224](../../Sources/StatsCore/ProcessTracker.swift#L224) to [ProcessTracker.swift:313](../../Sources/StatsCore/ProcessTracker.swift#L313).
-  - Error text is clipped. See [MCPServer.swift:668](../../Sources/StatsCore/MCPServer.swift#L668) to [MCPServer.swift:698](../../Sources/StatsCore/MCPServer.swift#L698).
-- These tools have no limit: `get_system_stats` ([MCPServer.swift:427](../../Sources/StatsCore/MCPServer.swift#L427)), `get_top_processes` ([MCPServer.swift:433](../../Sources/StatsCore/MCPServer.swift#L433)), `get_stats_history` ([MCPServer.swift:441](../../Sources/StatsCore/MCPServer.swift#L441)), `diagnose_system` ([MCPServer.swift:459](../../Sources/StatsCore/MCPServer.swift#L459)), `get_environment` ([MCPServer.swift:481](../../Sources/StatsCore/MCPServer.swift#L481)), and `wait_for` ([MCPServer.swift:585](../../Sources/StatsCore/MCPServer.swift#L585)).
-- The `track_processes` description promises responses under 4 KiB with `…Omitted` counts. See [MCPServer.swift:375](../../Sources/StatsCore/MCPServer.swift#L375).
-- Existing tests check the 4,096-byte Line Size for track status and error lines. See [MCPAndRegistrationTests.swift:304](../../Tests/StatsCoreTests/MCPAndRegistrationTests.swift#L304) and [ReReviewRegressionTests.swift:255](../../Tests/StatsCoreTests/ReReviewRegressionTests.swift#L255).
+  - `find_processes` drops rows until the line fits. See [MCPServer.swift:471](../../Sources/CydeckCore/MCPServer.swift#L471) to [MCPServer.swift:475](../../Sources/CydeckCore/MCPServer.swift#L475).
+  - `track_processes` trims the report. See [MCPServer.swift:533](../../Sources/CydeckCore/MCPServer.swift#L533) to [MCPServer.swift:539](../../Sources/CydeckCore/MCPServer.swift#L539) and [ProcessTracker.swift:224](../../Sources/CydeckCore/ProcessTracker.swift#L224) to [ProcessTracker.swift:313](../../Sources/CydeckCore/ProcessTracker.swift#L313).
+  - Error text is clipped. See [MCPServer.swift:668](../../Sources/CydeckCore/MCPServer.swift#L668) to [MCPServer.swift:698](../../Sources/CydeckCore/MCPServer.swift#L698).
+- These tools have no limit: `get_system_stats` ([MCPServer.swift:427](../../Sources/CydeckCore/MCPServer.swift#L427)), `get_top_processes` ([MCPServer.swift:433](../../Sources/CydeckCore/MCPServer.swift#L433)), `get_stats_history` ([MCPServer.swift:441](../../Sources/CydeckCore/MCPServer.swift#L441)), `diagnose_system` ([MCPServer.swift:459](../../Sources/CydeckCore/MCPServer.swift#L459)), `get_environment` ([MCPServer.swift:481](../../Sources/CydeckCore/MCPServer.swift#L481)), and `wait_for` ([MCPServer.swift:585](../../Sources/CydeckCore/MCPServer.swift#L585)).
+- The `track_processes` description promises responses under 4 KiB with `…Omitted` counts. See [MCPServer.swift:375](../../Sources/CydeckCore/MCPServer.swift#L375).
+- Existing tests check the 4,096-byte Line Size for track status and error lines. See [MCPAndRegistrationTests.swift:304](../../Tests/CydeckCoreTests/MCPAndRegistrationTests.swift#L304) and [ReReviewRegressionTests.swift:255](../../Tests/CydeckCoreTests/ReReviewRegressionTests.swift#L255).
 
 ### Why the Line Size is about twice the Payload Size
 
-The Text block holds the Summary and the same JSON as Structured content. See [MCPServer.swift:605](../../Sources/StatsCore/MCPServer.swift#L605) to [MCPServer.swift:624](../../Sources/StatsCore/MCPServer.swift#L624). [SDD 0004](0004-summary-facts-in-json.md) keeps this copy. One observation on Claude Code 2.1.328 showed that the model receives only Structured content. A client that reads the Text block receives the Summary and the JSON. The Payload Budget therefore limits what the model receives in both cases. The Summary limit adds a bound for Text block readers.
+The Text block holds the Summary and the same JSON as Structured content. See [MCPServer.swift:605](../../Sources/CydeckCore/MCPServer.swift#L605) to [MCPServer.swift:624](../../Sources/CydeckCore/MCPServer.swift#L624). [SDD 0004](0004-summary-facts-in-json.md) keeps this copy. One observation on Claude Code 2.1.328 showed that the model receives only Structured content. A client that reads the Text block receives the Summary and the JSON. The Payload Budget therefore limits what the model receives in both cases. The Summary limit adds a bound for Text block readers.
 
 ### History points
 
-- Each history point has both `memoryUsedPercent` and `memoryUsedBytes`. See [Store.swift:114](../../Sources/StatsCore/Store.swift#L114) to [Store.swift:115](../../Sources/StatsCore/Store.swift#L115) and [Store.swift:127](../../Sources/StatsCore/Store.swift#L127) to [Store.swift:128](../../Sources/StatsCore/Store.swift#L128).
-- `get_stats_history` accepts `maxPoints` from 0 to 60, default 20. See [MCPServer.swift:347](../../Sources/StatsCore/MCPServer.swift#L347).
-- The downsampler averages buckets, and its last point ends with the newest sample. See [Store.swift:225](../../Sources/StatsCore/Store.swift#L225) to [Store.swift:244](../../Sources/StatsCore/Store.swift#L244).
+- Each history point has both `memoryUsedPercent` and `memoryUsedBytes`. See [Store.swift:114](../../Sources/CydeckCore/Store.swift#L114) to [Store.swift:115](../../Sources/CydeckCore/Store.swift#L115) and [Store.swift:127](../../Sources/CydeckCore/Store.swift#L127) to [Store.swift:128](../../Sources/CydeckCore/Store.swift#L128).
+- `get_stats_history` accepts `maxPoints` from 0 to 60, default 20. See [MCPServer.swift:347](../../Sources/CydeckCore/MCPServer.swift#L347).
+- The downsampler averages buckets, and its last point ends with the newest sample. See [Store.swift:225](../../Sources/CydeckCore/Store.swift#L225) to [Store.swift:244](../../Sources/CydeckCore/Store.swift#L244).
 - Estimate: one point is about 230 bytes. This is (4,848 B minus the range fields) divided by 20. It is not measured per field.
 - Estimate: without `memoryUsedBytes`, 20 points still exceed the budget by a few hundred bytes. The default `maxPoints` must therefore go down, or each point must get smaller.
 
 ### Process rows
 
-- A `get_top_processes` row has `pid`, `name`, `cpuPercent`, and `memoryBytes`. See [Snapshot.swift:110](../../Sources/StatsCore/Snapshot.swift#L110) to [Snapshot.swift:117](../../Sources/StatsCore/Snapshot.swift#L117).
-- The name is the executable file name. See [Proc.swift:68](../../Sources/StatsCore/Proc.swift#L68) to [Proc.swift:77](../../Sources/StatsCore/Proc.swift#L77). A file name can have up to 255 bytes.
-- `limit` accepts 1 to 50, default 10. See [MCPServer.swift:334](../../Sources/StatsCore/MCPServer.swift#L334).
+- A `get_top_processes` row has `pid`, `name`, `cpuPercent`, and `memoryBytes`. See [Snapshot.swift:110](../../Sources/CydeckCore/Snapshot.swift#L110) to [Snapshot.swift:117](../../Sources/CydeckCore/Snapshot.swift#L117).
+- The name is the executable file name. See [Proc.swift:68](../../Sources/CydeckCore/Proc.swift#L68) to [Proc.swift:77](../../Sources/CydeckCore/Proc.swift#L77). A file name can have up to 255 bytes.
+- `limit` accepts 1 to 50, default 10. See [MCPServer.swift:334](../../Sources/CydeckCore/MCPServer.swift#L334).
 - [SDD 0003](0003-top-process-identity.md) adds `startToken` and `ppid` to each row. Estimate: this adds about 40 bytes per row. With `limit` 50, the estimated Payload Size is about 5.9 KB, which exceeds the budget.
-- The `get_top_processes` Summary is a table with one line per row. See [MCPServer.swift:806](../../Sources/StatsCore/MCPServer.swift#L806) to [MCPServer.swift:814](../../Sources/StatsCore/MCPServer.swift#L814). With `limit` 50, the table is longer than the JSON.
+- The `get_top_processes` Summary is a table with one line per row. See [MCPServer.swift:806](../../Sources/CydeckCore/MCPServer.swift#L806) to [MCPServer.swift:814](../../Sources/CydeckCore/MCPServer.swift#L814). With `limit` 50, the table is longer than the JSON.
 
 ## Requirements
 
@@ -84,7 +84,7 @@ The Text block holds the Summary and the same JSON as Structured content. See [M
 | RSZ-002 | RSZ-001 MUST apply to each argument combination that the input schema accepts. | Same test. Include `maxPoints` 60 with `minutes` 60, and `limit` 50 with each `sort` value. |
 | RSZ-003 | The Summary MUST NOT exceed 512 bytes. | Same test. Remove the trailing JSON from the Text block. Measure the remainder. |
 | RSZ-004 | The Line Size of a Result MUST NOT exceed 9,216 bytes. | Same test. Measure each response line. |
-| RSZ-005 | `find_processes` and `track_processes` MUST keep their Line Size limit of 4,096 bytes. | The existing tests at [MCPAndRegistrationTests.swift:304](../../Tests/StatsCoreTests/MCPAndRegistrationTests.swift#L304) and [ReReviewRegressionTests.swift:255](../../Tests/StatsCoreTests/ReReviewRegressionTests.swift#L255) pass. Add a `find_processes` test with the Table 3 Fixture. Assert its Line Size. |
+| RSZ-005 | `find_processes` and `track_processes` MUST keep their Line Size limit of 4,096 bytes. | The existing tests at [MCPAndRegistrationTests.swift:304](../../Tests/CydeckCoreTests/MCPAndRegistrationTests.swift#L304) and [ReReviewRegressionTests.swift:255](../../Tests/CydeckCoreTests/ReReviewRegressionTests.swift#L255) pass. Add a `find_processes` test with the Table 3 Fixture. Assert its Line Size. |
 | RSZ-006 | Error responses MUST keep their Line Size limit of 4,096 bytes. | Send a `track_processes` status call with a 6,000-character `trackId`. Assert the Line Size. |
 
 The 9,216-byte Line Size limit is two Payload Budgets, one Summary, and 512 bytes for the JSON-RPC envelope. The JSON copy in the Text block is a JSON string, so each quote in it is escaped with one more byte. This escape overhead is not in the sum. See Open questions.
@@ -150,7 +150,7 @@ Tests can create long process names with a copy of a short-lived system binary u
 - The size of `tools/list`. See [SDD 0012](0012-schema-dedup.md).
 - The size of the server instructions. See [SDD 0011](0011-instructions-priority.md).
 - An argument that raises or disables the Payload Budget.
-- CLI output and the history file format. The app writes `memoryUsedBytes` to the history file ([Store.swift:150](../../Sources/StatsCore/Store.swift#L150)), and this specification does not change it.
+- CLI output and the history file format. The app writes `memoryUsedBytes` to the history file ([Store.swift:150](../../Sources/CydeckCore/Store.swift#L150)), and this specification does not change it.
 - New units for byte fields. Memory and disk fields stay integer byte counts.
 - Delta results for repeated calls. See [SDD 0010](0010-delta-responses.md).
 

@@ -4,7 +4,7 @@ Status: Accepted
 
 ## Context
 
-The current replacement path opens an app-modal `NSAlert` from a redacted summary and Fingerprint. Its first button, `덮어쓰기`, is the Return default. The Panel can reside in a transient popover or a standalone window. The existing install operation permits ordinary installation or path updates if a conflict disappears. [AppModel.swift:189](../../Sources/AIStatsMenu/AppModel.swift#L189), [main.swift:15](../../Sources/AIStatsMenu/main.swift#L15)
+The current replacement path opens an app-modal `NSAlert` from a redacted summary and Fingerprint. Its first button, `덮어쓰기`, is the Return default. The Panel can reside in a transient popover or a standalone window. The existing install operation permits ordinary installation or path updates if a conflict disappears. [AppModel.swift:189](../../Sources/CydeckMenu/AppModel.swift#L189), [main.swift:15](../../Sources/CydeckMenu/main.swift#L15)
 
 ## Decision drivers
 

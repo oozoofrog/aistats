@@ -2,7 +2,7 @@
 import Darwin
 import Foundation
 
-// Set AISTATS_CPU_MARKERS=1 on the target process and redirect its stderr to --markers.
+// Set CYDECK_CPU_MARKERS=1 on the target process and redirect its stderr to --markers.
 // Prepare the isolated copies, signed builds, and input schedule from SDD 0001 before running.
 let usage = """
 Usage: scripts/measure-cpu.swift PID --scenario closed|window|popover|both --markers FILE

@@ -4,7 +4,7 @@ Status: Accepted
 
 ## Context
 
-Both AppKit Hosts use an `NSHostingController` for the same SwiftUI Panel. The project targets macOS 14. `scripts/bundle.sh` runs command-line `swift build` through eyebuild when available. The script stages and signs the app. The design needs repeated 2D strokes, clipping, modest glows, and controls with native semantics. [main.swift:15](../../Sources/AIStatsMenu/main.swift#L15), [main.swift:44](../../Sources/AIStatsMenu/main.swift#L44), [Package.swift](../../Package.swift), [bundle.sh:1](../../scripts/bundle.sh#L1)
+Both AppKit Hosts use an `NSHostingController` for the same SwiftUI Panel. The project targets macOS 14. `scripts/bundle.sh` runs command-line `swift build` through eyebuild when available. The script stages and signs the app. The design needs repeated 2D strokes, clipping, modest glows, and controls with native semantics. [main.swift:15](../../Sources/CydeckMenu/main.swift#L15), [main.swift:44](../../Sources/CydeckMenu/main.swift#L44), [Package.swift](../../Package.swift), [bundle.sh:1](../../scripts/bundle.sh#L1)
 
 ## Decision drivers
 

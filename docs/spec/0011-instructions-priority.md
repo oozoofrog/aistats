@@ -1,7 +1,7 @@
 # SDD 0011 · Instructions Priority
 
 Status · Proposed
-Issue · [#10](https://github.com/oozoofrog/aistats/issues/10)
+Issue · [#10](https://github.com/oozoofrog/cydeck/issues/10)
 
 ## Purpose and scope
 
@@ -28,17 +28,17 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this docu
 
 | Fact | Evidence |
 | --- | --- |
-| `initialize` returns the Instructions. | [MCPServer.swift:284](../../Sources/StatsCore/MCPServer.swift#L284) |
-| The Baseline is 768 bytes and 768 characters, all ASCII. Measured from the source text. | [MCPServer.swift:289](../../Sources/StatsCore/MCPServer.swift#L289) to [MCPServer.swift:298](../../Sources/StatsCore/MCPServer.swift#L298) |
-| Character 512 of the Baseline falls inside the `wait_for` line. The prefix ends with `Instead of sleeping or polling: wa`. | [MCPServer.swift:295](../../Sources/StatsCore/MCPServer.swift#L295) |
-| The names `wait_for`, `get_environment`, and `get_stats_history` do not appear in the Baseline Routing Prefix. The sentence that limits the scope to the current user's processes is also outside it. | [MCPServer.swift:295](../../Sources/StatsCore/MCPServer.swift#L295) to [MCPServer.swift:297](../../Sources/StatsCore/MCPServer.swift#L297) |
-| The Baseline names `lsof` as a replaced command. No tool lists listening ports or open files in v0.3.0. | [MCPServer.swift:290](../../Sources/StatsCore/MCPServer.swift#L290), [MCPServer.swift:318](../../Sources/StatsCore/MCPServer.swift#L318) to [MCPServer.swift:419](../../Sources/StatsCore/MCPServer.swift#L419) |
-| The Baseline states "up to 55 s per call". The server limit is 55 s. | [MCPServer.swift:295](../../Sources/StatsCore/MCPServer.swift#L295), [Waiter.swift:71](../../Sources/StatsCore/Waiter.swift#L71) |
-| The tool names come from the static tool table. | [MCPServer.swift:421](../../Sources/StatsCore/MCPServer.swift#L421) |
+| `initialize` returns the Instructions. | [MCPServer.swift:284](../../Sources/CydeckCore/MCPServer.swift#L284) |
+| The Baseline is 768 bytes and 768 characters, all ASCII. Measured from the source text. | [MCPServer.swift:289](../../Sources/CydeckCore/MCPServer.swift#L289) to [MCPServer.swift:298](../../Sources/CydeckCore/MCPServer.swift#L298) |
+| Character 512 of the Baseline falls inside the `wait_for` line. The prefix ends with `Instead of sleeping or polling: wa`. | [MCPServer.swift:295](../../Sources/CydeckCore/MCPServer.swift#L295) |
+| The names `wait_for`, `get_environment`, and `get_stats_history` do not appear in the Baseline Routing Prefix. The sentence that limits the scope to the current user's processes is also outside it. | [MCPServer.swift:295](../../Sources/CydeckCore/MCPServer.swift#L295) to [MCPServer.swift:297](../../Sources/CydeckCore/MCPServer.swift#L297) |
+| The Baseline names `lsof` as a replaced command. No tool lists listening ports or open files in v0.3.0. | [MCPServer.swift:290](../../Sources/CydeckCore/MCPServer.swift#L290), [MCPServer.swift:318](../../Sources/CydeckCore/MCPServer.swift#L318) to [MCPServer.swift:419](../../Sources/CydeckCore/MCPServer.swift#L419) |
+| The Baseline states "up to 55 s per call". The server limit is 55 s. | [MCPServer.swift:295](../../Sources/CydeckCore/MCPServer.swift#L295), [Waiter.swift:71](../../Sources/CydeckCore/Waiter.swift#L71) |
+| The tool names come from the static tool table. | [MCPServer.swift:421](../../Sources/CydeckCore/MCPServer.swift#L421) |
 
 Client behavior:
 
-- Claude Code 2.1.328 in its default configuration defers MCP tool schemas through tool search. Only tool names and server Instructions load before the model selects a tool. For aistats this is about 1 KB. The Instructions are therefore the main routing text before a schema loads.
+- Claude Code 2.1.328 in its default configuration defers MCP tool schemas through tool search. Only tool names and server Instructions load before the model selects a tool. For cydeck this is about 1 KB. The Instructions are therefore the main routing text before a schema loads.
 - Claude Code caps the Instructions at 4,096 characters.
 - Codex is reported to give priority to the first 512 characters of the Instructions. This statement comes from Codex. It is not in official documentation.
 
@@ -47,7 +47,7 @@ Client behavior:
 This draft is 486 characters, all ASCII. It names all eight v0.3.0 tools and the scope limit. It is an example only. The requirements do not fix the wording.
 
 ```text
-AIStats reads this Mac's load and processes; use it instead of ps/top/sleep loops. Current user's processes only.
+Cydeck reads this Mac's load and processes; use it instead of ps/top/sleep loops. Current user's processes only.
 - Slow Mac, or before heavy build/test: diagnose_system
 - CPU/memory hogs now: get_top_processes; whole machine: get_system_stats
 - Find a process by name/path/pid (gets startToken): find_processes
@@ -57,7 +57,7 @@ AIStats reads this Mac's load and processes; use it instead of ps/top/sleep loop
 - Last hour's trend: get_stats_history
 ```
 
-The remaining 282 bytes up to the Baseline size can hold secondary detail, such as the `wait_for` condition names, the 55 s limit, and the AIStats app requirement of `get_stats_history`.
+The remaining 282 bytes up to the Baseline size can hold secondary detail, such as the `wait_for` condition names, the 55 s limit, and the Cydeck app requirement of `get_stats_history`.
 
 ## Requirements
 

@@ -1,11 +1,11 @@
 # SDD 0012 · Schema Deduplication
 
 Status · Proposed
-Issue · [#11](https://github.com/oozoofrog/aistats/issues/11)
+Issue · [#11](https://github.com/oozoofrog/cydeck/issues/11)
 
 ## Purpose and scope
 
-This specification makes the `tools/list` result smaller. Some clients load every tool schema into the model context at session start. The aistats tool listing repeats the selector property descriptions in three tools, and two tool descriptions are long. A smaller listing costs fewer context tokens in each session of such a client. The change must not make tool selection or argument use worse, so a selection check gates it.
+This specification makes the `tools/list` result smaller. Some clients load every tool schema into the model context at session start. The cydeck tool listing repeats the selector property descriptions in three tools, and two tool descriptions are long. A smaller listing costs fewer context tokens in each session of such a client. The change must not make tool selection or argument use worse, so a selection check gates it.
 
 The scope is the tool descriptions, the property descriptions, and the size of the `tools/list` result. The server Instructions are in [SDD 0011](0011-instructions-priority.md). Tool names, arguments, and validation stay the same.
 
@@ -29,13 +29,13 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this docu
 
 | Fact | Evidence |
 | --- | --- |
-| The Tool Listing of v0.3.0 is about 8,653 bytes. Measured on the built v0.3.0 binary. The Descriptions total 3,461 bytes. The input schemas total 3,911 bytes. | [MCPServer.swift:318](../../Sources/StatsCore/MCPServer.swift#L318) to [MCPServer.swift:419](../../Sources/StatsCore/MCPServer.swift#L419) |
-| The Selector Properties are defined once in source. | [MCPServer.swift:308](../../Sources/StatsCore/MCPServer.swift#L308) to [MCPServer.swift:316](../../Sources/StatsCore/MCPServer.swift#L316) |
-| `find_processes`, `track_processes`, and `wait_for` each merge the full Selector Properties into their input schema. | [MCPServer.swift:368](../../Sources/StatsCore/MCPServer.swift#L368), [MCPServer.swift:378](../../Sources/StatsCore/MCPServer.swift#L378), [MCPServer.swift:399](../../Sources/StatsCore/MCPServer.swift#L399) |
-| The Selector Property description text is 358 bytes per copy. The `argsContain` description is 200 bytes of that. The three copies total 1,074 bytes. Computed from the source text. | [MCPServer.swift:309](../../Sources/StatsCore/MCPServer.swift#L309) to [MCPServer.swift:315](../../Sources/StatsCore/MCPServer.swift#L315) |
-| Two Descriptions hold cross-tool routing sentences: `get_system_stats` points to `diagnose_system`, and `get_top_processes` points to `find_processes`. | [MCPServer.swift:322](../../Sources/StatsCore/MCPServer.swift#L322), [MCPServer.swift:329](../../Sources/StatsCore/MCPServer.swift#L329) |
-| No tool declares `outputSchema`. | [MCPServer.swift:318](../../Sources/StatsCore/MCPServer.swift#L318) to [MCPServer.swift:419](../../Sources/StatsCore/MCPServer.swift#L419) |
-| The server validates every argument itself. Wrong types and out-of-range values are tool errors. | [MCPServer.swift:720](../../Sources/StatsCore/MCPServer.swift#L720) to [MCPServer.swift:803](../../Sources/StatsCore/MCPServer.swift#L803), [Proc.swift:316](../../Sources/StatsCore/Proc.swift#L316) to [Proc.swift:346](../../Sources/StatsCore/Proc.swift#L346) |
+| The Tool Listing of v0.3.0 is about 8,653 bytes. Measured on the built v0.3.0 binary. The Descriptions total 3,461 bytes. The input schemas total 3,911 bytes. | [MCPServer.swift:318](../../Sources/CydeckCore/MCPServer.swift#L318) to [MCPServer.swift:419](../../Sources/CydeckCore/MCPServer.swift#L419) |
+| The Selector Properties are defined once in source. | [MCPServer.swift:308](../../Sources/CydeckCore/MCPServer.swift#L308) to [MCPServer.swift:316](../../Sources/CydeckCore/MCPServer.swift#L316) |
+| `find_processes`, `track_processes`, and `wait_for` each merge the full Selector Properties into their input schema. | [MCPServer.swift:368](../../Sources/CydeckCore/MCPServer.swift#L368), [MCPServer.swift:378](../../Sources/CydeckCore/MCPServer.swift#L378), [MCPServer.swift:399](../../Sources/CydeckCore/MCPServer.swift#L399) |
+| The Selector Property description text is 358 bytes per copy. The `argsContain` description is 200 bytes of that. The three copies total 1,074 bytes. Computed from the source text. | [MCPServer.swift:309](../../Sources/CydeckCore/MCPServer.swift#L309) to [MCPServer.swift:315](../../Sources/CydeckCore/MCPServer.swift#L315) |
+| Two Descriptions hold cross-tool routing sentences: `get_system_stats` points to `diagnose_system`, and `get_top_processes` points to `find_processes`. | [MCPServer.swift:322](../../Sources/CydeckCore/MCPServer.swift#L322), [MCPServer.swift:329](../../Sources/CydeckCore/MCPServer.swift#L329) |
+| No tool declares `outputSchema`. | [MCPServer.swift:318](../../Sources/CydeckCore/MCPServer.swift#L318) to [MCPServer.swift:419](../../Sources/CydeckCore/MCPServer.swift#L419) |
+| The server validates every argument itself. Wrong types and out-of-range values are tool errors. | [MCPServer.swift:720](../../Sources/CydeckCore/MCPServer.swift#L720) to [MCPServer.swift:803](../../Sources/CydeckCore/MCPServer.swift#L803), [Proc.swift:316](../../Sources/CydeckCore/Proc.swift#L316) to [Proc.swift:346](../../Sources/CydeckCore/Proc.swift#L346) |
 
 ### Table 1 · Description sizes in v0.3.0
 
@@ -43,14 +43,14 @@ UTF-8 bytes of each Description, computed from the source text.
 
 | Tool | Bytes | Source |
 | --- | --- | --- |
-| `get_system_stats` | 259 | [MCPServer.swift:322](../../Sources/StatsCore/MCPServer.swift#L322) |
-| `get_top_processes` | 208 | [MCPServer.swift:329](../../Sources/StatsCore/MCPServer.swift#L329) |
-| `get_stats_history` | 267 | [MCPServer.swift:342](../../Sources/StatsCore/MCPServer.swift#L342) |
-| `diagnose_system` | 455 | [MCPServer.swift:355](../../Sources/StatsCore/MCPServer.swift#L355) |
-| `find_processes` | 404 | [MCPServer.swift:365](../../Sources/StatsCore/MCPServer.swift#L365) |
-| `track_processes` | 917 | [MCPServer.swift:375](../../Sources/StatsCore/MCPServer.swift#L375) |
-| `wait_for` | 679 | [MCPServer.swift:396](../../Sources/StatsCore/MCPServer.swift#L396) |
-| `get_environment` | 272 | [MCPServer.swift:412](../../Sources/StatsCore/MCPServer.swift#L412) |
+| `get_system_stats` | 259 | [MCPServer.swift:322](../../Sources/CydeckCore/MCPServer.swift#L322) |
+| `get_top_processes` | 208 | [MCPServer.swift:329](../../Sources/CydeckCore/MCPServer.swift#L329) |
+| `get_stats_history` | 267 | [MCPServer.swift:342](../../Sources/CydeckCore/MCPServer.swift#L342) |
+| `diagnose_system` | 455 | [MCPServer.swift:355](../../Sources/CydeckCore/MCPServer.swift#L355) |
+| `find_processes` | 404 | [MCPServer.swift:365](../../Sources/CydeckCore/MCPServer.swift#L365) |
+| `track_processes` | 917 | [MCPServer.swift:375](../../Sources/CydeckCore/MCPServer.swift#L375) |
+| `wait_for` | 679 | [MCPServer.swift:396](../../Sources/CydeckCore/MCPServer.swift#L396) |
+| `get_environment` | 272 | [MCPServer.swift:412](../../Sources/CydeckCore/MCPServer.swift#L412) |
 | Total | 3,461 | |
 
 Client behavior:

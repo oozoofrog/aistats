@@ -1,15 +1,15 @@
 # SDD 0003 · Top Process Identity
 
 Status · Proposed
-Issue · [#2](https://github.com/oozoofrog/aistats/issues/2)
+Issue · [#2](https://github.com/oozoofrog/cydeck/issues/2)
 
 ## Purpose and scope
 
-This specification adds Instance identity to the process rows that `aistats` returns. Each row of `get_top_processes` gets `startToken` and `ppid`. The embedded process lists of `get_system_stats`, `diagnose_system`, and `wait_for` get the same fields where the cost is low.
+This specification adds Instance identity to the process rows that `cydeck` returns. Each row of `get_top_processes` gets `startToken` and `ppid`. The embedded process lists of `get_system_stats`, `diagnose_system`, and `wait_for` get the same fields where the cost is low.
 
 An agent can then pass a pid and `startToken` from `get_top_processes` directly to `wait_for` or `track_processes`. It does not need an extra `find_processes` call. The `startToken` guards against pid reuse between the calls.
 
-The scope is the MCP tools and the CLI JSON output that share the row type. The text table and the AIStatsMenu Panel do not change.
+The scope is the MCP tools and the CLI JSON output that share the row type. The text table and the CydeckMenu Panel do not change.
 
 The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals.
 
@@ -34,25 +34,25 @@ Requirements use the ASD-STE100 sentence rules and the Terms below. Each active 
 
 Current row content:
 
-- A Top Row has only `pid`, `name`, `cpuPercent`, and `memoryBytes` ([Snapshot.swift:110-117](../../Sources/StatsCore/Snapshot.swift#L110-L117)).
-- A `find_processes` row also has `startToken` and `ppid` ([ProcessFinder.swift:6-17](../../Sources/StatsCore/ProcessFinder.swift#L6-L17)). `startToken` is `String(ri_proc_start_abstime)` ([ProcessFinder.swift:82-91](../../Sources/StatsCore/ProcessFinder.swift#L82-L91)).
-- The `startToken` argument says "From find_processes" ([MCPServer.swift:310](../../Sources/StatsCore/MCPServer.swift#L310)). The server instructions send the agent to `find_processes` for a `startToken` ([MCPServer.swift:293](../../Sources/StatsCore/MCPServer.swift#L293)).
+- A Top Row has only `pid`, `name`, `cpuPercent`, and `memoryBytes` ([Snapshot.swift:110-117](../../Sources/CydeckCore/Snapshot.swift#L110-L117)).
+- A `find_processes` row also has `startToken` and `ppid` ([ProcessFinder.swift:6-17](../../Sources/CydeckCore/ProcessFinder.swift#L6-L17)). `startToken` is `String(ri_proc_start_abstime)` ([ProcessFinder.swift:82-91](../../Sources/CydeckCore/ProcessFinder.swift#L82-L91)).
+- The `startToken` argument says "From find_processes" ([MCPServer.swift:310](../../Sources/CydeckCore/MCPServer.swift#L310)). The server instructions send the agent to `find_processes` for a `startToken` ([MCPServer.swift:293](../../Sources/CydeckCore/MCPServer.swift#L293)).
 - Thus a safe pid-based `wait_for` or `track_processes` after `get_top_processes` needs one more `find_processes` call.
 
 Cost evidence:
 
-- The process sampler already reads `ri_proc_start_abstime` for every process ([SystemSampler.swift:320](../../Sources/StatsCore/SystemSampler.swift#L320)). It drops the value when it builds the row ([SystemSampler.swift:328-329](../../Sources/StatsCore/SystemSampler.swift#L328-L329)). `startToken` needs no new system call.
-- The sampler re-reads names only for Returned Rows ([SystemSampler.swift:93-106](../../Sources/StatsCore/SystemSampler.swift#L93-L106)). A ppid read for Returned Rows can follow the same pattern.
-- `Proc.parent` reads the ppid with one `proc_pidinfo` call ([Proc.swift:105-110](../../Sources/StatsCore/Proc.swift#L105-L110)).
+- The process sampler already reads `ri_proc_start_abstime` for every process ([SystemSampler.swift:320](../../Sources/CydeckCore/SystemSampler.swift#L320)). It drops the value when it builds the row ([SystemSampler.swift:328-329](../../Sources/CydeckCore/SystemSampler.swift#L328-L329)). `startToken` needs no new system call.
+- The sampler re-reads names only for Returned Rows ([SystemSampler.swift:93-106](../../Sources/CydeckCore/SystemSampler.swift#L93-L106)). A ppid read for Returned Rows can follow the same pattern.
+- `Proc.parent` reads the ppid with one `proc_pidinfo` call ([Proc.swift:105-110](../../Sources/CydeckCore/Proc.swift#L105-L110)).
 
 Where the row type appears:
 
-- `get_top_processes` returns up to 50 rows ([MCPServer.swift:433-439](../../Sources/StatsCore/MCPServer.swift#L433-L439)).
-- `get_system_stats` embeds the top 5 rows ([MCPServer.swift:430](../../Sources/StatsCore/MCPServer.swift#L430)).
-- `diagnose_system` embeds the top 3 rows ([Diagnosis.swift:22](../../Sources/StatsCore/Diagnosis.swift#L22), [Diagnosis.swift:97](../../Sources/StatsCore/Diagnosis.swift#L97)).
-- `wait_for` culprits have `pid`, `name`, and `cpuPercent` ([Waiter.swift:34-39](../../Sources/StatsCore/Waiter.swift#L34-L39)). The server builds them from an Instance key that holds the start time ([Waiter.swift:392-394](../../Sources/StatsCore/Waiter.swift#L392-L394)).
-- The CLI `top` and `stats` commands print the same rows as JSON ([main.swift:96-108](../../Sources/aistats/main.swift#L96-L108)). CLI `top` accepts a limit up to 200 ([main.swift:104](../../Sources/aistats/main.swift#L104)).
-- AIStatsMenu keeps the top rows for the Panel ([AppModel.swift:14](../../Sources/AIStatsMenu/AppModel.swift#L14)). A Panel Fixture decodes rows without the new fields ([PanelFixtures.swift:20-24](../../Sources/AIStatsMenu/PanelFixtures.swift#L20-L24)).
+- `get_top_processes` returns up to 50 rows ([MCPServer.swift:433-439](../../Sources/CydeckCore/MCPServer.swift#L433-L439)).
+- `get_system_stats` embeds the top 5 rows ([MCPServer.swift:430](../../Sources/CydeckCore/MCPServer.swift#L430)).
+- `diagnose_system` embeds the top 3 rows ([Diagnosis.swift:22](../../Sources/CydeckCore/Diagnosis.swift#L22), [Diagnosis.swift:97](../../Sources/CydeckCore/Diagnosis.swift#L97)).
+- `wait_for` culprits have `pid`, `name`, and `cpuPercent` ([Waiter.swift:34-39](../../Sources/CydeckCore/Waiter.swift#L34-L39)). The server builds them from an Instance key that holds the start time ([Waiter.swift:392-394](../../Sources/CydeckCore/Waiter.swift#L392-L394)).
+- The CLI `top` and `stats` commands print the same rows as JSON ([main.swift:96-108](../../Sources/cydeck/main.swift#L96-L108)). CLI `top` accepts a limit up to 200 ([main.swift:104](../../Sources/cydeck/main.swift#L104)).
+- CydeckMenu keeps the top rows for the Panel ([AppModel.swift:14](../../Sources/CydeckMenu/AppModel.swift#L14)). A Panel Fixture decodes rows without the new fields ([PanelFixtures.swift:20-24](../../Sources/CydeckMenu/PanelFixtures.swift#L20-L24)).
 
 Size evidence (built binary v0.3.0, one machine):
 
@@ -88,18 +88,18 @@ Size evidence (built binary v0.3.0, one machine):
 | ID | Requirement | Acceptance check |
 | --- | --- | --- |
 | TOP-013 | `wait_for` and `track_processes` MUST accept the pid and `startToken` of a Top Row without a `find_processes` call. | Stdio probe: spawn a busy child, such as `yes > /dev/null`. Read its Top Row. Call `wait_for` `process_exit` with that pid and `startToken`. Stop the child. Expect `met`. Repeat with `track_processes` `start`. |
-| TOP-014 | The CLI JSON output of `top` and `stats` MUST include the same fields. | Run `aistats top --json` and `aistats stats --json`. Inspect each row. |
-| TOP-015 | The CLI text table of `aistats top` SHOULD NOT change. | Compare the text output columns before and after the change. |
+| TOP-014 | The CLI JSON output of `top` and `stats` MUST include the same fields. | Run `cydeck top --json` and `cydeck stats --json`. Inspect each row. |
+| TOP-015 | The CLI text table of `cydeck top` SHOULD NOT change. | Compare the text output columns before and after the change. |
 | TOP-016 | The row decoder MUST accept rows without `startToken` and `ppid`. | `PanelFixtures.screen()` decodes without error. A unit test decodes a v0.3.0 `get_system_stats` JSON sample. |
-| TOP-017 | AIStatsMenu SHOULD NOT read `ppid` for the Panel. | Run the 60-second CPU check of SDD 0001. Expect no increase over its budget. |
+| TOP-017 | CydeckMenu SHOULD NOT read `ppid` for the Panel. | Run the 60-second CPU check of SDD 0001. Expect no increase over its budget. |
 | TOP-018 | The `startToken` argument description SHOULD name `get_top_processes` as a source. | Read the `startToken` property description in `tools/list`. |
 
 ## Non-goals
 
 - Executable path or arguments in Top Rows. `find_processes` gives the path.
-- New fields in `track_processes` member rows. They already have `startToken` ([ProcessTracker.swift:45-47](../../Sources/StatsCore/ProcessTracker.swift#L45-L47)).
+- New fields in `track_processes` member rows. They already have `startToken` ([ProcessTracker.swift:45-47](../../Sources/CydeckCore/ProcessTracker.swift#L45-L47)).
 - Changes to the sort order, the limits, or the CPU measurement.
-- New columns in the AIStatsMenu Panel.
+- New columns in the CydeckMenu Panel.
 - Process rows for other users.
 
 ## Dependencies and related specs
@@ -107,13 +107,13 @@ Size evidence (built binary v0.3.0, one machine):
 - [SDD 0005 · Response Size Budget](0005-response-size-budget.md) sets the byte budget for `structuredContent`. This specification adds about 40 to 55 bytes per row (estimate). With limit 50, `get_top_processes` can grow from 3,932 bytes to more than 4 KiB. RSZ-001 of SDD 0005 applies to the larger rows.
 - [SDD 0002 · Port Lookup](0002-port-lookup.md) and [SDD 0006 · Wait-for Conditions](0006-wait-for-conditions.md) return process rows with the same `startToken` and `ppid` fields.
 - [SDD 0009 · Agent Sessions over MCP](0009-agent-sessions-mcp.md) attributes processes to agent sessions by ancestor walk. `ppid` in Top Rows is the first step of that walk.
-- [SDD 0011 · Instructions Priority](0011-instructions-priority.md) controls the server instructions. The `find_processes` line at [MCPServer.swift:293](../../Sources/StatsCore/MCPServer.swift#L293) can mention `get_top_processes` as a `startToken` source within the 0011 size cap.
+- [SDD 0011 · Instructions Priority](0011-instructions-priority.md) controls the server instructions. The `find_processes` line at [MCPServer.swift:293](../../Sources/CydeckCore/MCPServer.swift#L293) can mention `get_top_processes` as a `startToken` source within the 0011 size cap.
 - [SDD 0012 · Schema Deduplication](0012-schema-dedup.md) controls description growth. TOP-018 changes a shared selector description.
-- [SDD 0001 · Cyberpunk Panel](0001-cyberpunk-panel.md) owns the AIStatsMenu CPU budget that TOP-017 protects.
+- [SDD 0001 · Cyberpunk Panel](0001-cyberpunk-panel.md) owns the CydeckMenu CPU budget that TOP-017 protects.
 
 ## Open questions
 
 - The `startToken` length was not measured. It depends on uptime and the Mach timebase.
 - The `ppid` of a Top Row can be stale when the parent exits after the read. The process then has ppid 1. This specification does not require a recheck.
-- The name of a Top Row is re-read after sampling ([SystemSampler.swift:99-105](../../Sources/StatsCore/SystemSampler.swift#L99-L105)). After a pid reuse in that interval, the name can belong to the new Instance. TOP-003 makes the row consistent. The exact rule, drop the row or skip the name refresh, is not decided.
+- The name of a Top Row is re-read after sampling ([SystemSampler.swift:99-105](../../Sources/CydeckCore/SystemSampler.swift#L99-L105)). After a pid reuse in that interval, the name can belong to the new Instance. TOP-003 makes the row consistent. The exact rule, drop the row or skip the name refresh, is not decided.
 - The extra latency of `ppid` reads for 50 rows was not measured. One `proc_pidinfo` call per row is expected to be cheap.

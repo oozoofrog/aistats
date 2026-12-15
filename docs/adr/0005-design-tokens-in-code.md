@@ -23,7 +23,7 @@ The Panel, both Hosts, and the Confirmation Dialog share a color palette, type s
 
 ## Decision
 
-Place one internal `Theme` type in the AIStatsMenu target. Use named groups for color, type, dimensions, effects, and motion. Give token properties the names and units used in Tables 1–5. Keep sRGB values inspectable as hexadecimal data. Resolve appearance overrides at the Panel and Confirmation Dialog boundary. Use the shared NSWorkspace state from ADR 0003. Use the same tokens under either Host. Include the fixed-width gutters, per-button states, and active and quiet frame limits in Theme. Keep product names, Korean copy, and sampling constants in their existing concerns.
+Place one internal `Theme` type in the CydeckMenu target. Use named groups for color, type, dimensions, effects, and motion. Give token properties the names and units used in Tables 1–5. Keep sRGB values inspectable as hexadecimal data. Resolve appearance overrides at the Panel and Confirmation Dialog boundary. Use the shared NSWorkspace state from ADR 0003. Use the same tokens under either Host. Include the fixed-width gutters, per-button states, and active and quiet frame limits in Theme. Keep product names, Korean copy, and sampling constants in their existing concerns.
 
 Treat the SDD as the contract and `Theme` as the implementation. Update both together when a visual value changes. Review each changed constant against its table row. Test exact values for motion and geometry, sRGB contrast pairs, and effective accessibility variants.
 

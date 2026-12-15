@@ -1,15 +1,15 @@
-name: AIStatsRemote
+name: CydeckRemote
 targets:
-  AIStatsRemote:
+  CydeckRemote:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
-    sources: [AIStatsRemote.swift]
+    sources: [CydeckRemote.swift]
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: com.oozoofrog.aistats.remote
-      CODE_SIGN_ENTITLEMENTS: AIStatsRemote.entitlements
+      PRODUCT_BUNDLE_IDENTIFIER: com.oozoofrog.cydeck.remote
+      CODE_SIGN_ENTITLEMENTS: CydeckRemote.entitlements
       GENERATE_INFOPLIST_FILE: YES
-      INFOPLIST_KEY_CFBundleDisplayName: AIStats
+      INFOPLIST_KEY_CFBundleDisplayName: Cydeck
       INFOPLIST_KEY_UILaunchScreen_Generation: YES
       TARGETED_DEVICE_FAMILY: 1
       DEVELOPMENT_TEAM: HY47J4787Q

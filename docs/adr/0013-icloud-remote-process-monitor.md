@@ -16,6 +16,6 @@ Treat CloudKit as asynchronous storage. The phone must show sample time and requ
 
 ## Consequences
 
-The Mac needs outbound internet access and must be awake with AIStats running to publish fresh data or approve a request. The phone can use cellular data. Neither device needs an inbound listener or VPN. Switching accounts discards the active device selection and clears process data from the screen. Revocation cannot recall information already seen.
+The Mac needs outbound internet access and must be awake with Cydeck running to publish fresh data or approve a request. The phone can use cellular data. Neither device needs an inbound listener or VPN. Switching accounts discards the active device selection and clears process data from the screen. Revocation cannot recall information already seen.
 
 A LAN-only listener cannot meet the cellular acceptance check. A VPN would require a separate account or client. A custom relay would add a service to operate.

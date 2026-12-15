@@ -1,11 +1,11 @@
 #!/bin/bash
-# Drives `aistats mcp` over stdio against a throwaway data folder and checks every tool.
+# Drives `cydeck mcp` over stdio against a throwaway data folder and checks every tool.
 set -euo pipefail
-CLI=${1:?usage: smoke-mcp.sh /path/to/aistats}
-export TMPDIR=${TMPDIR:-/Volumes/eyedisk/tmp}
-export AISTATS_HOME=$(mktemp -d "$TMPDIR/aistats-smoke.XXXXXX")
+CLI=${1:?usage: smoke-mcp.sh /path/to/cydeck}
+export TMPDIR=${TMPDIR:-/Volumes/InternalFast/tmp}
+export CYDECK_HOME=$(mktemp -d "$TMPDIR/cydeck-smoke.XXXXXX")
 PIDS=()
-cleanup() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done; rm -rf "$AISTATS_HOME"; }
+cleanup() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done; rm -rf "$CYDECK_HOME"; }
 trap cleanup EXIT
 
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke-agent","version":"1"}}}'
@@ -61,7 +61,7 @@ check "r=rs[13]['result']; s=r['structuredContent']; assert not r['isError'] and
 export STORAGE=$("$CLI" storage --json)
 check "import os; c=json.loads(os.environ['STORAGE']); assert set(c)==set(sc(13)) and c['storage'] is None and c['storageReason']=='no_report'" "storage --json prints the get_developer_storage object"
 if "$CLI" storage --bogus >/dev/null 2>&1; then echo "FAIL: storage accepts --bogus"; exit 1; else echo "ok - storage rejects unknown options"; fi
-check "r=rs[14]['result']; s=r['structuredContent']; assert not r['isError'] and s['processes']==[] and s['coverageSince'] is None and s['reason'] is None and s['matched']==0 and s['evictedRecords']==0 and size(14)<=9216 and not os.path.exists(os.path.join(os.environ['AISTATS_HOME'],'lineage'))" "get_orphan_processes without lineage writes nothing"
+check "r=rs[14]['result']; s=r['structuredContent']; assert not r['isError'] and s['processes']==[] and s['coverageSince'] is None and s['reason'] is None and s['matched']==0 and s['evictedRecords']==0 and size(14)<=9216 and not os.path.exists(os.path.join(os.environ['CYDECK_HOME'],'lineage'))" "get_orphan_processes without lineage writes nothing"
 export ORPHANS=$("$CLI" orphans --json)
 check "import os; c=json.loads(os.environ['ORPHANS']); assert set(c)==set(sc(14)) and c['processes']==[]" "orphans --json prints the get_orphan_processes object"
 if "$CLI" orphans --kill >/dev/null 2>&1; then echo "FAIL: orphans accepts --kill"; exit 1; else echo "ok - orphans rejects unknown options"; fi
@@ -70,7 +70,7 @@ if "$CLI" orphans --kill >/dev/null 2>&1; then echo "FAIL: orphans accepts --kil
 python3 - <<'PY'
 import json, os, datetime as dt
 now = dt.datetime.now(dt.timezone.utc)
-with open(os.path.join(os.environ['AISTATS_HOME'], 'history.jsonl'), 'w') as f:
+with open(os.path.join(os.environ['CYDECK_HOME'], 'history.jsonl'), 'w') as f:
     for i in range(90):
         t = now - dt.timedelta(seconds=2 * (89 - i))
         f.write(json.dumps({"t": t.strftime('%Y-%m-%dT%H:%M:%SZ'), "cpuPercent": float(i % 10 * 10),
@@ -129,7 +129,7 @@ session() {
   sleep 0.5
 }
 OUT=$(session | "$CLI" mcp)
-echo "$OUT" > "$AISTATS_HOME/session.jsonl"
+echo "$OUT" > "$CYDECK_HOME/session.jsonl"
 TRACK=$(echo "$OUT" | python3 -c "import json,sys
 for l in sys.stdin:
     o=json.loads(l)
@@ -162,11 +162,11 @@ check "big=[(i,size(i)) for i in rs if i is not None and i>=20 and size(i)>4096]
 print('    largest tool response', max(size(i) for i in rs if i is not None and i>=20), 'bytes')" "new tool responses <= 4 KiB"
 
 python3 -c "import json
-calls=[json.loads(l) for l in open('$AISTATS_HOME/activity.jsonl')]
+calls=[json.loads(l) for l in open('$CYDECK_HOME/activity.jsonl')]
 assert any(c['tool']=='find_processes' and c.get('detail')=='by path with args filter' for c in calls)
 assert any(c['tool']=='track_processes' and c.get('detail')=='start by name with args filter' for c in calls)
 assert any(c['tool']=='wait_for' and c.get('detail')=='cpu_idle with args filter' for c in calls)
-assert '120.5' not in open('$AISTATS_HOME/activity.jsonl').read()" && echo "ok - activity log notes the args filter, not its text" || { echo "FAIL: activity log args filter"; exit 1; }
+assert '120.5' not in open('$CYDECK_HOME/activity.jsonl').read()" && echo "ok - activity log notes the args filter, not its text" || { echo "FAIL: activity log args filter"; exit 1; }
 
 # 5) The session ended; its track summary is still readable from a new session.
 OUT=$( (echo "$init"; call 50 track_processes "{\"action\":\"status\",\"trackId\":\"$TRACK\"}") | "$CLI" mcp)
@@ -178,9 +178,9 @@ print('    forks', sp['forks'], 'attributed', sp['childrenAttributed'], 'byExecu
 
 # 6) Exits seen by the tracks and waits above became Runs; a new session reads their Baseline; clear removes them.
 python3 -c "import json,re
-lines=open('$AISTATS_HOME/durations/v1.jsonl').read().splitlines()
+lines=open('$CYDECK_HOME/durations/v1.jsonl').read().splitlines()
 assert lines and all(re.fullmatch(r'\{\"durationSeconds\":[0-9.]+,\"exitResolutionSeconds\":[0-9.]+,\"exitedAt\":\"[0-9TZ:-]{20}\",\"pid\":[0-9]+,\"sig\":\"[0-9a-f]{64}\",\"startToken\":\"[0-9]+\"\}', l) for l in lines), lines
-assert 'sleep' not in open('$AISTATS_HOME/durations/v1.jsonl').read()" && echo "ok - duration runs stored as signed lines" || { echo "FAIL: duration store"; exit 1; }
+assert 'sleep' not in open('$CYDECK_HOME/durations/v1.jsonl').read()" && echo "ok - duration runs stored as signed lines" || { echo "FAIL: duration store"; exit 1; }
 OUT=$( (echo "$init"; call 60 find_processes "{\"pid\":$DAEMON,\"includeBaseline\":true}") | "$CLI" mcp)
 check "s=sc(60); assert s['baselines'][0]['label']=='sleep' and s['baselines'][0]['runs']>=1 and s['processes'][0]['baselineIndex']==0, s" "find_processes includeBaseline"
 "$CLI" baselines clear >/dev/null || { echo "FAIL: baselines clear"; exit 1; }
@@ -188,10 +188,10 @@ OUT=$( (echo "$init"; call 61 find_processes "{\"pid\":$DAEMON,\"includeBaseline
 check "s=sc(61); assert s['baselines']==[] and 'baselineIndex' not in s['processes'][0], s" "baselines clear removes every Run"
 
 # 7) CLI track for scripts: summary on stdout, rows in a JSONL file.
-"$CLI" track --pid "$LOOP" --children --duration 10 --interval 1 --jsonl "$AISTATS_HOME/rows.jsonl" > "$AISTATS_HOME/track.json" 2>/dev/null
+"$CLI" track --pid "$LOOP" --children --duration 10 --interval 1 --jsonl "$CYDECK_HOME/rows.jsonl" > "$CYDECK_HOME/track.json" 2>/dev/null
 python3 -c "import json
-s=json.load(open('$AISTATS_HOME/track.json')); rows=[json.loads(l) for l in open('$AISTATS_HOME/rows.jsonl')]
+s=json.load(open('$CYDECK_HOME/track.json')); rows=[json.loads(l) for l in open('$CYDECK_HOME/rows.jsonl')]
 assert s['state']=='ended' and s['endReason']=='duration_elapsed' and s['spawn']['forks']>=10, s
 assert len(rows)>=5 and rows[-1]['forks']>0, rows
-print('    cli forks', s['spawn']['forks'], 'rows', len(rows))" && echo "ok - aistats track --jsonl" || { echo "FAIL: aistats track"; exit 1; }
+print('    cli forks', s['spawn']['forks'], 'rows', len(rows))" && echo "ok - cydeck track --jsonl" || { echo "FAIL: cydeck track"; exit 1; }
 echo "MCP smoke test passed"

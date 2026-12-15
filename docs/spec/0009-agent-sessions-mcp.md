@@ -1,13 +1,13 @@
 # SDD 0009 · Agent Sessions over MCP
 
 Status · Proposed
-Issue · [#8](https://github.com/oozoofrog/aistats/issues/8)
+Issue · [#8](https://github.com/oozoofrog/cydeck/issues/8)
 
 ## Purpose and scope
 
-This specification adds one read-only MCP tool, `get_agent_sessions`. The tool lists the connected aistats Sessions and the recent tool calls of all Sessions. It also attributes Busy Processes to the Agent Process that started them. An agent can then answer the question "is the load mine, another session's, or neither?" in one call.
+This specification adds one read-only MCP tool, `get_agent_sessions`. The tool lists the connected cydeck Sessions and the recent tool calls of all Sessions. It also attributes Busy Processes to the Agent Process that started them. An agent can then answer the question "is the load mine, another session's, or neither?" in one call.
 
-The specification also extends the existing CLI command `aistats agents` with the same data. It does not change the eight existing tools. It does not report processes of ended Sessions; [SDD 0013](0013-orphan-report.md) covers them.
+The specification also extends the existing CLI command `cydeck agents` with the same data. It does not change the eight existing tools. It does not report processes of ended Sessions; [SDD 0013](0013-orphan-report.md) covers them.
 
 The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals.
 
@@ -18,8 +18,8 @@ The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this docu
 
 | Term | Meaning |
 | --- | --- |
-| Session | One running `aistats mcp` server process and its presence record. |
-| Server Process | The `aistats mcp` process of one Session. |
+| Session | One running `cydeck mcp` server process and its presence record. |
+| Server Process | The `cydeck mcp` process of one Session. |
 | Agent Process | The parent process of a Server Process, recorded when the Session receives `initialize`. |
 | Agent Identity | The pid and Start Token of an Agent Process. |
 | Start Token | The decimal `ri_proc_start_abstime` value that `find_processes` returns as `startToken`. |
@@ -35,23 +35,23 @@ Attribution granularity is the Agent Process. A conversation and its subagents s
 
 | Fact | Evidence |
 | --- | --- |
-| A presence record stores the Server Process pid and Start Token, not the Agent Process. | [Store.swift:280](../../Sources/StatsCore/Store.swift#L280), [MCPServer.swift:32](../../Sources/StatsCore/MCPServer.swift#L32), [MCPServer.swift:300](../../Sources/StatsCore/MCPServer.swift#L300) |
-| The Session name comes from `clientInfo.name` and gets a numeric suffix when taken. | [MCPServer.swift:278](../../Sources/StatsCore/MCPServer.swift#L278), [Store.swift:372](../../Sources/StatsCore/Store.swift#L372) |
-| A presence record is valid only while its pid has the same start time. Stale records are deleted on read. | [Store.swift:294](../../Sources/StatsCore/Store.swift#L294), [Store.swift:360](../../Sources/StatsCore/Store.swift#L360) |
-| The Session removes its presence record on shutdown. | [MCPServer.swift:125](../../Sources/StatsCore/MCPServer.swift#L125) |
-| The activity log keeps the last 200 calls of all Sessions. A call has date, agent, tool, and detail. | [Store.swift:278](../../Sources/StatsCore/Store.swift#L278), [Store.swift:302](../../Sources/StatsCore/Store.swift#L302) |
-| The call detail records only that an argument filter was used, never its text. | [MCPServer.swift:595](../../Sources/StatsCore/MCPServer.swift#L595) |
-| Only the CLI `aistats agents` and the app read Sessions and calls. MCP does not expose them. | [main.swift:123](../../Sources/aistats/main.swift#L123), [AppModel.swift:145](../../Sources/AIStatsMenu/AppModel.swift#L145) |
-| `Proc.parent` reads one parent pid. `Proc.currentUserTable` reads pid and ppid of all current-user processes in one sysctl call. | [Proc.swift:105](../../Sources/StatsCore/Proc.swift#L105), [Proc.swift:155](../../Sources/StatsCore/Proc.swift#L155) |
-| The tracker already builds parent and child maps from one table scan and caps an ancestor loop at 64 steps. | [ProcessTracker.swift:815](../../Sources/StatsCore/ProcessTracker.swift#L815), [ProcessTracker.swift:834](../../Sources/StatsCore/ProcessTracker.swift#L834), [ProcessTracker.swift:848](../../Sources/StatsCore/ProcessTracker.swift#L848) |
-| `get_top_processes` measures for 1.0 s. Its rows have pid, name, cpuPercent, and memoryBytes only. | [MCPServer.swift:437](../../Sources/StatsCore/MCPServer.swift#L437), [Snapshot.swift:110](../../Sources/StatsCore/Snapshot.swift#L110) |
-| Process usage of other users is unreadable without root. | [SystemSampler.swift:317](../../Sources/StatsCore/SystemSampler.swift#L317) |
-| Process arguments can hold secrets and are never returned. | [Proc.swift:80](../../Sources/StatsCore/Proc.swift#L80) |
+| A presence record stores the Server Process pid and Start Token, not the Agent Process. | [Store.swift:280](../../Sources/CydeckCore/Store.swift#L280), [MCPServer.swift:32](../../Sources/CydeckCore/MCPServer.swift#L32), [MCPServer.swift:300](../../Sources/CydeckCore/MCPServer.swift#L300) |
+| The Session name comes from `clientInfo.name` and gets a numeric suffix when taken. | [MCPServer.swift:278](../../Sources/CydeckCore/MCPServer.swift#L278), [Store.swift:372](../../Sources/CydeckCore/Store.swift#L372) |
+| A presence record is valid only while its pid has the same start time. Stale records are deleted on read. | [Store.swift:294](../../Sources/CydeckCore/Store.swift#L294), [Store.swift:360](../../Sources/CydeckCore/Store.swift#L360) |
+| The Session removes its presence record on shutdown. | [MCPServer.swift:125](../../Sources/CydeckCore/MCPServer.swift#L125) |
+| The activity log keeps the last 200 calls of all Sessions. A call has date, agent, tool, and detail. | [Store.swift:278](../../Sources/CydeckCore/Store.swift#L278), [Store.swift:302](../../Sources/CydeckCore/Store.swift#L302) |
+| The call detail records only that an argument filter was used, never its text. | [MCPServer.swift:595](../../Sources/CydeckCore/MCPServer.swift#L595) |
+| Only the CLI `cydeck agents` and the app read Sessions and calls. MCP does not expose them. | [main.swift:123](../../Sources/cydeck/main.swift#L123), [AppModel.swift:145](../../Sources/CydeckMenu/AppModel.swift#L145) |
+| `Proc.parent` reads one parent pid. `Proc.currentUserTable` reads pid and ppid of all current-user processes in one sysctl call. | [Proc.swift:105](../../Sources/CydeckCore/Proc.swift#L105), [Proc.swift:155](../../Sources/CydeckCore/Proc.swift#L155) |
+| The tracker already builds parent and child maps from one table scan and caps an ancestor loop at 64 steps. | [ProcessTracker.swift:815](../../Sources/CydeckCore/ProcessTracker.swift#L815), [ProcessTracker.swift:834](../../Sources/CydeckCore/ProcessTracker.swift#L834), [ProcessTracker.swift:848](../../Sources/CydeckCore/ProcessTracker.swift#L848) |
+| `get_top_processes` measures for 1.0 s. Its rows have pid, name, cpuPercent, and memoryBytes only. | [MCPServer.swift:437](../../Sources/CydeckCore/MCPServer.swift#L437), [Snapshot.swift:110](../../Sources/CydeckCore/Snapshot.swift#L110) |
+| Process usage of other users is unreadable without root. | [SystemSampler.swift:317](../../Sources/CydeckCore/SystemSampler.swift#L317) |
+| Process arguments can hold secrets and are never returned. | [Proc.swift:80](../../Sources/CydeckCore/Proc.swift#L80) |
 
 Live observations on one development Mac (not repeated for this document):
 
-- The parent of the aistats Server Process was the agent CLI process. Tool-call shells were children of the same agent CLI process.
-- One desktop Host App was the common ancestor of several agent sessions. Eight aistats Sessions ran at the same time.
+- The parent of the cydeck Server Process was the agent CLI process. Tool-call shells were children of the same agent CLI process.
+- One desktop Host App was the common ancestor of several agent sessions. Eight cydeck Sessions ran at the same time.
 - Background jobs started with `nohup` or a double fork reparented to pid 1 when the per-call shell exited.
 - Xcode build services, simulator processes, and SourceKit services ran under launchd. A parent link cannot attribute them.
 
@@ -61,7 +61,7 @@ Live observations on one development Mac (not repeated for this document):
 
 | ID | Requirement | Acceptance check |
 | --- | --- | --- |
-| AGT-001 | On `initialize`, the Server Process MUST record the Agent Identity in its presence record. | Start `aistats mcp` from a test parent process. Send `initialize`. Read the presence file. Compare the recorded pid and Start Token with the test parent. |
+| AGT-001 | On `initialize`, the Server Process MUST record the Agent Identity in its presence record. | Start `cydeck mcp` from a test parent process. Send `initialize`. Read the presence file. Compare the recorded pid and Start Token with the test parent. |
 | AGT-002 | If the parent cannot be read or is pid 1, the Session MUST record no Agent Identity. | Unit test `AgentIdentityTests.testNoIdentityForLaunchdParent` with an injected parent of 1 and an unreadable parent. |
 | AGT-003 | The app and CLI MUST decode presence records without Agent Identity fields. | Decode a presence record written by v0.3.0. Verify that `connectedAgents()` returns it and that the Session has no Agent Identity. |
 | AGT-004 | The server MUST treat an Agent Process as live only when its pid has the recorded Start Token. | Unit test with a fixture table where the agent pid has a different start time. Verify that no process is Attributed to it. |
@@ -81,7 +81,7 @@ Live observations on one development Mac (not repeated for this document):
 | AGT-018 | `recentCalls` MUST list at most `calls` calls of all Sessions, newest first. | Write 30 fixture calls to a disposable activity log. Call with `calls: 7`. Verify seven rows in descending `date` order. |
 | AGT-019 | Each `recentCalls` row MUST contain `date`, `agent`, and `tool`. | Stdio probe after one `find_processes` call. Validate the newest row. |
 | AGT-020 | The tool MUST NOT return process arguments, environment values, or working directories. | Start a Busy Process with a unique marker argument. Search the whole JSON-RPC response line for the marker. |
-| AGT-021 | The tool MUST work when the AIStats app is not running. | Quit the app. Run the stdio probe. Verify a non-error result with the live Sessions. |
+| AGT-021 | The tool MUST work when the Cydeck app is not running. | Quit the app. Run the stdio probe. Verify a non-error result with the live Sessions. |
 | AGT-022 | `recentCalls` MUST NOT contain the text of an `argsContain` filter. | Call `find_processes` with a unique `argsContain` marker. Search the `get_agent_sessions` response line for the marker. |
 
 ### Attribution
@@ -122,9 +122,9 @@ Live observations on one development Mac (not repeated for this document):
 
 | ID | Requirement | Acceptance check |
 | --- | --- | --- |
-| AGT-060 | `aistats agents --json` MUST print the JSON object of the MCP tool with default arguments, without `caller`. | Run the command and the stdio probe within 5 s. Compare the field sets. Ignore measured values. |
-| AGT-061 | `aistats agents` MUST accept `--calls N` and `--no-attribute` with the MCP ranges. | Run with `--calls 20 --no-attribute`. Verify status 0. Run with `--calls 21`. Verify status 1 and an error message on stderr. |
-| AGT-062 | Without `--json`, `aistats agents` SHOULD print each Busy Process with its Agent Process or `unattributed`. | Run during a CPU load from a test agent. Read the output. |
+| AGT-060 | `cydeck agents --json` MUST print the JSON object of the MCP tool with default arguments, without `caller`. | Run the command and the stdio probe within 5 s. Compare the field sets. Ignore measured values. |
+| AGT-061 | `cydeck agents` MUST accept `--calls N` and `--no-attribute` with the MCP ranges. | Run with `--calls 20 --no-attribute`. Verify status 0. Run with `--calls 21`. Verify status 1 and an error message on stderr. |
+| AGT-062 | Without `--json`, `cydeck agents` SHOULD print each Busy Process with its Agent Process or `unattributed`. | Run during a CPU load from a test agent. Read the output. |
 
 ## Non-goals
 

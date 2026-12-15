@@ -1,11 +1,11 @@
 # SDD 0006 · Wait-for Conditions
 
 Status · Proposed
-Issue · [#5](https://github.com/oozoofrog/aistats/issues/5)
+Issue · [#5](https://github.com/oozoofrog/cydeck/issues/5)
 
 ## Purpose and scope
 
-This specification changes the `wait_for` MCP tool of the `aistats` server. It has four parts:
+This specification changes the `wait_for` MCP tool of the `cydeck` server. It has four parts:
 
 1. `memory_pressure_normal` takes its first observation at the start of the wait.
 2. Each condition has a stated minimum timeout. The server rejects a shorter timeout.
@@ -35,20 +35,20 @@ Requirements use the ASD-STE100 sentence rules and the Terms below. Each active 
 | Condition Minimum | The lowest `timeoutSeconds` that the server accepts for a Condition. See Table A. |
 | Instance | One process, identified by pid and `startToken`. |
 | Matching Process | A current-user process that the process selector of the Wait matches. |
-| Current-user Process | A process whose effective user ID is the user ID of the `aistats` process. |
+| Current-user Process | A process whose effective user ID is the user ID of the `cydeck` process. |
 | GiB | 2^30 bytes. |
 
 ## Background and evidence
 
 Current conditions and limits:
 
-- The server accepts three Conditions: `cpu_idle`, `process_exit`, and `memory_pressure_normal` ([Waiter.swift:11-13](../../Sources/StatsCore/Waiter.swift#L11-L13), [MCPServer.swift:400](../../Sources/StatsCore/MCPServer.swift#L400)).
-- `timeoutSeconds` must be 1 to 55 for every Condition ([Waiter.swift:71](../../Sources/StatsCore/Waiter.swift#L71), [MCPServer.swift:566](../../Sources/StatsCore/MCPServer.swift#L566), [MCPServer.swift:403](../../Sources/StatsCore/MCPServer.swift#L403)).
-- `cpu_idle` and `memory_pressure_normal` need two consecutive satisfied Observations ([Waiter.swift:72](../../Sources/StatsCore/Waiter.swift#L72), [Waiter.swift:216-217](../../Sources/StatsCore/Waiter.swift#L216-L217)).
-- The Tick period is 1 s, or 250 ms for `process_exit` ([Waiter.swift:127](../../Sources/StatsCore/Waiter.swift#L127)). The first Tick fires one period after the start, with up to 50 ms leeway ([Waiter.swift:129](../../Sources/StatsCore/Waiter.swift#L129)).
-- `memory_pressure_normal` reads nothing at the start ([Waiter.swift:183-184](../../Sources/StatsCore/Waiter.swift#L183-L184)). Its first Observation is the first Tick ([Waiter.swift:249-251](../../Sources/StatsCore/Waiter.swift#L249-L251)).
-- A Tick that finishes after the deadline counts as a timeout ([Waiter.swift:212-213](../../Sources/StatsCore/Waiter.swift#L212-L213)). This rule is correct and stays.
-- The `wait_for` description does not state a per-Condition minimum timeout ([MCPServer.swift:396](../../Sources/StatsCore/MCPServer.swift#L396)).
+- The server accepts three Conditions: `cpu_idle`, `process_exit`, and `memory_pressure_normal` ([Waiter.swift:11-13](../../Sources/CydeckCore/Waiter.swift#L11-L13), [MCPServer.swift:400](../../Sources/CydeckCore/MCPServer.swift#L400)).
+- `timeoutSeconds` must be 1 to 55 for every Condition ([Waiter.swift:71](../../Sources/CydeckCore/Waiter.swift#L71), [MCPServer.swift:566](../../Sources/CydeckCore/MCPServer.swift#L566), [MCPServer.swift:403](../../Sources/CydeckCore/MCPServer.swift#L403)).
+- `cpu_idle` and `memory_pressure_normal` need two consecutive satisfied Observations ([Waiter.swift:72](../../Sources/CydeckCore/Waiter.swift#L72), [Waiter.swift:216-217](../../Sources/CydeckCore/Waiter.swift#L216-L217)).
+- The Tick period is 1 s, or 250 ms for `process_exit` ([Waiter.swift:127](../../Sources/CydeckCore/Waiter.swift#L127)). The first Tick fires one period after the start, with up to 50 ms leeway ([Waiter.swift:129](../../Sources/CydeckCore/Waiter.swift#L129)).
+- `memory_pressure_normal` reads nothing at the start ([Waiter.swift:183-184](../../Sources/CydeckCore/Waiter.swift#L183-L184)). Its first Observation is the first Tick ([Waiter.swift:249-251](../../Sources/CydeckCore/Waiter.swift#L249-L251)).
+- A Tick that finishes after the deadline counts as a timeout ([Waiter.swift:212-213](../../Sources/CydeckCore/Waiter.swift#L212-L213)). This rule is correct and stays.
+- The `wait_for` description does not state a per-Condition minimum timeout ([MCPServer.swift:396](../../Sources/CydeckCore/MCPServer.swift#L396)).
 
 Observed defects (built binary v0.3.0, one machine, memory pressure normal during the test):
 
@@ -57,22 +57,22 @@ Observed defects (built binary v0.3.0, one machine, memory pressure normal durin
 
 Source analysis of `cpu_idle`:
 
-- A CPU rate needs two counter readings. The Wait primes the counters at the start ([Waiter.swift:188](../../Sources/StatsCore/Waiter.swift#L188), [Waiter.swift:203](../../Sources/StatsCore/Waiter.swift#L203)).
+- A CPU rate needs two counter readings. The Wait primes the counters at the start ([Waiter.swift:188](../../Sources/CydeckCore/Waiter.swift#L188), [Waiter.swift:203](../../Sources/CydeckCore/Waiter.swift#L203)).
 - The two required Observations arrive at about 1 s and 2 s. A `cpu_idle` Wait with `timeoutSeconds` below about 2.05 s cannot return `met`. The server accepts such a Wait now.
 
 `process_exit` is not defective:
 
-- It checks the pid at the start and reports `unavailable` when the Instance is not visible ([Waiter.swift:175-182](../../Sources/StatsCore/Waiter.swift#L175-L182)).
-- It needs one Observation at 250 ms Ticks ([Waiter.swift:217](../../Sources/StatsCore/Waiter.swift#L217)).
+- It checks the pid at the start and reports `unavailable` when the Instance is not visible ([Waiter.swift:175-182](../../Sources/CydeckCore/Waiter.swift#L175-L182)).
+- It needs one Observation at 250 ms Ticks ([Waiter.swift:217](../../Sources/CydeckCore/Waiter.swift#L217)).
 
 Gaps that the new Conditions fill:
 
-- No Condition waits for a process to appear. A `cpu_idle` selector Wait reports `unavailable` when nothing matched ([Waiter.swift:227-231](../../Sources/StatsCore/Waiter.swift#L227-L231)). The selector parser and process directory already exist ([Proc.swift:317-346](../../Sources/StatsCore/Proc.swift#L317-L346), [Proc.swift:250](../../Sources/StatsCore/Proc.swift#L250), [Proc.swift:281](../../Sources/StatsCore/Proc.swift#L281)).
-- The `cpu_idle` selector rescans at most every 5 s ([ProcessTracker.swift:529](../../Sources/StatsCore/ProcessTracker.swift#L529), [Waiter.swift:300](../../Sources/StatsCore/Waiter.swift#L300)). That interval is too slow to detect a process start.
-- No Condition waits for free disk space. The sampler reads `availableBytes` and `availableForImportantUsageBytes` with `statfs` and a volume resource query ([SystemSampler.swift:197-210](../../Sources/StatsCore/SystemSampler.swift#L197-L210), [Snapshot.swift:67-74](../../Sources/StatsCore/Snapshot.swift#L67-L74)). The default volume is `/` ([SystemSampler.swift:42](../../Sources/StatsCore/SystemSampler.swift#L42)).
-- `diagnose_system` reports low disk below 10 GiB ([Diagnosis.swift:29](../../Sources/StatsCore/Diagnosis.swift#L29)). An agent has no way to wait for a cleanup to finish.
+- No Condition waits for a process to appear. A `cpu_idle` selector Wait reports `unavailable` when nothing matched ([Waiter.swift:227-231](../../Sources/CydeckCore/Waiter.swift#L227-L231)). The selector parser and process directory already exist ([Proc.swift:317-346](../../Sources/CydeckCore/Proc.swift#L317-L346), [Proc.swift:250](../../Sources/CydeckCore/Proc.swift#L250), [Proc.swift:281](../../Sources/CydeckCore/Proc.swift#L281)).
+- The `cpu_idle` selector rescans at most every 5 s ([ProcessTracker.swift:529](../../Sources/CydeckCore/ProcessTracker.swift#L529), [Waiter.swift:300](../../Sources/CydeckCore/Waiter.swift#L300)). That interval is too slow to detect a process start.
+- No Condition waits for free disk space. The sampler reads `availableBytes` and `availableForImportantUsageBytes` with `statfs` and a volume resource query ([SystemSampler.swift:197-210](../../Sources/CydeckCore/SystemSampler.swift#L197-L210), [Snapshot.swift:67-74](../../Sources/CydeckCore/Snapshot.swift#L67-L74)). The default volume is `/` ([SystemSampler.swift:42](../../Sources/CydeckCore/SystemSampler.swift#L42)).
+- `diagnose_system` reports low disk below 10 GiB ([Diagnosis.swift:29](../../Sources/CydeckCore/Diagnosis.swift#L29)). An agent has no way to wait for a cleanup to finish.
 
-Existing tests: [MCPAndRegistrationTests.swift:180-191](../../Tests/StatsCoreTests/MCPAndRegistrationTests.swift#L180-L191) checks `wait_for` validation errors.
+Existing tests: [MCPAndRegistrationTests.swift:180-191](../../Tests/CydeckCoreTests/MCPAndRegistrationTests.swift#L180-L191) checks `wait_for` validation errors.
 
 ## Requirements
 
@@ -85,7 +85,7 @@ Existing tests: [MCPAndRegistrationTests.swift:180-191](../../Tests/StatsCoreTes
 | WAI-003 | The server MUST return a tool error when `timeoutSeconds` is below the Condition Minimum. | Stdio probe: `{"condition":"cpu_idle","timeoutSeconds":2}` and `{"condition":"memory_pressure_normal","timeoutSeconds":1}`. Expect `isError` true for both. |
 | WAI-004 | The error text MUST name the Condition and its minimum in seconds. | In the WAI-003 probes, expect the text to contain `cpu_idle` and `2.5`, and `memory_pressure_normal` and `1.5`. |
 | WAI-005 | Every entry point that runs a Wait MUST apply the same Condition Minimums. | Call the shared validation from the MCP handler and from the CLI `wait` command of SDD 0008. Run the WAI-003 cases through both. |
-| WAI-006 | A Tick that finishes after the deadline MUST NOT count as satisfied. | Keep the existing behavior of [Waiter.swift:212-213](../../Sources/StatsCore/Waiter.swift#L212-L213). Unit test with a Tick period longer than the timeout. Expect `timed_out`. |
+| WAI-006 | A Tick that finishes after the deadline MUST NOT count as satisfied. | Keep the existing behavior of [Waiter.swift:212-213](../../Sources/CydeckCore/Waiter.swift#L212-L213). Unit test with a Tick period longer than the timeout. Expect `timed_out`. |
 | WAI-007 | The `condition` enum MUST list `cpu_idle`, `process_exit`, `memory_pressure_normal`, `process_started`, `disk_free_above`, and `port_listening`. | Read `tools/list`. Compare the `wait_for` `condition` enum with this list. |
 | WAI-008 | The server MUST reject an argument without a schema default that the chosen Condition does not use. | Stdio probes: `aboveGiB` with `cpu_idle`, `name` with `disk_free_above`, `trackId` with `process_started`. Expect `isError` true. Arguments with a schema default, such as `belowPercent` and `match`, are exempt; see Open questions. |
 | WAI-009 | The `wait_for` description SHOULD state the Condition Minimums of `cpu_idle` and `memory_pressure_normal`. | Read the description in `tools/list`. |
@@ -111,14 +111,14 @@ The Condition Minimum is the Earliest Met Time plus a 0.5 s margin, rounded up t
 | WAI-011 | `memory_pressure_normal` MUST take a Start Observation. | Unit test with an injected pressure reader that records call times. Expect the first call before the first Tick. |
 | WAI-012 | The Start Observation MUST count toward the Required Run of 2. | Unit test with a reader that always returns `normal`. Expect `met` with `elapsedSeconds` from 0.9 to 1.3. |
 | WAI-013 | With pressure normal for the whole Wait, `memory_pressure_normal` MUST return `met` within 1.3 s. | Stdio probe on a Mac with normal pressure: `{"condition":"memory_pressure_normal","timeoutSeconds":1.5}`. Expect `met` and `elapsedSeconds` at or below 1.3. Repeat 10 times. |
-| WAI-014 | An `unknown` pressure reading MUST NOT count as satisfied. | Keep [Waiter.swift:251](../../Sources/StatsCore/Waiter.swift#L251). Unit test with a reader that returns `unknown`. Expect no `met`. |
+| WAI-014 | An `unknown` pressure reading MUST NOT count as satisfied. | Keep [Waiter.swift:251](../../Sources/CydeckCore/Waiter.swift#L251). Unit test with a reader that returns `unknown`. Expect no `met`. |
 
 ### cpu_idle and process_exit
 
 | ID | Requirement | Acceptance check |
 | --- | --- | --- |
 | WAI-015 | `cpu_idle` MUST keep a Required Run of two consecutive Observations at 1 s Ticks. | Unit test: an idle injected source returns `met` with `elapsedSeconds` from 1.9 to 2.4. |
-| WAI-016 | `process_exit` MUST keep its current start check, 250 ms Tick period, and Required Run of 1. | The existing `process_exit` tests in [MCPAndRegistrationTests.swift](../../Tests/StatsCoreTests/MCPAndRegistrationTests.swift) and `scripts/smoke-mcp.sh` pass without change. |
+| WAI-016 | `process_exit` MUST keep its current start check, 250 ms Tick period, and Required Run of 1. | The existing `process_exit` tests in [MCPAndRegistrationTests.swift](../../Tests/CydeckCoreTests/MCPAndRegistrationTests.swift) and `scripts/smoke-mcp.sh` pass without change. |
 
 ### process_started
 
@@ -136,7 +136,7 @@ The Condition Minimum is the Earliest Met Time plus a 0.5 s margin, rounded up t
 | WAI-026 | A `met` result MUST list Matching Processes in `processes` with `pid`, `startToken`, `name`, and `ppid`. | Inspect the WAI-020 result. Compare each row with `find_processes` for the same pid. |
 | WAI-027 | `processes` MUST hold at most 5 rows. | Spawn 8 matching children. Expect 5 rows. |
 | WAI-028 | A `met` result MUST include `matched`, the number of Matching Processes in the satisfying Observation. | In the WAI-027 check, expect `matched` 8. |
-| WAI-029 | With `argsContain`, the result MUST include `argsUnreadable`, as for `cpu_idle`. | Follow [Waiter.swift:370](../../Sources/StatsCore/Waiter.swift#L370). Stdio probe with `argsContain`. Expect an integer `argsUnreadable`. |
+| WAI-029 | With `argsContain`, the result MUST include `argsUnreadable`, as for `cpu_idle`. | Follow [Waiter.swift:370](../../Sources/CydeckCore/Waiter.swift#L370). Stdio probe with `argsContain`. Expect an integer `argsUnreadable`. |
 | WAI-030 | The `wait_for` description SHOULD say that a process shorter than one Tick can be missed. | Read the description in `tools/list`. Expect a sentence about processes shorter than one Tick. The sentence can point to `track_processes` with `includeChildren`. |
 | WAI-031 | A `process_started` result MUST fit in 4,096 bytes as a whole JSON-RPC line. | Spawn 8 matching children with an `argsContain` filter. Measure the whole response line in bytes. |
 
@@ -149,7 +149,7 @@ The Condition Minimum is the Earliest Met Time plus a 0.5 s margin, rounded up t
 | WAI-034 | The Condition MUST compare `availableBytes` with `aboveGiB` × 2^30. | Unit test with an injected disk reader at the threshold minus 1, the threshold, and plus 1. Expect not satisfied, satisfied, satisfied. |
 | WAI-035 | `availableBytes` MUST have the same meaning as `disk.availableBytes` in `get_system_stats`. | Call both on the same volume within 1 s. Expect values within 1 GiB on an idle disk. |
 | WAI-036 | `disk_free_above` MUST return `met` from a satisfied Start Observation. | Use `aboveGiB` 0.001. Expect `met` with `elapsedSeconds` at or below 0.3. |
-| WAI-037 | When the volume cannot be read at the start, the result MUST be `unavailable` with a `reason`. | Stdio probe with `volumePath` `/nonexistent-aistats`. Expect `state` `unavailable` and a non-empty `reason`. |
+| WAI-037 | When the volume cannot be read at the start, the result MUST be `unavailable` with a `reason`. | Stdio probe with `volumePath` `/nonexistent-cydeck`. Expect `state` `unavailable` and a non-empty `reason`. |
 | WAI-038 | Each Observation MUST include `diskAvailableBytes`. | Inspect `lastObservation` of a `timed_out` result. Use `aboveGiB` larger than the volume. |
 | WAI-039 | Each Observation SHOULD include `diskAvailableForImportantUsageBytes` when it is readable. | Inspect the WAI-038 result on an APFS volume. |
 | WAI-040 | A `disk_free_above` result MUST include `mountPath` and `thresholdBytes`. | Inspect the WAI-038 result. Expect `thresholdBytes` equal to `aboveGiB` × 2^30. |
@@ -170,7 +170,7 @@ The Condition Minimum is the Earliest Met Time plus a 0.5 s margin, rounded up t
 - [SDD 0003 · Top Process Identity](0003-top-process-identity.md) defines `startToken` and `ppid` for process rows. The rows in WAI-026 use the same fields.
 - [SDD 0005 · Response Size Budget](0005-response-size-budget.md) sets the general byte budget for tool results. WAI-031 applies that budget to `process_started` now.
 - [SDD 0008 · CLI Parity](0008-cli-parity.md) adds the CLI `wait` command. WAI-005 applies to it.
-- [SDD 0011 · Instructions Priority](0011-instructions-priority.md) controls the server instructions. The `wait_for` line at [MCPServer.swift:295](../../Sources/StatsCore/MCPServer.swift#L295) lists the Conditions. Name the new Conditions only within the 0011 size cap.
+- [SDD 0011 · Instructions Priority](0011-instructions-priority.md) controls the server instructions. The `wait_for` line at [MCPServer.swift:295](../../Sources/CydeckCore/MCPServer.swift#L295) lists the Conditions. Name the new Conditions only within the 0011 size cap.
 - [SDD 0012 · Schema Deduplication](0012-schema-dedup.md) limits description growth. WAI-010 is the budget for this specification.
 
 ## Open questions
@@ -180,6 +180,6 @@ The Condition Minimum is the Earliest Met Time plus a 0.5 s margin, rounded up t
 - Kernel memory pressure can be stable enough that one Observation is sufficient. Then `memory_pressure_normal` could return `met` at the start. No measurement of pressure flapping exists.
 - `disk_free_above` compares `availableBytes`, without purgeable space. A Wait for a cleanup can also want the purgeable-inclusive value. Not decided.
 - `statfs` latency on network or external volumes was not measured.
-- The CPU cost of a 500 ms process scan for `process_started` was not measured. One current-user process table read is one `sysctl` call ([Proc.swift:155-181](../../Sources/StatsCore/Proc.swift#L155-L181)), plus path reads for cache misses.
+- The CPU cost of a 500 ms process scan for `process_started` was not measured. One current-user process table read is one `sysctl` call ([Proc.swift:155-181](../../Sources/CydeckCore/Proc.swift#L155-L181)), plus path reads for cache misses.
 - Demand for `newInstancesOnly` was not verified. It is in scope because the default behavior cannot detect a restart of an already running process.
 - Whether the observed `memory_pressure_normal` defect reproduces on other machines was not verified. The source analysis predicts the same result on every machine.

@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AIStats — macOS Hardware HUD & Local MCP Server for AI Agents</title>
+  <title>Cydeck — macOS Hardware HUD & Local MCP Server for AI Agents</title>
   <meta name="description" content="Pure-Swift native macOS menu bar hardware monitor with real Mac internal anatomy, live GPU telemetry, CRT transitions, and a 4KB token-budgeted MCP server for Claude Code, Codex, Cursor, and Antigravity.">
-  <meta property="og:title" content="AIStats — macOS Hardware HUD & MCP Server for AI Agents">
+  <meta property="og:title" content="Cydeck — macOS Hardware HUD & MCP Server for AI Agents">
   <meta property="og:description" content="Free, MIT-licensed, 100% local macOS menu bar monitor + MCP server with real Mac internal hardware schematics and GPU telemetry.">
-  <meta property="og:image" content="https://oozoofrog.github.io/aistats/assets/aistats-og.png">
+  <meta property="og:image" content="https://oozoofrog.github.io/cydeck/assets/cydeck-og.png">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="https://oozoofrog.github.io/aistats/assets/aistats-og.png">
+  <meta name="twitter:image" content="https://oozoofrog.github.io/cydeck/assets/cydeck-og.png">
   <style>
     :root {
       --ground: #090A15;
@@ -111,10 +111,10 @@
 <body>
   <div class="wrap">
     <header class="topbar">
-      <div class="brand">AISTATS // v0.7.0</div>
+      <div class="brand">CYDECK // v0.7.0</div>
       <nav class="topbar-links">
-        <a href="https://github.com/oozoofrog/aistats">GitHub</a>
-        <a href="https://github.com/oozoofrog/aistats/releases/tag/v0.7.0">Releases</a>
+        <a href="https://github.com/oozoofrog/cydeck">GitHub</a>
+        <a href="https://github.com/oozoofrog/cydeck/releases/tag/v0.11.0">Releases</a>
       </nav>
     </header>
 
@@ -135,17 +135,17 @@
         </div>
 
         <div class="cmd-box">
-          <code id="cmd-brew">brew install --cask oozoofrog/tap/aistats</code>
+          <code id="cmd-brew">brew install --cask oozoofrog/tap/cydeck</code>
           <button class="copy-btn" data-copy="cmd-brew">COPY</button>
         </div>
         <div class="cmd-box">
-          <code id="cmd-mcp">aistats install claude-code</code>
+          <code id="cmd-mcp">cydeck install claude-code</code>
           <button class="copy-btn" data-copy="cmd-mcp">COPY</button>
         </div>
 
         <div class="actions">
-          <a class="btn primary" href="https://github.com/oozoofrog/aistats/releases/download/v0.7.0/AIStats-0.7.0-universal.dmg">Download v0.7.0 DMG</a>
-          <a class="btn secondary" href="https://github.com/oozoofrog/aistats">View Source on GitHub</a>
+          <a class="btn primary" href="https://github.com/oozoofrog/cydeck/releases/download/v0.11.0/Cydeck-0.11.0-universal.dmg">Download v0.11.0 DMG</a>
+          <a class="btn secondary" href="https://github.com/oozoofrog/cydeck">View Source on GitHub</a>
         </div>
         <p class="note">
           CLI &amp; MCP server are 100% English. Menu bar app UI is currently Korean in v0.7.0 (English &amp; multilingual UI planned for an upcoming release).
@@ -153,7 +153,7 @@
       </div>
 
       <div class="demo-frame">
-        <video id="demo-video" src="assets/aistats-demo.mp4" autoplay loop muted playsinline poster="assets/aistats-panel.png"></video>
+        <video id="demo-video" src="assets/cydeck-demo.mp4" autoplay loop muted playsinline poster="assets/cydeck-panel.png"></video>
         <div class="demo-bar">
           <span>CRT + MAC ANATOMY DEMO</span>
           <button class="mute-btn" id="toggle-sound">UNMUTE SFX</button>
@@ -164,19 +164,19 @@
     <section class="section">
       <div class="eyebrow">// LIQUID GLASS X-RAY OVERLAY HUD</div>
       <h2>Miniature transparent cutaway of your Mac — live P/E cores, ANE, fan RPM, Watts &amp; swap bus</h2>
-      <img class="menubar-shot" src="assets/aistats-overlay.png" alt="AIStats Liquid Glass X-Ray Overlay HUD states">
+      <img class="menubar-shot" src="assets/cydeck-overlay.png" alt="Cydeck Liquid Glass X-Ray Overlay HUD states">
     </section>
 
     <section class="section">
       <div class="eyebrow">// 1PX PIXEL-ART MENU BAR HUD</div>
       <h2>Monochrome at rest, selective Cyberpunk color break on pressure</h2>
-      <img class="menubar-shot" src="assets/menubar-modes.png" alt="AIStats 1px pixel-art menu bar HUD in Dark and Light mode">
+      <img class="menubar-shot" src="assets/menubar-modes.png" alt="Cydeck 1px pixel-art menu bar HUD in Dark and Light mode">
     </section>
 
     <section class="section">
       <div class="eyebrow">// KIROSHI 3-TAB PROCESS MODULE</div>
       <h2>SCAN culprits, TRACE agent trees, and isolate ORPHAN processes</h2>
-      <img class="menubar-shot" src="assets/aistats-processes.png" alt="AIStats Kiroshi 3-tab Process module: SCAN, TRACE, and ORPHAN">
+      <img class="menubar-shot" src="assets/cydeck-processes.png" alt="Cydeck Kiroshi 3-tab Process module: SCAN, TRACE, and ORPHAN">
     </section>
 
     <section class="section">
@@ -203,8 +203,8 @@
     </section>
 
     <footer>
-      <span>AIStats · MIT License · Built in pure Swift</span>
-      <span><a href="https://github.com/oozoofrog/aistats">oozoofrog/aistats</a></span>
+      <span>Cydeck · MIT License · Built in pure Swift</span>
+      <span><a href="https://github.com/oozoofrog/cydeck">oozoofrog/cydeck</a></span>
     </footer>
   </div>
   <script>

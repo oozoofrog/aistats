@@ -1,4 +1,4 @@
-// Draws the AIStats app icon and writes Resources/AppIcon.icns.
+// Draws the Cydeck app icon and writes Resources/AppIcon.icns.
 // Usage: swift scripts/make-icon.swift <output-dir>
 // Bars = system stats, speech bubble with dots = the agent conversation.
 import AppKit

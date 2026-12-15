@@ -4,7 +4,7 @@ Status · Proposed
 
 ## Purpose and scope
 
-This specification covers AIStatsMenu on macOS 14 or later. The Panel has two Hosts, the status item popover and the fallback window. The visual design uses cut corners, instrument marks, and motion at the edges of the data. The four HTML mockups provide reference layouts and colors. This specification takes precedence over the mockups. The implementation baseline excludes the menu bar blink, the menu bar mini bar, and the warning mockup swap value. The source code provides the baseline for functional parity.
+This specification covers CydeckMenu on macOS 14 or later. The Panel has two Hosts, the status item popover and the fallback window. The visual design uses cut corners, instrument marks, and motion at the edges of the data. The four HTML mockups provide reference layouts and colors. This specification takes precedence over the mockups. The implementation baseline excludes the menu bar blink, the menu bar mini bar, and the warning mockup swap value. The source code provides the baseline for functional parity.
 
 The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT", and "MAY" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals.
 
@@ -19,17 +19,17 @@ Requirements use the ASD-STE100 sentence rules and the Terms below. Each active 
 
 | Term | Meaning |
 | --- | --- |
-| Panel | The shared AIStats system monitor view. |
+| Panel | The shared Cydeck system monitor view. |
 | Host | The AppKit container for one instance of the Panel. |
 | Exposed Host | A shown Host that is neither closing nor minimized. Its app is visible and its own AppKit window has the visible occlusion flag. |
 | Open | An explicit presentation of a closed Host, including its first presentation after launch. |
-| Status Item | The AppKit menu bar control for AIStats. |
+| Status Item | The AppKit menu bar control for Cydeck. |
 | Confirmation Dialog | The app-modal view for consent to replace an existing entry. |
 | Reading | A formatted value for an available metric in the most recent system sample. |
 | Warning | A system alert for memory pressure, low disk space, or a thermal condition. See STA-003 to STA-007. |
 | Agent Target | One of the five registration destinations in `AgentTarget`. |
 | Session | One active MCP client presence record. |
-| Entry | The existing registration named `aistats` in one Agent Target. |
+| Entry | The existing registration named `cydeck` in one Agent Target. |
 | Fingerprint | The first 12 hexadecimal digits of the registrar digest for the Entry shown in the Confirmation Dialog. |
 | Decoration | A graphic that supplies no text, control, data, or status by itself. |
 | Animation Clock | The single app-owned source of animation frame times, independent of system sampling. |
@@ -43,7 +43,7 @@ Requirements use the ASD-STE100 sentence rules and the Terms below. Each active 
 | Fixture | A fixed set of input data or events for a check. |
 | Render | To draw one frame of a view. |
 | Render Commit | The first visible frame of the view for a published state. |
-| CPU Percentage | The AIStatsMenu process CPU time per elapsed second, expressed as a percentage. A value of 100% represents one core. |
+| CPU Percentage | The CydeckMenu process CPU time per elapsed second, expressed as a percentage. A value of 100% represents one core. |
 
 ## Design tokens
 
@@ -178,7 +178,7 @@ The Panel has a fixed header and footer. The body scrolls. Absent conditional ro
 
 | Component | Purpose and anatomy | States | Motion | Accessibility |
 | --- | --- | --- | --- | --- |
-| Panel Frame and Header | Ground, gutter grid and scanlines, `AISTATS` wordmark, `// SYSTEM` label, and `시스템` heading. | Normal, loading, Warning. | Boot scan, boot brackets, Label decode, Grid drift, Edge shimmer. | Text headings. Decorative layers absent from VoiceOver and hit testing. |
+| Panel Frame and Header | Ground, gutter grid and scanlines, `CYDECK` wordmark, `// SYSTEM` label, and `시스템` heading. | Normal, loading, Warning. | Boot scan, boot brackets, Label decode, Grid drift, Edge shimmer. | Text headings. Decorative layers absent from VoiceOver and hit testing. |
 | Warning Banner | Chamfered Surface, amber Hazard Strip, glyph and Korean text per active Warning. | Absent, one or more Warnings. | Hazard march, warning edge glitch. | Named `경고` group. Each condition has text. |
 | CPU Card | Chamfered Surface, corner brackets, `CPU`, Reading, load detail, track, and Sparkline. | Normal, unavailable. | Boot brackets, Label decode, Reading edge, segment change. | Combined title, value, and load detail. Decorative track hidden from VoiceOver. |
 | Sparkline | Graph of valid CPU samples, endpoint labels `이전` and `최신`, scan head, phosphor trail. | Empty plot, historical data, new sample. | Chart change and chart scan. | One graph element named `최근 2분 CPU 사용률`. |
@@ -258,7 +258,7 @@ Each Open schedules one boot for that Host if Reduce Motion is off. Discard the 
 **Label decode**
 
 - Apply Label decode only to these Table 6 labels when present at the first boot frame.
-  - The wordmark `AISTATS`.
+  - The wordmark `CYDECK`.
   - The section labels `// SYSTEM`, `// PROCESSES`, `// AGENTS`, `// CLIENTS`, and `// CALLS`.
   - The card and tile titles `CPU`, `MEM`, `DISK`, `NET`, and `BATTERY`.
 - Keep Korean text, Readings, process names, agent names, state text, and paths unchanged. Keep slashes and spaces fixed.
@@ -307,7 +307,7 @@ Each Open schedules one boot for that Host if Reduce Motion is off. Discard the 
 | Metric unavailable | The affected CPU, memory, disk, or network component uses `측정 실패` and an unavailable glyph or dashed track. Keep the CPU load, historical trace, and memory details where supplied by Table 10. Skip an absent battery tile. |
 | Agent busy | Keep the state and any available Session suffix. Show Busy sweep with `확인 중…`, `연결하는 중…`, `연결 해제 중…`, or `덮어쓰는 중…` as appropriate. When the state is unknown, show the pending label once. |
 | Registration failure | Use the failure glyph and the persistent outcome text on the Agent Target row. Show the action for the returned state after busy ends. |
-| Name conflict | Show `다른 aistats 항목 있음` with a warning glyph and `덮어쓰기…`. The action opens the Confirmation Dialog. |
+| Name conflict | Show `다른 cydeck 항목 있음` with a warning glyph and `덮어쓰기…`. The action opens the Confirmation Dialog. |
 | Check failed | Show `확인 실패` with a warning glyph and `다시 확인`. The action checks all nonbusy Agent Targets. |
 | Not installed | An absent agent shows `설치 안 됨` with an outline glyph and no action. A present agent with no Entry shows `연결 안 됨` with `연결`. |
 | Path changed | Show `경로 바뀜`, `다시 연결`, and `연결 해제`. |
@@ -364,11 +364,11 @@ External writes can race with JSON rename or the agent CLI after the final valid
 
 | Slot | Text |
 | --- | --- |
-| Heading | `{target}의 aistats 항목을 바꿀까요?` |
-| Explanation | `이미 등록된 명령을 이 앱의 aistats로 덮어씁니다.` |
+| Heading | `{target}의 cydeck 항목을 바꿀까요?` |
+| Explanation | `이미 등록된 명령을 이 앱의 cydeck로 덮어씁니다.` |
 | Redacted summary | `현재 항목: {existing}` |
 | Fingerprint | `항목 지문: {fingerprint}` |
-| Protection and backup | `최종 확인에서 항목이 바뀐 것으로 확인되면 덮어쓰지 않습니다. 바꾸기 전 설정 파일은 AIStats 데이터 폴더(backups)에 백업합니다.` |
+| Protection and backup | `최종 확인에서 항목이 바뀐 것으로 확인되면 덮어쓰지 않습니다. 바꾸기 전 설정 파일은 Cydeck 데이터 폴더(backups)에 백업합니다.` |
 | Buttons from leading to trailing | `취소`, `덮어쓰기` |
 
 The Confirmation Dialog is an app-modal AppKit panel with SwiftUI content. Capture the Agent Target, redacted summary, Fingerprint, and initiating Host at presentation. The registrar summary keeps at most 400 characters and replaces environment values with `…`. Close acts as Cancel. The static Hazard Strip and Amber frame share the same appearance in both Hosts. Give the summary and Fingerprint a selectable, scrollable area. Keep the protection and backup note outside that area.
@@ -464,9 +464,9 @@ The 8% mean and 25% peak budgets cover the combined app, including boot, process
 2. Use an Apple M1-class Mac or the lowest-performance test Mac available.
 3. Use pre-redesign commit `2b2bfac84a346b29586a7d62f1f6b7b52312bbb9` as the baseline. Run it and the redesign on the same Mac, display, power mode, and process workload.
 4. Use signed release builds without a debugger or an attached Instruments trace. Disable all display accessibility variants for the CPU capture. Stop unrelated builds or benchmarks.
-5. Give each run fresh copies of the same history and activity files in an isolated `AISTATS_HOME`. Give each run disposable agent configuration copies. Warm it up for 10 seconds.
+5. Give each run fresh copies of the same history and activity files in an isolated `CYDECK_HOME`. Give each run disposable agent configuration copies. Warm it up for 10 seconds.
 5a. The baseline has no benchmark input controls. Compare the baseline only in the closed and open normal-data scenarios. Measure Warning and registration scenarios on the redesign against the absolute budgets. In the registration scenario, hold one registration check from second 20 through second 35.
-6. Record a monotonic timestamp and cumulative CPU time for AIStatsMenu before the first interval. Use `proc_pid_rusage` with `RUSAGE_INFO_V2`. Sum user and system time.
+6. Record a monotonic timestamp and cumulative CPU time for CydeckMenu before the first interval. Use `proc_pid_rusage` with `RUSAGE_INFO_V2`. Sum user and system time.
 7. Take 60 further readings against consecutive one-second monotonic deadlines. Record the actual timestamp of each reading.
 8. In each Open scenario, trigger Open immediately after the first reading. Verify that Open starts within 20 ms of that reading. Verify that the redesign boot begins in the first interval.
 9. Record a lightweight slow-sample marker in each build. Verify that a 30-second disk and battery refresh occurs inside every capture.
@@ -485,7 +485,7 @@ Let t be elapsed monotonic time in seconds. Let c be cumulative process CPU time
 
 The redesign passes only if every closed mean is below 1%. Each open mean has an 8% limit. Each open 1 s peak has a 25% limit. Report old-build values alongside these thresholds. Record any frame-limit reductions and confirm that eligible Ambient loops continue to advance.
 
-Use a separate Instruments Points of Interest trace. Set `AISTATS_PANEL_TRACE=1` on the traced process. Trace clock ticks, frame deliveries, Canvas calls, effect draws, Render Commits, sampling, and Status Item writes. Tag frame and draw counts by Host and effect. Run both Hosts with Ambient loops and one-shots active together. Record each count separately, including aggregate frame deliveries to each Host.
+Use a separate Instruments Points of Interest trace. Set `CYDECK_PANEL_TRACE=1` on the traced process. Trace clock ticks, frame deliveries, Canvas calls, effect draws, Render Commits, sampling, and Status Item writes. Tag frame and draw counts by Host and effect. Run both Hosts with Ambient loops and one-shots active together. Record each count separately, including aggregate frame deliveries to each Host.
 
 | Effect | Minimum interval at the default limit |
 | --- | --- |
@@ -510,7 +510,7 @@ Use monotonic timestamps for interval checks. Allow at most 1 ms of measurement 
 | FUN-006 | The app MUST use the existing activity change-token check. | Feed unchanged and changed tokens. Verify reads on a changed token and on the 30-second recheck. |
 | FUN-007 | The app MUST use the registrar for all registration changes. | Spy on connection, reconnection, disconnection, and replacement. Verify the same target and operation for every action. |
 | FUN-008 | The app MUST use the registrar's existing backup procedure. | Run existing registration tests on disposable agent configs. Compare the saved bytes with the original config. |
-| FUN-009 | The app MUST keep both Host entry points. | Open the transient popover from the Status Item. Reopen from Finder or `open`. Start a fresh app with `AISTATS_OPEN_WINDOW=1`. |
+| FUN-009 | The app MUST keep both Host entry points. | Open the transient popover from the Status Item. Reopen from Finder or `open`. Start a fresh app with `CYDECK_OPEN_WINDOW=1`. |
 | FUN-010 | The build MUST use the existing command-line SwiftPM workflow. | Run `swift build -c release` and `scripts/bundle.sh` with eyebuild where available. Verify the two executables and the app signature. |
 | FUN-011 | The project MUST keep the existing CLI and stdio MCP behavior. | Run `swift test` and the bundled MCP smoke command. Require the existing test expectations. |
 | FUN-012 | The app bundle MUST keep both executables in one directory. | Inspect the staged bundle. Verify both binaries are siblings under `Contents/MacOS`. |
@@ -522,54 +522,54 @@ The three tables use the pre-redesign sources and identify intentional changes. 
 
 | Baseline item and source | New component | Fixture or manual check |
 | --- | --- | --- |
-| Accessory app with a transient popover. Click the Status Item to toggle it. Click outside to dismiss it. The fallback window title is `AIStats`. The window supports close and minimize. [main.swift:18](../../Sources/AIStatsMenu/main.swift#L18), [main.swift:26](../../Sources/AIStatsMenu/main.swift#L26), [main.swift:44](../../Sources/AIStatsMenu/main.swift#L44), [main.swift:74](../../Sources/AIStatsMenu/main.swift#L74), [main.swift:106](../../Sources/AIStatsMenu/main.swift#L106) | Panel Frame and Header, Status Item | Exercise each control. Verify the title and absence of a Dock icon. |
-| Restore from minimize requests an immediate sample. It does not restart boot. [main.swift:101](../../Sources/AIStatsMenu/main.swift#L101), [AppModel.swift:56](../../Sources/AIStatsMenu/AppModel.swift#L56) | Fallback window | Minimize the window as the last Exposed Host. Restore it. Verify one immediate sample request and zero boot starts. Repeat with the popover exposed. |
-| Finder reopen brings the fallback window forward and requests an immediate sample. Spotlight and `open` use the same path. Launch with `AISTATS_OPEN_WINDOW=1` also opens the window. [main.swift:35](../../Sources/AIStatsMenu/main.swift#L35), [main.swift:39](../../Sources/AIStatsMenu/main.swift#L39), [main.swift:44](../../Sources/AIStatsMenu/main.swift#L44) | Fallback window | Exercise each entry point. Check ordering and an immediate sample request. With Reduce Motion off, count one boot if the window was closed. Count zero boot restarts if it was already open. |
-| Initial `AIStats` and then `CPU {cpu}  MEM {mem}` with rounded integers plus `%`, or `—` for each unavailable metric. [AppModel.swift:20](../../Sources/AIStatsMenu/AppModel.swift#L20), [AppModel.swift:142](../../Sources/AIStatsMenu/AppModel.swift#L142) | Status Item | Test startup, normal, unavailable CPU, unavailable memory, and both unavailable. |
-| Tooltip `AIStats` at zero Sessions. Otherwise show `AIStats · 에이전트 {count}개 연결됨`. The count is the number of Session records. A call less than six seconds old uses the image description `에이전트가 조회 중`. [main.swift:60](../../Sources/AIStatsMenu/main.swift#L60), [AppModel.swift:149](../../Sources/AIStatsMenu/AppModel.swift#L149) | Status Item | Inject two Sessions from the same client. Expect `AIStats · 에이전트 2개 연결됨`. Check the zero and one Session cases. Check VoiceOver with and without activity. |
-| No fake priming value and `측정 중…` only when the snapshot is absent. A cached snapshot carries into a new presentation. [PanelView.swift:34](../../Sources/AIStatsMenu/PanelView.swift#L34), [PanelView.swift:99](../../Sources/AIStatsMenu/PanelView.swift#L99), [AppModel.swift:56](../../Sources/AIStatsMenu/AppModel.swift#L56), [AppModel.swift:114](../../Sources/AIStatsMenu/AppModel.swift#L114) | Panel Frame and Header, CPU Card, Resource Card | Inject zero sample interval, a first valid sample, and a reopen with a cached sample. |
-| `CPU`, integer usage percent, `부하 {load}` with two decimals, proportional bar. Unavailable usage reads `측정 실패` and retains load. [PanelView.swift:37](../../Sources/AIStatsMenu/PanelView.swift#L37), [PanelView.swift:123](../../Sources/AIStatsMenu/PanelView.swift#L123), [Snapshot.swift:136](../../Sources/StatsCore/Snapshot.swift#L136) | CPU Card | Use 23.4% and load 3.12. Compare `23%` and the source's two-decimal format. Verify the unavailable state. |
-| CPU trace with the accessibility label `최근 2분 CPU 사용률`. Plot up to 60 valid samples in equally spaced slots and align partial series to the right. Restore recent history at startup. Use `이전` and `최신` as the visual endpoint labels. [PanelView.swift:44](../../Sources/AIStatsMenu/PanelView.swift#L44), [PanelView.swift:157](../../Sources/AIStatsMenu/PanelView.swift#L157), [AppModel.swift:7](../../Sources/AIStatsMenu/AppModel.swift#L7), [AppModel.swift:71](../../Sources/AIStatsMenu/AppModel.swift#L71), [AppModel.swift:114](../../Sources/AIStatsMenu/AppModel.swift#L114) | Sparkline | Use empty, 2-point, 60-point, and 61-point series. Skip an invalid sample between two valid samples. Check spacing, right alignment, clipping, and both label types. |
-| `메모리`, integer usage percent, `{used} / {total}` bytes, and usage bar. Unavailable usage reads `측정 실패` with `전체 {total}`. Both show the pressure note if applicable. [PanelView.swift:47](../../Sources/AIStatsMenu/PanelView.swift#L47), [PanelView.swift:104](../../Sources/AIStatsMenu/PanelView.swift#L104), [Snapshot.swift:123](../../Sources/StatsCore/Snapshot.swift#L123) | Resource Card | Cross usage available/unavailable with normal, warning, critical and unavailable pressure. Expect no suffix, ` · 압박 경고`, ` · 압박 심각`, or ` · 압박 측정 실패`. |
-| `디스크`, `{available} 남음`, `전체 {total}`, used fraction clamped for the bar, and low-space state. Invalid or absent disk reads `측정 실패` with empty detail. [PanelView.swift:56](../../Sources/AIStatsMenu/PanelView.swift#L56), [PanelView.swift:132](../../Sources/AIStatsMenu/PanelView.swift#L132) | Resource Card and Warning Banner | Test both sides of the 10 GiB boundary, zero total, absent disk, and available bytes greater than total. |
-| `네트워크`, `↓ {rate}` and `↑ {rate}` in receive/send order. Unavailable network reads `측정 실패`. [PanelView.swift:64](../../Sources/AIStatsMenu/PanelView.swift#L64), [Snapshot.swift:132](../../Sources/StatsCore/Snapshot.swift#L132) | Resource Card | Use different receive and send rates. Verify order, symbols, and `/s`. |
-| `배터리`, integer percent, and `충전 중`, `전원 연결됨`, or `배터리 사용`. Absent battery omits the row. [PanelView.swift:72](../../Sources/AIStatsMenu/PanelView.swift#L72) | Resource Card | Inject charging, AC without charging, battery operation, and no battery. |
-| Show up to three processes by CPU. Break CPU ties by memory. Truncate long names in the middle. Show CPU with one decimal and no 100% cap. Format memory in bytes. Show no rows for an empty list. Keep the last nonempty list until replacement data arrives or the last Exposed Host loses exposure. [PanelView.swift:79](../../Sources/AIStatsMenu/PanelView.swift#L79), [AppModel.swift:56](../../Sources/AIStatsMenu/AppModel.swift#L56), [AppModel.swift:90](../../Sources/AIStatsMenu/AppModel.swift#L90), [SystemSampler.swift:87](../../Sources/StatsCore/SystemSampler.swift#L87) | Process Table | Use tied processes, a long name, CPU above 100%, and an empty list. Verify order and exact formats. Minimize the last Exposed Host. Hold the next scan result and verify the restored list is empty until that result arrives. |
-| `발열로 성능이 제한되고 있습니다` with thermometer cue in thermal `serious` and `critical`. [PanelView.swift:94](../../Sources/AIStatsMenu/PanelView.swift#L94) | Warning Banner | Verify both states and the glyph. |
-| `에이전트`, `실행 중인 세션 없음` or `세션 {count}개 사용 중`. Five rows in declaration order: Claude Code, Codex, Antigravity, Claude Desktop, Cursor. [PanelView.swift:190](../../Sources/AIStatsMenu/PanelView.swift#L190), [AgentRegistration.swift:40](../../Sources/StatsCore/AgentRegistration.swift#L40) | Agent Section | Inject zero and multiple Sessions. Verify total and the five target names and order. |
-| Per-target ` · 세션 {n}개` only when n > 0 and registration state exists. Session attribution comes from `client ?? name` with the existing matching rules. [PanelView.swift:328](../../Sources/AIStatsMenu/PanelView.swift#L328), [AppModel.swift:278](../../Sources/AIStatsMenu/AppModel.swift#L278) | Agent Target row | Exercise all five target matches, an unknown client, zero count, and pending state. |
-| Group unknown clients by name. Sort by count descending. Break ties by name ascending. Show the first four clients. [PanelView.swift:203](../../Sources/AIStatsMenu/PanelView.swift#L203), [AppModel.swift:294](../../Sources/AIStatsMenu/AppModel.swift#L294) | Other Clients List | Inject six names with tied counts and repeated names. Verify grouping, order, and the four rows. |
+| Accessory app with a transient popover. Click the Status Item to toggle it. Click outside to dismiss it. The fallback window title is `Cydeck`. The window supports close and minimize. [main.swift:18](../../Sources/CydeckMenu/main.swift#L18), [main.swift:26](../../Sources/CydeckMenu/main.swift#L26), [main.swift:44](../../Sources/CydeckMenu/main.swift#L44), [main.swift:74](../../Sources/CydeckMenu/main.swift#L74), [main.swift:106](../../Sources/CydeckMenu/main.swift#L106) | Panel Frame and Header, Status Item | Exercise each control. Verify the title and absence of a Dock icon. |
+| Restore from minimize requests an immediate sample. It does not restart boot. [main.swift:101](../../Sources/CydeckMenu/main.swift#L101), [AppModel.swift:56](../../Sources/CydeckMenu/AppModel.swift#L56) | Fallback window | Minimize the window as the last Exposed Host. Restore it. Verify one immediate sample request and zero boot starts. Repeat with the popover exposed. |
+| Finder reopen brings the fallback window forward and requests an immediate sample. Spotlight and `open` use the same path. Launch with `CYDECK_OPEN_WINDOW=1` also opens the window. [main.swift:35](../../Sources/CydeckMenu/main.swift#L35), [main.swift:39](../../Sources/CydeckMenu/main.swift#L39), [main.swift:44](../../Sources/CydeckMenu/main.swift#L44) | Fallback window | Exercise each entry point. Check ordering and an immediate sample request. With Reduce Motion off, count one boot if the window was closed. Count zero boot restarts if it was already open. |
+| Initial `Cydeck` and then `CPU {cpu}  MEM {mem}` with rounded integers plus `%`, or `—` for each unavailable metric. [AppModel.swift:20](../../Sources/CydeckMenu/AppModel.swift#L20), [AppModel.swift:142](../../Sources/CydeckMenu/AppModel.swift#L142) | Status Item | Test startup, normal, unavailable CPU, unavailable memory, and both unavailable. |
+| Tooltip `Cydeck` at zero Sessions. Otherwise show `Cydeck · 에이전트 {count}개 연결됨`. The count is the number of Session records. A call less than six seconds old uses the image description `에이전트가 조회 중`. [main.swift:60](../../Sources/CydeckMenu/main.swift#L60), [AppModel.swift:149](../../Sources/CydeckMenu/AppModel.swift#L149) | Status Item | Inject two Sessions from the same client. Expect `Cydeck · 에이전트 2개 연결됨`. Check the zero and one Session cases. Check VoiceOver with and without activity. |
+| No fake priming value and `측정 중…` only when the snapshot is absent. A cached snapshot carries into a new presentation. [PanelView.swift:34](../../Sources/CydeckMenu/PanelView.swift#L34), [PanelView.swift:99](../../Sources/CydeckMenu/PanelView.swift#L99), [AppModel.swift:56](../../Sources/CydeckMenu/AppModel.swift#L56), [AppModel.swift:114](../../Sources/CydeckMenu/AppModel.swift#L114) | Panel Frame and Header, CPU Card, Resource Card | Inject zero sample interval, a first valid sample, and a reopen with a cached sample. |
+| `CPU`, integer usage percent, `부하 {load}` with two decimals, proportional bar. Unavailable usage reads `측정 실패` and retains load. [PanelView.swift:37](../../Sources/CydeckMenu/PanelView.swift#L37), [PanelView.swift:123](../../Sources/CydeckMenu/PanelView.swift#L123), [Snapshot.swift:136](../../Sources/CydeckCore/Snapshot.swift#L136) | CPU Card | Use 23.4% and load 3.12. Compare `23%` and the source's two-decimal format. Verify the unavailable state. |
+| CPU trace with the accessibility label `최근 2분 CPU 사용률`. Plot up to 60 valid samples in equally spaced slots and align partial series to the right. Restore recent history at startup. Use `이전` and `최신` as the visual endpoint labels. [PanelView.swift:44](../../Sources/CydeckMenu/PanelView.swift#L44), [PanelView.swift:157](../../Sources/CydeckMenu/PanelView.swift#L157), [AppModel.swift:7](../../Sources/CydeckMenu/AppModel.swift#L7), [AppModel.swift:71](../../Sources/CydeckMenu/AppModel.swift#L71), [AppModel.swift:114](../../Sources/CydeckMenu/AppModel.swift#L114) | Sparkline | Use empty, 2-point, 60-point, and 61-point series. Skip an invalid sample between two valid samples. Check spacing, right alignment, clipping, and both label types. |
+| `메모리`, integer usage percent, `{used} / {total}` bytes, and usage bar. Unavailable usage reads `측정 실패` with `전체 {total}`. Both show the pressure note if applicable. [PanelView.swift:47](../../Sources/CydeckMenu/PanelView.swift#L47), [PanelView.swift:104](../../Sources/CydeckMenu/PanelView.swift#L104), [Snapshot.swift:123](../../Sources/CydeckCore/Snapshot.swift#L123) | Resource Card | Cross usage available/unavailable with normal, warning, critical and unavailable pressure. Expect no suffix, ` · 압박 경고`, ` · 압박 심각`, or ` · 압박 측정 실패`. |
+| `디스크`, `{available} 남음`, `전체 {total}`, used fraction clamped for the bar, and low-space state. Invalid or absent disk reads `측정 실패` with empty detail. [PanelView.swift:56](../../Sources/CydeckMenu/PanelView.swift#L56), [PanelView.swift:132](../../Sources/CydeckMenu/PanelView.swift#L132) | Resource Card and Warning Banner | Test both sides of the 10 GiB boundary, zero total, absent disk, and available bytes greater than total. |
+| `네트워크`, `↓ {rate}` and `↑ {rate}` in receive/send order. Unavailable network reads `측정 실패`. [PanelView.swift:64](../../Sources/CydeckMenu/PanelView.swift#L64), [Snapshot.swift:132](../../Sources/CydeckCore/Snapshot.swift#L132) | Resource Card | Use different receive and send rates. Verify order, symbols, and `/s`. |
+| `배터리`, integer percent, and `충전 중`, `전원 연결됨`, or `배터리 사용`. Absent battery omits the row. [PanelView.swift:72](../../Sources/CydeckMenu/PanelView.swift#L72) | Resource Card | Inject charging, AC without charging, battery operation, and no battery. |
+| Show up to three processes by CPU. Break CPU ties by memory. Truncate long names in the middle. Show CPU with one decimal and no 100% cap. Format memory in bytes. Show no rows for an empty list. Keep the last nonempty list until replacement data arrives or the last Exposed Host loses exposure. [PanelView.swift:79](../../Sources/CydeckMenu/PanelView.swift#L79), [AppModel.swift:56](../../Sources/CydeckMenu/AppModel.swift#L56), [AppModel.swift:90](../../Sources/CydeckMenu/AppModel.swift#L90), [SystemSampler.swift:87](../../Sources/CydeckCore/SystemSampler.swift#L87) | Process Table | Use tied processes, a long name, CPU above 100%, and an empty list. Verify order and exact formats. Minimize the last Exposed Host. Hold the next scan result and verify the restored list is empty until that result arrives. |
+| `발열로 성능이 제한되고 있습니다` with thermometer cue in thermal `serious` and `critical`. [PanelView.swift:94](../../Sources/CydeckMenu/PanelView.swift#L94) | Warning Banner | Verify both states and the glyph. |
+| `에이전트`, `실행 중인 세션 없음` or `세션 {count}개 사용 중`. Five rows in declaration order: Claude Code, Codex, Antigravity, Claude Desktop, Cursor. [PanelView.swift:190](../../Sources/CydeckMenu/PanelView.swift#L190), [AgentRegistration.swift:40](../../Sources/CydeckCore/AgentRegistration.swift#L40) | Agent Section | Inject zero and multiple Sessions. Verify total and the five target names and order. |
+| Per-target ` · 세션 {n}개` only when n > 0 and registration state exists. Session attribution comes from `client ?? name` with the existing matching rules. [PanelView.swift:328](../../Sources/CydeckMenu/PanelView.swift#L328), [AppModel.swift:278](../../Sources/CydeckMenu/AppModel.swift#L278) | Agent Target row | Exercise all five target matches, an unknown client, zero count, and pending state. |
+| Group unknown clients by name. Sort by count descending. Break ties by name ascending. Show the first four clients. [PanelView.swift:203](../../Sources/CydeckMenu/PanelView.swift#L203), [AppModel.swift:294](../../Sources/CydeckMenu/AppModel.swift#L294) | Other Clients List | Inject six names with tied counts and repeated names. Verify grouping, order, and the four rows. |
 | Show `다른 클라이언트` when the list has rows. | Other Clients List heading | Verify the heading for a nonempty list and its absence for an empty list. |
 | Show `세션 {count}개` per client. | Other Clients List count | Verify the exact string for repeated Sessions from one client. |
 | Show `외 {remaining}개 클라이언트` when grouping yields more than four clients. | Other Clients List overflow | Verify `외 2개 클라이언트` for six distinct clients and no overflow text for four clients. |
-| `최근 호출` only if present. Up to six calls in reverse log order, locale medium time with no date, agent name, tool label. [PanelView.swift:183](../../Sources/AIStatsMenu/PanelView.swift#L183), [PanelView.swift:220](../../Sources/AIStatsMenu/PanelView.swift#L220), [AppModel.swift:14](../../Sources/AIStatsMenu/AppModel.swift#L14), [AppModel.swift:99](../../Sources/AIStatsMenu/AppModel.swift#L99), [Store.swift:328](../../Sources/StatsCore/Store.swift#L328) | Recent Calls List | Inject seven calls with distinct times. Verify six rows and all Table 12 label branches. |
-| `기록을 저장하지 못해 에이전트가 최근 추이를 볼 수 없습니다: {error}` with triangle. [PanelView.swift:233](../../Sources/AIStatsMenu/PanelView.swift#L233), [AppModel.swift:130](../../Sources/AIStatsMenu/AppModel.swift#L130) | Recording Banner | Inject a long write error and recovery. Verify full text then removal. |
-| `종료` and Command-Q terminate the app. [PanelView.swift:19](../../Sources/AIStatsMenu/PanelView.swift#L19) | Footer | Invoke the button and `⌘Q` on separate launches. Test each with keyboard focus in the popover and in the fallback window. |
-| Registration state help shows the state detail and, where available, `확인에 쓴 명령: {path}` on a new line. Details are the registered path or command for changed path/conflict, or the reason for check failure. [PanelView.swift:280](../../Sources/AIStatsMenu/PanelView.swift#L280), [AgentRegistration.swift:96](../../Sources/StatsCore/AgentRegistration.swift#L96) | Agent Target row state | Inject each detail and CLI path alone and then together. Compare tooltip and VoiceOver help. |
-| Reconnect help `등록된 경로가 이 앱의 aistats와 다릅니다`. Replace help `이미 등록된 다른 aistats 명령을 이 앱의 것으로 바꿉니다(백업을 남김)`. [PanelView.swift:308](../../Sources/AIStatsMenu/PanelView.swift#L308) | Agent Target row actions | Hover and focus each button. Compare both help strings. |
-| Outcome text allows selection. Failure help is the registrar's exact diagnostic. Success has no failure help. [PanelView.swift:294](../../Sources/AIStatsMenu/PanelView.swift#L294), [AppModel.swift:27](../../Sources/AIStatsMenu/AppModel.swift#L27), [AppModel.swift:223](../../Sources/AIStatsMenu/AppModel.swift#L223) | Agent Target row outcome | Copy a multiline message. Compare exact failure help and verify success has no failure help. |
-| Combined metric and info rows, hidden bars and dots, contained target group, CPU trace label, and activity glyph description. [PanelView.swift:44](../../Sources/AIStatsMenu/PanelView.swift#L44), [PanelView.swift:123](../../Sources/AIStatsMenu/PanelView.swift#L123), [PanelView.swift:142](../../Sources/AIStatsMenu/PanelView.swift#L142), [PanelView.swift:203](../../Sources/AIStatsMenu/PanelView.swift#L203), [PanelView.swift:280](../../Sources/AIStatsMenu/PanelView.swift#L280), [main.swift:64](../../Sources/AIStatsMenu/main.swift#L64) | CPU Card, Resource Card, Sparkline, Other Clients List, Agent Target row, Status Item | Inspect accessibility nodes and read the exact `최근 2분 CPU 사용률` and `에이전트가 조회 중` labels. |
-| Confirmation shows the captured redacted summary and Fingerprint in Table 9. Return cancels as an intentional safety change from the NSAlert baseline. [AppModel.swift:189](../../Sources/AIStatsMenu/AppModel.swift#L189) | Confirmation Dialog | Run DIA-001 through DIA-018 in both Hosts. Verify zero writes on Return. |
+| `최근 호출` only if present. Up to six calls in reverse log order, locale medium time with no date, agent name, tool label. [PanelView.swift:183](../../Sources/CydeckMenu/PanelView.swift#L183), [PanelView.swift:220](../../Sources/CydeckMenu/PanelView.swift#L220), [AppModel.swift:14](../../Sources/CydeckMenu/AppModel.swift#L14), [AppModel.swift:99](../../Sources/CydeckMenu/AppModel.swift#L99), [Store.swift:328](../../Sources/CydeckCore/Store.swift#L328) | Recent Calls List | Inject seven calls with distinct times. Verify six rows and all Table 12 label branches. |
+| `기록을 저장하지 못해 에이전트가 최근 추이를 볼 수 없습니다: {error}` with triangle. [PanelView.swift:233](../../Sources/CydeckMenu/PanelView.swift#L233), [AppModel.swift:130](../../Sources/CydeckMenu/AppModel.swift#L130) | Recording Banner | Inject a long write error and recovery. Verify full text then removal. |
+| `종료` and Command-Q terminate the app. [PanelView.swift:19](../../Sources/CydeckMenu/PanelView.swift#L19) | Footer | Invoke the button and `⌘Q` on separate launches. Test each with keyboard focus in the popover and in the fallback window. |
+| Registration state help shows the state detail and, where available, `확인에 쓴 명령: {path}` on a new line. Details are the registered path or command for changed path/conflict, or the reason for check failure. [PanelView.swift:280](../../Sources/CydeckMenu/PanelView.swift#L280), [AgentRegistration.swift:96](../../Sources/CydeckCore/AgentRegistration.swift#L96) | Agent Target row state | Inject each detail and CLI path alone and then together. Compare tooltip and VoiceOver help. |
+| Reconnect help `등록된 경로가 이 앱의 cydeck와 다릅니다`. Replace help `이미 등록된 다른 cydeck 명령을 이 앱의 것으로 바꿉니다(백업을 남김)`. [PanelView.swift:308](../../Sources/CydeckMenu/PanelView.swift#L308) | Agent Target row actions | Hover and focus each button. Compare both help strings. |
+| Outcome text allows selection. Failure help is the registrar's exact diagnostic. Success has no failure help. [PanelView.swift:294](../../Sources/CydeckMenu/PanelView.swift#L294), [AppModel.swift:27](../../Sources/CydeckMenu/AppModel.swift#L27), [AppModel.swift:223](../../Sources/CydeckMenu/AppModel.swift#L223) | Agent Target row outcome | Copy a multiline message. Compare exact failure help and verify success has no failure help. |
+| Combined metric and info rows, hidden bars and dots, contained target group, CPU trace label, and activity glyph description. [PanelView.swift:44](../../Sources/CydeckMenu/PanelView.swift#L44), [PanelView.swift:123](../../Sources/CydeckMenu/PanelView.swift#L123), [PanelView.swift:142](../../Sources/CydeckMenu/PanelView.swift#L142), [PanelView.swift:203](../../Sources/CydeckMenu/PanelView.swift#L203), [PanelView.swift:280](../../Sources/CydeckMenu/PanelView.swift#L280), [main.swift:64](../../Sources/CydeckMenu/main.swift#L64) | CPU Card, Resource Card, Sparkline, Other Clients List, Agent Target row, Status Item | Inspect accessibility nodes and read the exact `최근 2분 CPU 사용률` and `에이전트가 조회 중` labels. |
+| Confirmation shows the captured redacted summary and Fingerprint in Table 9. Return cancels as an intentional safety change from the NSAlert baseline. [AppModel.swift:189](../../Sources/CydeckMenu/AppModel.swift#L189) | Confirmation Dialog | Run DIA-001 through DIA-018 in both Hosts. Verify zero writes on Return. |
 
 ### Table 11 · Registration states, actions, and results
 
 | Baseline item and source | New component | Fixture or manual check |
 | --- | --- | --- |
-| Unknown state is `확인 중…`. Busy shows progress in place of the actions. [PanelView.swift:280](../../Sources/AIStatsMenu/PanelView.swift#L280), [PanelView.swift:328](../../Sources/AIStatsMenu/PanelView.swift#L328) | Agent Target row | Hold the initial check and complete an action. Verify progress, action availability, and known state text. |
-| Reopen or restore after the last Host loses exposure checks all nonbusy Agent Targets. The restored window also requests an immediate sample, as in Table 10. [main.swift:93](../../Sources/AIStatsMenu/main.swift#L93), [main.swift:101](../../Sources/AIStatsMenu/main.swift#L101), [AppModel.swift:56](../../Sources/AIStatsMenu/AppModel.swift#L56), [AppModel.swift:163](../../Sources/AIStatsMenu/AppModel.swift#L163) | Agent Target row | Hold one Agent Target busy. Restore the last Exposed Host after minimize. Check each nonbusy Agent Target once. Verify that the busy Agent Target is skipped and boot does not restart. Repeat restore with another Exposed Host and verify no duplicate registration recheck. |
-| `연결 안 됨` and `연결` run install. `등록됨` and `연결 해제` run uninstall. [AppModel.swift:267](../../Sources/AIStatsMenu/AppModel.swift#L267), [PanelView.swift:308](../../Sources/AIStatsMenu/PanelView.swift#L308), [AppModel.swift:209](../../Sources/AIStatsMenu/AppModel.swift#L209) | Agent Target row | Drive each state. Record the registrar action and target. |
-| `경로 바뀜` has `다시 연결` and `연결 해제`. Reconnect runs install. [AppModel.swift:267](../../Sources/AIStatsMenu/AppModel.swift#L267), [PanelView.swift:314](../../Sources/AIStatsMenu/PanelView.swift#L314), [AppModel.swift:218](../../Sources/AIStatsMenu/AppModel.swift#L218) | Agent Target row | Activate the two buttons on separate runs. Compare both calls. |
-| `확인 실패` and `다시 확인` check every nonbusy target. `설치 안 됨` has no action. [AppModel.swift:163](../../Sources/AIStatsMenu/AppModel.swift#L163), [AppModel.swift:267](../../Sources/AIStatsMenu/AppModel.swift#L267), [PanelView.swift:318](../../Sources/AIStatsMenu/PanelView.swift#L318) | Agent Target row | Hold one target busy. Check retry skips that target. Verify an absent agent offers no action. |
-| `다른 aistats 항목 있음` and `덮어쓰기…` open confirmation. [AppModel.swift:189](../../Sources/AIStatsMenu/AppModel.swift#L189), [AppModel.swift:267](../../Sources/AIStatsMenu/AppModel.swift#L267), [PanelView.swift:320](../../Sources/AIStatsMenu/PanelView.swift#L320) | Agent Target row and Confirmation Dialog | Confirm and cancel against disposable inputs. Verify the registrar call count and displayed Fingerprint. |
-| On a new action, clear the prior message and help. On completion, use state, path, and Fingerprint returned by the registrar. [AppModel.swift:209](../../Sources/AIStatsMenu/AppModel.swift#L209) | Agent Target row | Start a second action on a row with a prior failure. Inject a different result and verify the returned state and help. |
-| Failure with no backup and agent absent: `{target}을(를) 찾지 못했습니다`. [AppModel.swift:238](../../Sources/AIStatsMenu/AppModel.swift#L238) | Agent Target row outcome | Inject this outcome and compare exact text. |
-| Failure with no backup and name conflict: `다른 aistats 항목이 있어 바꾸지 않았습니다`. [AppModel.swift:238](../../Sources/AIStatsMenu/AppModel.swift#L238) | Agent Target row outcome | Inject this outcome and compare exact text. |
-| Failure with no backup and check failed: `설정을 읽지 못해 바꾸지 않았습니다`. [AppModel.swift:238](../../Sources/AIStatsMenu/AppModel.swift#L238) | Agent Target row outcome | Inject this outcome and compare exact text. |
-| Other failure: `실패 · 지금 상태: {stateLabel}` with optional ` · 백업: {path}`. The path uses tilde abbreviation. [AppModel.swift:238](../../Sources/AIStatsMenu/AppModel.swift#L238) | Agent Target row outcome | Compare failures with and without a backup and each returned state label. |
-| Replacement success: `덮어씀{backupSuffix} · Claude Desktop을 다시 시작하세요` or `덮어씀{backupSuffix} · 에이전트에서 새 세션을 시작하세요`. The suffix is empty or ` · 백업: {path}`. [AppModel.swift:253](../../Sources/AIStatsMenu/AppModel.swift#L253) | Agent Target row outcome | Compare Desktop and another target, with and without a backup. |
-| Registered, updated, or already registered: `등록됨 · Claude Desktop을 다시 시작하세요` or `등록됨 · 에이전트에서 새 세션을 시작하세요`. [AppModel.swift:257](../../Sources/AIStatsMenu/AppModel.swift#L257) | Agent Target row outcome | Compare each action code for Desktop and another target. |
-| Removed or not registered: `연결 해제됨 · Claude Desktop을 다시 시작하세요` or `연결 해제됨`. [AppModel.swift:259](../../Sources/AIStatsMenu/AppModel.swift#L259) | Agent Target row outcome | Compare each action code for Desktop and another target. |
-| Unrecognized success result uses the registrar's text. [AppModel.swift:261](../../Sources/AIStatsMenu/AppModel.swift#L261) | Agent Target row outcome | Inject an unknown action code and compare raw text. |
+| Unknown state is `확인 중…`. Busy shows progress in place of the actions. [PanelView.swift:280](../../Sources/CydeckMenu/PanelView.swift#L280), [PanelView.swift:328](../../Sources/CydeckMenu/PanelView.swift#L328) | Agent Target row | Hold the initial check and complete an action. Verify progress, action availability, and known state text. |
+| Reopen or restore after the last Host loses exposure checks all nonbusy Agent Targets. The restored window also requests an immediate sample, as in Table 10. [main.swift:93](../../Sources/CydeckMenu/main.swift#L93), [main.swift:101](../../Sources/CydeckMenu/main.swift#L101), [AppModel.swift:56](../../Sources/CydeckMenu/AppModel.swift#L56), [AppModel.swift:163](../../Sources/CydeckMenu/AppModel.swift#L163) | Agent Target row | Hold one Agent Target busy. Restore the last Exposed Host after minimize. Check each nonbusy Agent Target once. Verify that the busy Agent Target is skipped and boot does not restart. Repeat restore with another Exposed Host and verify no duplicate registration recheck. |
+| `연결 안 됨` and `연결` run install. `등록됨` and `연결 해제` run uninstall. [AppModel.swift:267](../../Sources/CydeckMenu/AppModel.swift#L267), [PanelView.swift:308](../../Sources/CydeckMenu/PanelView.swift#L308), [AppModel.swift:209](../../Sources/CydeckMenu/AppModel.swift#L209) | Agent Target row | Drive each state. Record the registrar action and target. |
+| `경로 바뀜` has `다시 연결` and `연결 해제`. Reconnect runs install. [AppModel.swift:267](../../Sources/CydeckMenu/AppModel.swift#L267), [PanelView.swift:314](../../Sources/CydeckMenu/PanelView.swift#L314), [AppModel.swift:218](../../Sources/CydeckMenu/AppModel.swift#L218) | Agent Target row | Activate the two buttons on separate runs. Compare both calls. |
+| `확인 실패` and `다시 확인` check every nonbusy target. `설치 안 됨` has no action. [AppModel.swift:163](../../Sources/CydeckMenu/AppModel.swift#L163), [AppModel.swift:267](../../Sources/CydeckMenu/AppModel.swift#L267), [PanelView.swift:318](../../Sources/CydeckMenu/PanelView.swift#L318) | Agent Target row | Hold one target busy. Check retry skips that target. Verify an absent agent offers no action. |
+| `다른 cydeck 항목 있음` and `덮어쓰기…` open confirmation. [AppModel.swift:189](../../Sources/CydeckMenu/AppModel.swift#L189), [AppModel.swift:267](../../Sources/CydeckMenu/AppModel.swift#L267), [PanelView.swift:320](../../Sources/CydeckMenu/PanelView.swift#L320) | Agent Target row and Confirmation Dialog | Confirm and cancel against disposable inputs. Verify the registrar call count and displayed Fingerprint. |
+| On a new action, clear the prior message and help. On completion, use state, path, and Fingerprint returned by the registrar. [AppModel.swift:209](../../Sources/CydeckMenu/AppModel.swift#L209) | Agent Target row | Start a second action on a row with a prior failure. Inject a different result and verify the returned state and help. |
+| Failure with no backup and agent absent: `{target}을(를) 찾지 못했습니다`. [AppModel.swift:238](../../Sources/CydeckMenu/AppModel.swift#L238) | Agent Target row outcome | Inject this outcome and compare exact text. |
+| Failure with no backup and name conflict: `다른 cydeck 항목이 있어 바꾸지 않았습니다`. [AppModel.swift:238](../../Sources/CydeckMenu/AppModel.swift#L238) | Agent Target row outcome | Inject this outcome and compare exact text. |
+| Failure with no backup and check failed: `설정을 읽지 못해 바꾸지 않았습니다`. [AppModel.swift:238](../../Sources/CydeckMenu/AppModel.swift#L238) | Agent Target row outcome | Inject this outcome and compare exact text. |
+| Other failure: `실패 · 지금 상태: {stateLabel}` with optional ` · 백업: {path}`. The path uses tilde abbreviation. [AppModel.swift:238](../../Sources/CydeckMenu/AppModel.swift#L238) | Agent Target row outcome | Compare failures with and without a backup and each returned state label. |
+| Replacement success: `덮어씀{backupSuffix} · Claude Desktop을 다시 시작하세요` or `덮어씀{backupSuffix} · 에이전트에서 새 세션을 시작하세요`. The suffix is empty or ` · 백업: {path}`. [AppModel.swift:253](../../Sources/CydeckMenu/AppModel.swift#L253) | Agent Target row outcome | Compare Desktop and another target, with and without a backup. |
+| Registered, updated, or already registered: `등록됨 · Claude Desktop을 다시 시작하세요` or `등록됨 · 에이전트에서 새 세션을 시작하세요`. [AppModel.swift:257](../../Sources/CydeckMenu/AppModel.swift#L257) | Agent Target row outcome | Compare each action code for Desktop and another target. |
+| Removed or not registered: `연결 해제됨 · Claude Desktop을 다시 시작하세요` or `연결 해제됨`. [AppModel.swift:259](../../Sources/CydeckMenu/AppModel.swift#L259) | Agent Target row outcome | Compare each action code for Desktop and another target. |
+| Unrecognized success result uses the registrar's text. [AppModel.swift:261](../../Sources/CydeckMenu/AppModel.swift#L261) | Agent Target row outcome | Inject an unknown action code and compare raw text. |
 
 ### Table 12 · Recent Calls List labels
 
@@ -577,40 +577,40 @@ Use the same formatter branches for the following inputs. Test each input agains
 
 | Tool and detail | Baseline label | Source |
 | --- | --- | --- |
-| `get_system_stats` | `현재 상태` | [PanelView.swift:244](../../Sources/AIStatsMenu/PanelView.swift#L244) |
-| `get_top_processes`, `memory 5` | `프로세스 5개 · 메모리순` | [PanelView.swift:245](../../Sources/AIStatsMenu/PanelView.swift#L245) |
-| `get_top_processes`, `memory` | `프로세스 개 · 메모리순` | [PanelView.swift:245](../../Sources/AIStatsMenu/PanelView.swift#L245) |
-| `get_top_processes`, `cpu 3` | `프로세스 3개 · CPU순` | [PanelView.swift:245](../../Sources/AIStatsMenu/PanelView.swift#L245) |
-| `get_top_processes`, no detail | `프로세스 개 · CPU순` | [PanelView.swift:245](../../Sources/AIStatsMenu/PanelView.swift#L245) |
-| `get_stats_history`, `5m` | `추이 5분` | [PanelView.swift:249](../../Sources/AIStatsMenu/PanelView.swift#L249) |
-| `get_stats_history`, `1m 2m M` | `추이 1분 2분 M` | [PanelView.swift:249](../../Sources/AIStatsMenu/PanelView.swift#L249) |
-| `get_stats_history`, no detail | `추이 ` (one trailing U+0020) | [PanelView.swift:249](../../Sources/AIStatsMenu/PanelView.swift#L249) |
-| `diagnose_system`, `heavy_work` | `작업 전 점검` | [PanelView.swift:250](../../Sources/AIStatsMenu/PanelView.swift#L250) |
-| `diagnose_system`, other detail | `느려짐 진단` | [PanelView.swift:250](../../Sources/AIStatsMenu/PanelView.swift#L250) |
-| `find_processes` | `프로세스 찾기` | [PanelView.swift:251](../../Sources/AIStatsMenu/PanelView.swift#L251) |
-| `track_processes`, detail prefixed by `start` | `프로세스 추적 시작` | [PanelView.swift:252](../../Sources/AIStatsMenu/PanelView.swift#L252) |
-| `track_processes`, `status` | `추적 결과 조회` | [PanelView.swift:255](../../Sources/AIStatsMenu/PanelView.swift#L255) |
-| `track_processes`, `stop` | `추적 중지` | [PanelView.swift:256](../../Sources/AIStatsMenu/PanelView.swift#L256) |
-| `track_processes`, `list` | `추적 목록` | [PanelView.swift:257](../../Sources/AIStatsMenu/PanelView.swift#L257) |
-| `track_processes`, other detail | `프로세스 추적` | [PanelView.swift:258](../../Sources/AIStatsMenu/PanelView.swift#L258) |
-| `wait_for`, `cpu_idle` | `조용해질 때까지 대기` | [PanelView.swift:262](../../Sources/AIStatsMenu/PanelView.swift#L262) |
-| `wait_for`, `process_exit` | `프로세스 종료 대기` | [PanelView.swift:263](../../Sources/AIStatsMenu/PanelView.swift#L263) |
-| `wait_for`, `memory_pressure_normal` | `메모리 압박 해소 대기` | [PanelView.swift:264](../../Sources/AIStatsMenu/PanelView.swift#L264) |
-| `wait_for`, other detail | `대기` | [PanelView.swift:265](../../Sources/AIStatsMenu/PanelView.swift#L265) |
-| `get_environment` | `환경 정보` | [PanelView.swift:267](../../Sources/AIStatsMenu/PanelView.swift#L267) |
-| Other tool | Raw tool identifier | [PanelView.swift:268](../../Sources/AIStatsMenu/PanelView.swift#L268) |
+| `get_system_stats` | `현재 상태` | [PanelView.swift:244](../../Sources/CydeckMenu/PanelView.swift#L244) |
+| `get_top_processes`, `memory 5` | `프로세스 5개 · 메모리순` | [PanelView.swift:245](../../Sources/CydeckMenu/PanelView.swift#L245) |
+| `get_top_processes`, `memory` | `프로세스 개 · 메모리순` | [PanelView.swift:245](../../Sources/CydeckMenu/PanelView.swift#L245) |
+| `get_top_processes`, `cpu 3` | `프로세스 3개 · CPU순` | [PanelView.swift:245](../../Sources/CydeckMenu/PanelView.swift#L245) |
+| `get_top_processes`, no detail | `프로세스 개 · CPU순` | [PanelView.swift:245](../../Sources/CydeckMenu/PanelView.swift#L245) |
+| `get_stats_history`, `5m` | `추이 5분` | [PanelView.swift:249](../../Sources/CydeckMenu/PanelView.swift#L249) |
+| `get_stats_history`, `1m 2m M` | `추이 1분 2분 M` | [PanelView.swift:249](../../Sources/CydeckMenu/PanelView.swift#L249) |
+| `get_stats_history`, no detail | `추이 ` (one trailing U+0020) | [PanelView.swift:249](../../Sources/CydeckMenu/PanelView.swift#L249) |
+| `diagnose_system`, `heavy_work` | `작업 전 점검` | [PanelView.swift:250](../../Sources/CydeckMenu/PanelView.swift#L250) |
+| `diagnose_system`, other detail | `느려짐 진단` | [PanelView.swift:250](../../Sources/CydeckMenu/PanelView.swift#L250) |
+| `find_processes` | `프로세스 찾기` | [PanelView.swift:251](../../Sources/CydeckMenu/PanelView.swift#L251) |
+| `track_processes`, detail prefixed by `start` | `프로세스 추적 시작` | [PanelView.swift:252](../../Sources/CydeckMenu/PanelView.swift#L252) |
+| `track_processes`, `status` | `추적 결과 조회` | [PanelView.swift:255](../../Sources/CydeckMenu/PanelView.swift#L255) |
+| `track_processes`, `stop` | `추적 중지` | [PanelView.swift:256](../../Sources/CydeckMenu/PanelView.swift#L256) |
+| `track_processes`, `list` | `추적 목록` | [PanelView.swift:257](../../Sources/CydeckMenu/PanelView.swift#L257) |
+| `track_processes`, other detail | `프로세스 추적` | [PanelView.swift:258](../../Sources/CydeckMenu/PanelView.swift#L258) |
+| `wait_for`, `cpu_idle` | `조용해질 때까지 대기` | [PanelView.swift:262](../../Sources/CydeckMenu/PanelView.swift#L262) |
+| `wait_for`, `process_exit` | `프로세스 종료 대기` | [PanelView.swift:263](../../Sources/CydeckMenu/PanelView.swift#L263) |
+| `wait_for`, `memory_pressure_normal` | `메모리 압박 해소 대기` | [PanelView.swift:264](../../Sources/CydeckMenu/PanelView.swift#L264) |
+| `wait_for`, other detail | `대기` | [PanelView.swift:265](../../Sources/CydeckMenu/PanelView.swift#L265) |
+| `get_environment` | `환경 정보` | [PanelView.swift:267](../../Sources/CydeckMenu/PanelView.swift#L267) |
+| Other tool | Raw tool identifier | [PanelView.swift:268](../../Sources/CydeckMenu/PanelView.swift#L268) |
 
 ### Baseline scheduling sources
 
 | Behavior | Source |
 | --- | --- |
-| Existing timer, 2-second interval, and 0.5-second tolerance | [AppModel.swift:7](../../Sources/AIStatsMenu/AppModel.swift#L7), [AppModel.swift:81](../../Sources/AIStatsMenu/AppModel.swift#L81) |
-| 30-second disk and battery cache | [AppModel.swift:8](../../Sources/AIStatsMenu/AppModel.swift#L8), [AppModel.swift:40](../../Sources/AIStatsMenu/AppModel.swift#L40), [SystemSampler.swift:54](../../Sources/StatsCore/SystemSampler.swift#L54) |
-| Background sample, activity recheck, and history write | [AppModel.swift:90](../../Sources/AIStatsMenu/AppModel.swift#L90), [AppModel.swift:114](../../Sources/AIStatsMenu/AppModel.swift#L114), [AppModel.swift:302](../../Sources/AIStatsMenu/AppModel.swift#L302) |
-| Process scan when visible, first interval priming, and retained top list until a new nonempty list | [AppModel.swift:50](../../Sources/AIStatsMenu/AppModel.swift#L50), [AppModel.swift:90](../../Sources/AIStatsMenu/AppModel.swift#L90), [AppModel.swift:114](../../Sources/AIStatsMenu/AppModel.swift#L114) |
+| Existing timer, 2-second interval, and 0.5-second tolerance | [AppModel.swift:7](../../Sources/CydeckMenu/AppModel.swift#L7), [AppModel.swift:81](../../Sources/CydeckMenu/AppModel.swift#L81) |
+| 30-second disk and battery cache | [AppModel.swift:8](../../Sources/CydeckMenu/AppModel.swift#L8), [AppModel.swift:40](../../Sources/CydeckMenu/AppModel.swift#L40), [SystemSampler.swift:54](../../Sources/CydeckCore/SystemSampler.swift#L54) |
+| Background sample, activity recheck, and history write | [AppModel.swift:90](../../Sources/CydeckMenu/AppModel.swift#L90), [AppModel.swift:114](../../Sources/CydeckMenu/AppModel.swift#L114), [AppModel.swift:302](../../Sources/CydeckMenu/AppModel.swift#L302) |
+| Process scan when visible, first interval priming, and retained top list until a new nonempty list | [AppModel.swift:50](../../Sources/CydeckMenu/AppModel.swift#L50), [AppModel.swift:90](../../Sources/CydeckMenu/AppModel.swift#L90), [AppModel.swift:114](../../Sources/CydeckMenu/AppModel.swift#L114) |
 | Existing build and MCP smoke commands | [README.md:26](../../README.md#L26), [bundle.sh:1](../../scripts/bundle.sh#L1) |
-| Existing registration backup and replacement rules | [README.md:45](../../README.md#L45), [AgentRegistration.swift:15](../../Sources/StatsCore/AgentRegistration.swift#L15) |
-| App resolves bundled `aistats` beside the menu binary | [AppModel.swift:155](../../Sources/AIStatsMenu/AppModel.swift#L155), [bundle.sh:17](../../scripts/bundle.sh#L17) |
+| Existing registration backup and replacement rules | [README.md:45](../../README.md#L45), [AgentRegistration.swift:15](../../Sources/CydeckCore/AgentRegistration.swift#L15) |
+| App resolves bundled `cydeck` beside the menu binary | [AppModel.swift:155](../../Sources/CydeckMenu/AppModel.swift#L155), [bundle.sh:17](../../scripts/bundle.sh#L17) |
 
 ## Test and verification plan
 
@@ -621,13 +621,13 @@ Use the same formatter branches for the following inputs. Test each input agains
 | QA-003 | The release check MUST include both Hosts on macOS. | Record both Host results for the screen states, keyboard, tooltips, and three display accessibility settings. |
 | QA-004 | The release app MUST include the two font licenses. | Inspect the staged and copied bundle resources. Compare both license files with the bundled upstream versions. |
 | QA-005 | The release app MUST use a readable system font when a custom font is unavailable. | Inject a missing font resource or failed registration. Inspect numeric alignment and Korean glyphs. Verify that the app opens. |
-| QA-006 | For each face in Table 2, AIStatsMenu MUST use the bundled face when registration succeeds. | If registration fails, apply QA-005 to that face. Read PostScript names from the pinned TTFs. Compare them with actual Core Text run names for all four roles. Test the development executable. Repeat in the copied signed app with the build tree unreachable. |
-| QA-007 | AIStatsMenu MUST load the font bundle from the path specified in ADR 0004. | Record the resolved bundle path and font file URLs in the development executable and the copied signed app. Verify the latter points inside the copied app with the build tree unreachable. |
+| QA-006 | For each face in Table 2, CydeckMenu MUST use the bundled face when registration succeeds. | If registration fails, apply QA-005 to that face. Read PostScript names from the pinned TTFs. Compare them with actual Core Text run names for all four roles. Test the development executable. Repeat in the copied signed app with the build tree unreachable. |
+| QA-007 | CydeckMenu MUST load the font bundle from the path specified in ADR 0004. | Record the resolved bundle path and font file URLs in the development executable and the copied signed app. Verify the latter points inside the copied app with the build tree unreachable. |
 | QA-008 | The Panel MUST render the mixed Korean and digit Fixture with complete glyphs. | Inspect the actual glyph runs for `메모리 10% / 88% · 배터리 09%`. Check for missing glyphs, including `.notdef`. Compare digit advances and column alignment across all three numbers. Repeat in both executable locations. |
 
 See [ADR 0006](../adr/0006-visual-verification.md) for the verification split.
 
-1. Run `swift test` and `scripts/smoke-mcp.sh /Applications/AIStats.app/Contents/MacOS/aistats`. Set `TMPDIR` to a temporary directory outside the repository.
+1. Run `swift test` and `scripts/smoke-mcp.sh /Applications/Cydeck.app/Contents/MacOS/cydeck`. Set `TMPDIR` to a temporary directory outside the repository.
 2. Run Fixture tests for state mapping, text, formatting, consent, timing, phase, and Theme values.
 3. Render the static normal and warning Fixtures at 380 pt width and 2× scale. Compare crops with Tables 1–8.
 4. Compare boot and interruption frames with Table 7. Capture start, midpoint, endpoint, and a loop boundary.
@@ -636,7 +636,7 @@ See [ADR 0006](../adr/0006-visual-verification.md) for the verification split.
 7. Check all six registration states and the pending state. Exercise all result branches with disposable fixtures.
 8. Check VoiceOver, keyboard focus, tooltips, and each display accessibility setting. Check the short-display layout.
 9. Run the 60-second CPU check. Record sampled CPU results and separate trace evidence for clock and scan gating.
-10. Run `scripts/bundle.sh`. Run `codesign --verify --strict /Applications/AIStats.app`. Launch a copied bundle without access to the original build output. Verify QA-004 and QA-006 through QA-008.
+10. Run `scripts/bundle.sh`. Run `codesign --verify --strict /Applications/Cydeck.app`. Launch a copied bundle without access to the original build output. Verify QA-004 and QA-006 through QA-008.
 
 Record the result for each requirement ID with its Fixture, screenshot, trace, or command output. Save review captures in a temporary directory outside the repository. Record any incomplete check with the condition that prevents the check.
 

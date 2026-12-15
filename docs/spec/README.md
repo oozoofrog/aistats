@@ -1,24 +1,24 @@
-# AIStats design specifications
+# Cydeck design specifications
 
 ## Specification
 
 - [SDD 0001 · Cyberpunk Panel](0001-cyberpunk-panel.md)
-- [SDD 0002 · Port Lookup](0002-port-lookup.md) · [#1](https://github.com/oozoofrog/aistats/issues/1)
-- [SDD 0003 · Top Process Identity](0003-top-process-identity.md) · [#2](https://github.com/oozoofrog/aistats/issues/2)
-- [SDD 0004 · Summary Facts in Structured Content](0004-summary-facts-in-json.md) · [#3](https://github.com/oozoofrog/aistats/issues/3)
-- [SDD 0005 · Response Size Budget](0005-response-size-budget.md) · [#4](https://github.com/oozoofrog/aistats/issues/4)
-- [SDD 0006 · Wait-for Conditions](0006-wait-for-conditions.md) · [#5](https://github.com/oozoofrog/aistats/issues/5)
-- [SDD 0007 · Preflight Hook](0007-preflight-hook.md) · [#6](https://github.com/oozoofrog/aistats/issues/6)
-- [SDD 0008 · CLI Parity](0008-cli-parity.md) · [#7](https://github.com/oozoofrog/aistats/issues/7)
-- [SDD 0009 · Agent Sessions over MCP](0009-agent-sessions-mcp.md) · [#8](https://github.com/oozoofrog/aistats/issues/8)
-- [SDD 0010 · Delta Responses](0010-delta-responses.md) · [#9](https://github.com/oozoofrog/aistats/issues/9)
-- [SDD 0011 · Instructions Priority](0011-instructions-priority.md) · [#10](https://github.com/oozoofrog/aistats/issues/10)
-- [SDD 0012 · Schema Deduplication](0012-schema-dedup.md) · [#11](https://github.com/oozoofrog/aistats/issues/11)
-- [SDD 0013 · Orphan Report](0013-orphan-report.md) · [#12](https://github.com/oozoofrog/aistats/issues/12)
-- [SDD 0014 · Developer Storage Breakdown](0014-dev-storage-breakdown.md) · [#13](https://github.com/oozoofrog/aistats/issues/13)
-- [SDD 0015 · Job Duration Baselines](0015-job-duration-baselines.md) · [#14](https://github.com/oozoofrog/aistats/issues/14)
-- [SDD 0016 · Simulator Resources](0016-simulator-resources.md) · [#15](https://github.com/oozoofrog/aistats/issues/15)
-- [SDD 0017 · Live Process Origin](0017-process-origin.md) · [#16](https://github.com/oozoofrog/aistats/issues/16)
+- [SDD 0002 · Port Lookup](0002-port-lookup.md) · [#1](https://github.com/oozoofrog/cydeck/issues/1)
+- [SDD 0003 · Top Process Identity](0003-top-process-identity.md) · [#2](https://github.com/oozoofrog/cydeck/issues/2)
+- [SDD 0004 · Summary Facts in Structured Content](0004-summary-facts-in-json.md) · [#3](https://github.com/oozoofrog/cydeck/issues/3)
+- [SDD 0005 · Response Size Budget](0005-response-size-budget.md) · [#4](https://github.com/oozoofrog/cydeck/issues/4)
+- [SDD 0006 · Wait-for Conditions](0006-wait-for-conditions.md) · [#5](https://github.com/oozoofrog/cydeck/issues/5)
+- [SDD 0007 · Preflight Hook](0007-preflight-hook.md) · [#6](https://github.com/oozoofrog/cydeck/issues/6)
+- [SDD 0008 · CLI Parity](0008-cli-parity.md) · [#7](https://github.com/oozoofrog/cydeck/issues/7)
+- [SDD 0009 · Agent Sessions over MCP](0009-agent-sessions-mcp.md) · [#8](https://github.com/oozoofrog/cydeck/issues/8)
+- [SDD 0010 · Delta Responses](0010-delta-responses.md) · [#9](https://github.com/oozoofrog/cydeck/issues/9)
+- [SDD 0011 · Instructions Priority](0011-instructions-priority.md) · [#10](https://github.com/oozoofrog/cydeck/issues/10)
+- [SDD 0012 · Schema Deduplication](0012-schema-dedup.md) · [#11](https://github.com/oozoofrog/cydeck/issues/11)
+- [SDD 0013 · Orphan Report](0013-orphan-report.md) · [#12](https://github.com/oozoofrog/cydeck/issues/12)
+- [SDD 0014 · Developer Storage Breakdown](0014-dev-storage-breakdown.md) · [#13](https://github.com/oozoofrog/cydeck/issues/13)
+- [SDD 0015 · Job Duration Baselines](0015-job-duration-baselines.md) · [#14](https://github.com/oozoofrog/cydeck/issues/14)
+- [SDD 0016 · Simulator Resources](0016-simulator-resources.md) · [#15](https://github.com/oozoofrog/cydeck/issues/15)
+- [SDD 0017 · Live Process Origin](0017-process-origin.md) · [#16](https://github.com/oozoofrog/cydeck/issues/16)
 
 ## Architecture decisions
 

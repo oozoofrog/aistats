@@ -1,18 +1,18 @@
 # SDD 0002 · Port Lookup
 
 Status · Proposed
-Issue · [#1](https://github.com/oozoofrog/aistats/issues/1)
+Issue · [#1](https://github.com/oozoofrog/cydeck/issues/1)
 
 ## Purpose and scope
 
-This specification adds TCP port lookup to the `aistats` MCP server. It has two parts:
+This specification adds TCP port lookup to the `cydeck` MCP server. It has two parts:
 
 1. A `port` selector for `find_processes`. It returns the current-user processes that listen on a TCP port.
 2. A `port_listening` Condition for `wait_for`. It waits until a current-user process listens on a TCP port.
 
 An agent uses these tools in place of `lsof -iTCP:<port> -sTCP:LISTEN` and sleep loops. A typical case is a development server that does not start because the port is in use.
 
-`aistats` reads only current-user processes. Thus "no listener found" does not mean "port free". This specification makes that difference explicit in the result. An optional bind probe can tell a free port from a port in use by an invisible socket.
+`cydeck` reads only current-user processes. Thus "no listener found" does not mean "port free". This specification makes that difference explicit in the result. An optional bind probe can tell a free port from a port in use by an invisible socket.
 
 The specification covers TCP listening sockets on IPv4 and IPv6. UDP is out of scope. The CLI form of the selector is specified in [SDD 0008](0008-cli-parity.md).
 
@@ -27,7 +27,7 @@ Requirements use the ASD-STE100 sentence rules and the Terms below. Each active 
 
 | Term | Meaning |
 | --- | --- |
-| Current-user Process | A process whose effective user ID is the user ID of the `aistats` process. |
+| Current-user Process | A process whose effective user ID is the user ID of the `cydeck` process. |
 | Listening Socket | A TCP socket in the `LISTEN` state. |
 | Listener | A Current-user Process that holds a Listening Socket with the requested local port. |
 | Port Scan | One read of the open sockets of all Current-user Processes. |
@@ -43,14 +43,14 @@ Requirements use the ASD-STE100 sentence rules and the Terms below. Each active 
 
 Current behavior:
 
-- No `aistats` tool reads sockets. The server instructions name `lsof` as a command that `aistats` replaces ([MCPServer.swift:290](../../Sources/StatsCore/MCPServer.swift#L290)). No tool answers "which process holds port N".
-- A selector needs exactly one of `pid`, `name`, or `path` ([Proc.swift:317-320](../../Sources/StatsCore/Proc.swift#L317-L320)).
-- One shared property table holds the selector arguments ([MCPServer.swift:308-316](../../Sources/StatsCore/MCPServer.swift#L308-L316)). `find_processes`, `track_processes`, and `wait_for` merge it into their schemas ([MCPServer.swift:368](../../Sources/StatsCore/MCPServer.swift#L368), [MCPServer.swift:378](../../Sources/StatsCore/MCPServer.swift#L378), [MCPServer.swift:399](../../Sources/StatsCore/MCPServer.swift#L399)).
-- A `find_processes` row has `pid`, `startToken`, `name`, `ppid`, `footprintBytes`, `path`, and `unreadable` ([ProcessFinder.swift:6-17](../../Sources/StatsCore/ProcessFinder.swift#L6-L17)). A result holds at most 15 rows ([ProcessFinder.swift:43](../../Sources/StatsCore/ProcessFinder.swift#L43)).
-- The handler drops rows until the response fits 4,096 bytes ([MCPServer.swift:466-476](../../Sources/StatsCore/MCPServer.swift#L466-L476), [MCPServer.swift:14](../../Sources/StatsCore/MCPServer.swift#L14)).
-- One `sysctl` call lists the Current-user Processes with their ppid ([Proc.swift:155-181](../../Sources/StatsCore/Proc.swift#L155-L181)).
-- `wait_for` has no port Condition ([MCPServer.swift:400](../../Sources/StatsCore/MCPServer.swift#L400)).
-- The bundle signs `aistats` ad hoc, without entitlements ([bundle.sh:32-33](../../scripts/bundle.sh#L32-L33)). `aistats` does not run in the App Sandbox.
+- No `cydeck` tool reads sockets. The server instructions name `lsof` as a command that `cydeck` replaces ([MCPServer.swift:290](../../Sources/CydeckCore/MCPServer.swift#L290)). No tool answers "which process holds port N".
+- A selector needs exactly one of `pid`, `name`, or `path` ([Proc.swift:317-320](../../Sources/CydeckCore/Proc.swift#L317-L320)).
+- One shared property table holds the selector arguments ([MCPServer.swift:308-316](../../Sources/CydeckCore/MCPServer.swift#L308-L316)). `find_processes`, `track_processes`, and `wait_for` merge it into their schemas ([MCPServer.swift:368](../../Sources/CydeckCore/MCPServer.swift#L368), [MCPServer.swift:378](../../Sources/CydeckCore/MCPServer.swift#L378), [MCPServer.swift:399](../../Sources/CydeckCore/MCPServer.swift#L399)).
+- A `find_processes` row has `pid`, `startToken`, `name`, `ppid`, `footprintBytes`, `path`, and `unreadable` ([ProcessFinder.swift:6-17](../../Sources/CydeckCore/ProcessFinder.swift#L6-L17)). A result holds at most 15 rows ([ProcessFinder.swift:43](../../Sources/CydeckCore/ProcessFinder.swift#L43)).
+- The handler drops rows until the response fits 4,096 bytes ([MCPServer.swift:466-476](../../Sources/CydeckCore/MCPServer.swift#L466-L476), [MCPServer.swift:14](../../Sources/CydeckCore/MCPServer.swift#L14)).
+- One `sysctl` call lists the Current-user Processes with their ppid ([Proc.swift:155-181](../../Sources/CydeckCore/Proc.swift#L155-L181)).
+- `wait_for` has no port Condition ([MCPServer.swift:400](../../Sources/CydeckCore/MCPServer.swift#L400)).
+- The bundle signs `cydeck` ad hoc, without entitlements ([bundle.sh:32-33](../../scripts/bundle.sh#L32-L33)). `cydeck` does not run in the App Sandbox.
 
 Probe results (a standalone libproc probe on one Mac, without root):
 
@@ -146,15 +146,15 @@ Probe results (a standalone libproc probe on one Mac, without root):
 - Stopping or signaling the process that holds a port.
 - `track_processes` by port. An agent uses the pid from `find_processes`.
 - A Condition that waits until a port is released.
-- Support for running `aistats` in the App Sandbox. The sandbox would probably block the Port Scan.
+- Support for running `cydeck` in the App Sandbox. The sandbox would probably block the Port Scan.
 
 ## Dependencies and related specs
 
 - [SDD 0006 · Wait-for Conditions](0006-wait-for-conditions.md) defines the general wait rules, Table A, and the `processes` and `matched` result fields. `port_listening` follows them.
 - [SDD 0003 · Top Process Identity](0003-top-process-identity.md) defines the same `startToken` and `ppid` fields for other process rows.
 - [SDD 0005 · Response Size Budget](0005-response-size-budget.md) sets the general byte budget. PRT-010 applies the existing `find_processes` budget.
-- [SDD 0008 · CLI Parity](0008-cli-parity.md) adds `aistats find` and `aistats wait`. Its CLI-017 and CLI-023 make those commands accept the port selector and `port_listening`.
-- [SDD 0011 · Instructions Priority](0011-instructions-priority.md) controls the server instructions. The `find_processes` and `wait_for` lines at [MCPServer.swift:293-295](../../Sources/StatsCore/MCPServer.swift#L293-L295) can name port lookup only within the 0011 size cap.
+- [SDD 0008 · CLI Parity](0008-cli-parity.md) adds `cydeck find` and `cydeck wait`. Its CLI-017 and CLI-023 make those commands accept the port selector and `port_listening`.
+- [SDD 0011 · Instructions Priority](0011-instructions-priority.md) controls the server instructions. The `find_processes` and `wait_for` lines at [MCPServer.swift:293-295](../../Sources/CydeckCore/MCPServer.swift#L293-L295) can name port lookup only within the 0011 size cap.
 - [SDD 0012 · Schema Deduplication](0012-schema-dedup.md) removes duplicate selector text. The `port` property is not in the shared selector table, because only two tools accept it.
 
 ## Open questions

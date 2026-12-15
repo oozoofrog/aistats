@@ -4,7 +4,7 @@ Status: Accepted
 
 ## Context
 
-AIStats is a SwiftPM project with a menu bar app and a shared CLI and MCP binary. The Panel redesign adds choices about rendering, motion, assets, and verification. The specification records visible behavior and acceptance checks. Maintainers also need the reasoning behind changes that cross component boundaries. [SDD 0001](../spec/0001-cyberpunk-panel.md)
+Cydeck is a SwiftPM project with a menu bar app and a shared CLI and MCP binary. The Panel redesign adds choices about rendering, motion, assets, and verification. The specification records visible behavior and acceptance checks. Maintainers also need the reasoning behind changes that cross component boundaries. [SDD 0001](../spec/0001-cyberpunk-panel.md)
 
 ## Decision drivers
 

@@ -4,7 +4,7 @@ Status: Proposed
 
 ## User flow
 
-Both devices sign in to the same iCloud account and use the private CloudKit database. The Mac must be awake with AIStats running. The user approves the iPhone on the Mac. On a different network, the user opens the iPhone app, selects the Mac, and sees its current processes. Each row shows the process name and its observed resource use. The screen shows when the Mac sampled the data. If the Mac stops responding, the screen identifies the last sample as stale and disables termination requests.
+Both devices sign in to the same iCloud account and use the private CloudKit database. The Mac must be awake with Cydeck running. The user approves the iPhone on the Mac. On a different network, the user opens the iPhone app, selects the Mac, and sees its current processes. Each row shows the process name and its observed resource use. The screen shows when the Mac sampled the data. If the Mac stops responding, the screen identifies the last sample as stale and disables termination requests.
 
 The user selects a process and taps **종료 요청**. Both devices show the process name and PID. The Mac offers **취소** as its default action and **종료** as the explicit approval. The iPhone shows a pending request until the Mac supplies a result or the request expires.
 
