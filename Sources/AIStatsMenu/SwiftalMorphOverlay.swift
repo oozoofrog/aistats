@@ -224,8 +224,8 @@ struct SwiftalMorphView: SwiftalView {
 
         // 1. Container shell: bridges the HUD fill while the masked Main Panel fades in behind,
         // and keeps a crisp continuous outer border throughout the entire transition.
-        let hudFillAlpha = 1 - SwiftalSharedComponents.smoothstep(0.12, 0.52, t)
-        let hudFill = (options.gutterEffects ? state.hud.tint.rgba.opacity(0.84) : Ink.ground.rgba).opacity(hudFillAlpha)
+        let hudFillAlpha = 1 - SwiftalSharedComponents.smoothstep(0.10, 0.50, t)
+        let hudFill = (options.gutterEffects ? state.hud.tint.rgba.opacity(0.96) : Ink.ground.rgba).opacity(hudFillAlpha)
         let rim = Ink.cyan.rgba.opacity(options.increaseContrast ? 0.75 : SwiftalSharedComponents.lerp(0.75, 0.35, t))
         out.roundedRect(container, fill: hudFill, cornerRadius: radius,
                         border: rim, borderWidth: Float(state.theme.boundary))
@@ -333,12 +333,12 @@ struct SwiftalMorphView: SwiftalView {
     }
 }
 
-/// Drives a 60–120 Hz shared-element morph (`0 ↔ 1`) while revealing the live Main Panel
-/// beneath through a synchronized rounded aperture `CAShapeLayer` mask — zero ghosting, zero double-draw.
+/// Drives a 60–120 Hz shared-element morph (`0 ↔ 1`) directly inside the live Main Panel's
+/// single `SwiftalHostView` (zero z-order conflict, zero extra Metal surface) while applying
+/// a synchronized rounded aperture `CAShapeLayer` mask around the expanding panel container.
 @MainActor
 final class SwiftalMorphController: NSObject {
-    private(set) var hostView: SwiftalHostView?
-    private var signal: Signal<SwiftalMorphState>?
+    private var signal: Signal<SwiftalMorphState?>?
     private var displayLink: CADisplayLink?
     private var maskLayer: CAShapeLayer?
     private var startTime: CFTimeInterval = 0
@@ -352,51 +352,28 @@ final class SwiftalMorphController: NSObject {
         displayLink?.invalidate()
     }
 
-    func prepare(in container: NSView, state: SwiftalMorphState) -> SwiftalHostView? {
-        if let existing = hostView, existing.superview === container, let signal {
-            signal.value = state
-            existing.frame = container.bounds
-            container.addSubview(existing, positioned: .above, relativeTo: nil)
-            return existing
-        }
-        teardown()
-        let sig = Signal(state)
-        do {
-            let host = try SwiftalHostView(clearColor: .clear, context: SwiftalMetalContext.shared()) {
-                SwiftalMorphView(state: sig.value)
-            }
-            host.frame = container.bounds
-            host.autoresizingMask = [.width, .height]
-            host.wantsLayer = true
-            host.layer?.cornerRadius = MainPanelWindow.cornerRadius
-            host.layer?.masksToBounds = true
-            host.frameRatePolicy = .capped(120)
-            container.addSubview(host, positioned: .above, relativeTo: nil)
-            _ = host.engine.buildSceneSync()
-            self.hostView = host
-            self.signal = sig
-            return host
-        } catch {
-            NSLog("Cannot initialize Swiftal morph overlay: %@", error.localizedDescription)
-            return nil
-        }
-    }
-
-    func animate(on window: NSWindow, duration: CFTimeInterval,
+    func animate(on window: NSWindow,
+                 signal: Signal<SwiftalMorphState?>,
+                 initialState: SwiftalMorphState,
+                 duration: CFTimeInterval,
                  to toProgress: Float,
                  panelHost: @escaping () -> SwiftalHostView?,
                  completion: @escaping () -> Void) {
         stopDisplayLink()
-        guard let signal, let host = hostView else { completion(); return }
-        let current = signal.peek()
-        self.fromProgress = current.progress
+        self.signal = signal
+        self.fromProgress = initialState.progress
         self.toProgress = toProgress
         self.duration = max(0.01, duration)
         self.startTime = CACurrentMediaTime()
         self.panelViewProvider = panelHost
         self.completion = completion
-        host.layer?.opacity = 1
-        applyApertureMask(state: current)
+
+        signal.value = initialState
+        if let panelView = panelHost() {
+            panelView.frameRatePolicy = .capped(120)
+            _ = panelView.engine.buildSceneSync()
+        }
+        applyApertureMask(state: initialState)
 
         let link = window.displayLink(target: self, selector: #selector(step(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -405,13 +382,12 @@ final class SwiftalMorphController: NSObject {
     }
 
     @objc private func step(_ link: CADisplayLink) {
-        guard let signal else { stopDisplayLink(); return }
+        guard let signal, var next = signal.peek() else { stopDisplayLink(); return }
         let raw = min(1.0, max(0.0, (CACurrentMediaTime() - startTime) / duration))
         let u = Float(raw)
         let eased: Float = toProgress < fromProgress
             ? (u < 0.5 ? 4 * u * u * u : 1 - pow(-2 * u + 2, 3) / 2)
             : (1 - pow(1 - u, 3))
-        var next = signal.peek()
         next.progress = fromProgress + (toProgress - fromProgress) * eased
         signal.value = next
         applyApertureMask(state: next)
@@ -438,7 +414,7 @@ final class SwiftalMorphController: NSObject {
         CATransaction.setDisableActions(true)
         mask.path = CGPath(roundedRect: cgRect, cornerWidth: CGFloat(radius), cornerHeight: CGFloat(radius), transform: nil)
         layer.mask = mask
-        layer.opacity = SwiftalSharedComponents.smoothstep(0.10, 0.52, state.progress)
+        layer.opacity = 1
         CATransaction.commit()
     }
 
@@ -461,12 +437,9 @@ final class SwiftalMorphController: NSObject {
 
     func teardown() {
         stopDisplayLink()
+        signal?.value = nil
+        signal = nil
         clearPanelMask()
         panelViewProvider = nil
-        if let host = hostView {
-            hostView = nil
-            host.retire()
-        }
-        signal = nil
     }
 }

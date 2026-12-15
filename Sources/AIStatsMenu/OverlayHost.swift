@@ -308,9 +308,14 @@ final class OverlayHost: NSObject, NSWindowDelegate {
         positioning = true
         panel.setFrame(frame, display: true)
         positioning = false
-        if let metal = hostingView?.metalView {
+        if let metal = hostingView?.metalView, let layer = metal.layer {
             metal.frame = CGRect(origin: .zero, size: restSize)
-            metal.layer?.transform = CATransform3DMakeScale(sx, sy, 1)
+            let anchor = layer.anchorPoint
+            let tx = (frame.width - restSize.width) * anchor.x
+            let ty = (frame.height - restSize.height) * anchor.y
+            var transform = CATransform3DMakeTranslation(tx, ty, 0)
+            transform = CATransform3DScale(transform, sx, sy, 1)
+            layer.transform = transform
         }
         CATransaction.commit()
     }

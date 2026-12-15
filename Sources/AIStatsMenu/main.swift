@@ -207,24 +207,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         let startState = SwiftalMorphState(hud: hudPres, panel: windowHost.appliedData ?? PanelData(model.screen),
                                            theme: theme, corner: corner, hudRectInPanel: hudRect, targets: targets,
                                            fanRotors: rotors, selectedMetric: windowHost.selectedMetric, progress: 0)
-        if morph.prepare(in: windowHost.controller.view, state: startState) != nil {
-            overlayHost.setSuppressedForPanel(true, animated: false)
-            morph.animate(on: window, duration: 0.34, to: 1,
-                          panelHost: { [weak self] in self?.windowHost.swiftalHostView }) { [weak self, weak window] in
-                guard let self, self.morphGeneration == generation, let window, window.isVisible else { return }
-                self.windowHost.setHideSharedElements(false)
-                self.morph.teardown()
-                self.windowHost.clearMorphAnimation()
-                window.hasShadow = true
-                window.invalidateShadow()
-            }
-        } else {
-            overlayHost.setSuppressedForPanel(true, animated: false)
-            windowHost.setHideSharedElements(false)
-            windowHost.clearMorphAnimation()
+        morph.animate(on: window, signal: windowHost.morphSignal, initialState: startState,
+                      duration: 0.36, to: 1,
+                      panelHost: { [weak self] in self?.windowHost.swiftalHostView }) { [weak self, weak window] in
+            guard let self, self.morphGeneration == generation, let window, window.isVisible else { return }
+            self.windowHost.setHideSharedElements(false)
+            self.morph.teardown()
+            self.windowHost.clearMorphAnimation()
             window.hasShadow = true
             window.invalidateShadow()
         }
+        overlayHost.setSuppressedForPanel(true, animated: false)
         startHoverExitMonitoring()
     }
 
@@ -306,17 +299,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
                                                fanRotors: windowHost.currentFanRotors,
                                                selectedMetric: windowHost.selectedMetric, progress: 1)
             windowHost.setHideSharedElements(true)
-            if morph.prepare(in: windowHost.controller.view, state: startState) != nil {
-                morph.animate(on: window, duration: 0.26, to: 0,
-                              panelHost: { [weak self] in self?.windowHost.swiftalHostView }) { [weak self, weak window] in
-                    guard let self, self.morphGeneration == generation, let window else { return }
-                    self.overlayHost.setSuppressedForPanel(false, animated: false, requireExit: requireExit)
-                    self.morph.teardown()
-                    self.windowHost.setHideSharedElements(false)
-                    self.finishImmediateWindowClose(window)
-                }
-                return
+            morph.animate(on: window, signal: windowHost.morphSignal, initialState: startState,
+                          duration: 0.28, to: 0,
+                          panelHost: { [weak self] in self?.windowHost.swiftalHostView }) { [weak self, weak window] in
+                guard let self, self.morphGeneration == generation, let window else { return }
+                self.overlayHost.setSuppressedForPanel(false, animated: false, requireExit: requireExit)
+                self.morph.teardown()
+                self.windowHost.setHideSharedElements(false)
+                self.finishImmediateWindowClose(window)
             }
+            return
         }
         morph.teardown()
         windowHost.setHideSharedElements(false)

@@ -61,6 +61,7 @@ final class PanelHost {
     private let processes = SwiftalProcessController(defaults: .standard)
     private var streams: SwiftalPanelChartStreams?
     private var root: Signal<SwiftalMainPanelView>?
+    let morphSignal = Signal<SwiftalMorphState?>(nil)
     private var rotors = FanRotorBank()
     private var transition: CRTTransitionKind?
     private var bootEpoch: Double?
@@ -110,6 +111,7 @@ final class PanelHost {
         self.id = id
         dimensions = S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: NSScreen.main)
         controller.view = NSView(frame: CGRect(origin: .zero, size: dimensions))
+        controller.view.wantsLayer = true
         controller.preferredContentSize = dimensions
     }
 
@@ -313,9 +315,15 @@ final class PanelHost {
             } else {
                 do {
                     let signal = Signal(view)
+                    let morph = morphSignal
                     let host = try SwiftalHostView(clearColor: bezelless ? .clear : Ink.ground.rgba,
                                                    context: SwiftalMetalContext.shared()) {
-                        signal.value
+                        ZStack(alignment: .topLeading) {
+                            signal.value
+                            if let state = morph.value {
+                                SwiftalMorphView(state: state)
+                            }
+                        }
                     }
                     host.frame = controller.view.bounds
                     host.autoresizingMask = [.width, .height]
@@ -452,6 +460,7 @@ final class PanelHost {
         appliedFocusRequest = nil
         resultEpochs.removeAll()
         hideSharedElements = false
+        morphSignal.value = nil
         if wasExposed { PanelTrace.event("Exposure end", id) }
     }
 }
