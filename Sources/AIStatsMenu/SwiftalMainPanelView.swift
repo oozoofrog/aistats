@@ -101,6 +101,7 @@ struct SwiftalPanelActions: Sendable {
     var setCRT: @Sendable (Bool) -> Void = { _ in }
     var setSound: @Sendable (Bool) -> Void = { _ in }
     var openLoginItemsSettings: @Sendable () -> Void = {}
+    var onStarGitHub: @Sendable () -> Void = {}
     var onClose: (@Sendable () -> Void)? = nil
     var onQuit: @Sendable () -> Void = {}
     var onProcessChange: @Sendable (SwiftalProcessPanelState) -> Void = { _ in }

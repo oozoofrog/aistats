@@ -506,8 +506,9 @@ struct PanelLifecycleTests {
         #expect(spy.closeRequests == 3)
 
         // Bezelless menu-bar popup host: rounded/transparent/Esc-closable, no window drag or standalone close button.
+        var openedURLs: [URL] = []
         let menuPopup = PanelHost(id: "popover", model: model, theme: Theme(options: .init(reduceMotion: true)),
-                                  bezelless: true, confirm: { _, _ in })
+                                  bezelless: true, openURL: { openedURLs.append($0) }, confirm: { _, _ in })
         let menuWindow = MainPanelWindow(contentViewController: menuPopup.controller, size: menuPopup.size)
         menuWindow.isMovableByWindowBackground = false
         let menuSpy = CloseSpy()
@@ -522,6 +523,11 @@ struct PanelLifecycleTests {
         #expect(menuHost.layer?.cornerRadius == MainPanelWindow.cornerRadius && menuHost.layer?.masksToBounds == true)
         #expect(menuHost.engine.latestScene?.clearColor == .clear)
         #expect(menuHost.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "panel.close" } == false)
+        let starNode = try #require(menuHost.engine.latestScene?.accessibilityNodes.first { $0.identifier == PanelFocus.starGitHub.id })
+        #expect(starNode.role == .button)
+        menuHost.setFocus(id: PanelFocus.starGitHub.id)
+        #expect(menuHost.engine.activateFocus())
+        try await waitUntil { openedURLs == [PanelHost.gitHubRepositoryURL] }
         menuHost.onEscape?()
         #expect(menuSpy.closeRequests == 1)
 

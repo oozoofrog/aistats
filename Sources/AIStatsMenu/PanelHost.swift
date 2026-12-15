@@ -69,8 +69,10 @@ final class PanelHost {
     private let model: AppModel
     private var theme: Theme
     private var dimensions: CGSize
+    static let gitHubRepositoryURL = URL(string: "https://github.com/oozoofrog/aistats")!
     private let confirm: (PanelHost, AgentTarget) -> Void
     private let terminate: (PanelHost, OrphanReport.Row) -> Void
+    private let openURL: (URL) -> Void
     private let traceClose: (String) -> Void
     private var updates: AnyCancellable?
     private var exposure: Exposure?
@@ -96,6 +98,7 @@ final class PanelHost {
          bezelless: Bool = false,
          crt: CRTController? = nil,
          traceClose: @escaping (String) -> Void = { PanelTrace.event("Close start", $0) },
+         openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          confirm: @escaping (PanelHost, AgentTarget) -> Void,
          terminate: @escaping (PanelHost, OrphanReport.Row) -> Void = { _, _ in }) {
         self.standalone = standalone
@@ -107,6 +110,7 @@ final class PanelHost {
         crt.reduceMotion = theme.options.reduceMotion
         self.confirm = confirm
         self.terminate = terminate
+        self.openURL = openURL
         self.traceClose = traceClose
         self.id = id
         dimensions = S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: NSScreen.main)
@@ -386,6 +390,10 @@ final class PanelHost {
             setCRT: { enabled in run { $0.model.setCRTEffectEnabled(enabled) } },
             setSound: { enabled in run { $0.model.setSoundEnabled(enabled) } },
             openLoginItemsSettings: { run { $0.model.openLoginItemsSettings() } },
+            onStarGitHub: { run {
+                CyberSoundPlayer.shared.play(.select)
+                $0.openURL(Self.gitHubRepositoryURL)
+            } },
             onClose: onClose,
             onQuit: { run { _ in NSApp.terminate(nil) } },
             onTerminateOrphan: { row in run { $0.terminate($0, row) } },

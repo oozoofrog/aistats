@@ -422,6 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         crtItem.state = model.crtEffectEnabled ? .on : .off
         menu.addItem(.separator())
         menu.addItem(withTitle: L10n.text("menu.open"), action: #selector(togglePopover), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L10n.text("action.starLabel"), action: #selector(openGitHubRepository), keyEquivalent: "").target = self
         menu.addItem(withTitle: L10n.text("action.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
     }
@@ -454,6 +455,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     @objc private func toggleSoundEffects() {
         model.setSoundEnabled(!model.soundEnabled)
+    }
+
+    @objc private func openGitHubRepository() {
+        CyberSoundPlayer.shared.play(.select)
+        NSWorkspace.shared.open(PanelHost.gitHubRepositoryURL)
     }
 
     @objc private func togglePopover() {

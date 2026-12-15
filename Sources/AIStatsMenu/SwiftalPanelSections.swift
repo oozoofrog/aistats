@@ -11,6 +11,7 @@ extension PanelFocus {
         case .process(let pid, let token): "process.\(pid).\(token)"
         case .metric(let metric): "metric." + metric.rawValue
         case .menuBarToggle: "aistats.menuBarToggle"
+        case .starGitHub: "panel.githubStar"
         case .quit: "panel.quit"
         }
     }
@@ -239,11 +240,14 @@ extension SwiftalMainPanelView {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let status = screen.sample == nil ? L10n.text("metric.loading") : state.data.strain.tier.label
         let title = "AIStats" + (version.map { " v" + $0 } ?? "") + " · " + status
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             Text(title).font(FontSpec(size: 11)).foregroundColor(Ink.text.rgba)
                 .accessibility(identifier: "panel.status", label: title, role: .staticText)
             Spacer()
-            control(PanelFocus.quit.id, L10n.text("action.quit") + "  ⌘Q", 82, label: L10n.text("action.quit"),
+            control(PanelFocus.starGitHub.id, L10n.text("action.star"), 74,
+                    label: L10n.text("action.starLabel"), help: L10n.text("action.starHelp"),
+                    ink: .yellow, action: actions.onStarGitHub)
+            control(PanelFocus.quit.id, L10n.text("action.quit") + "  ⌘Q", 78, label: L10n.text("action.quit"),
                     ink: .danger, action: actions.onQuit)
         }.frame(width: width, height: Float(S.buttonHeight))
     }

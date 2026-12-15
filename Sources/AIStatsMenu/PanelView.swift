@@ -12,6 +12,7 @@ enum PanelFocus: Hashable {
     case process(Int32, String)
     case metric(MetricID)
     case menuBarToggle
+    case starGitHub
     case quit
 
     /// The control that gets focus back after a Confirmation Dialog (ADR 0007). Nil when the initiating row is gone.

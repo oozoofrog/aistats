@@ -1,6 +1,9 @@
 "action.cancel" = "Cancel";
 "action.close" = "Close";
 "action.quit" = "Quit";
+"action.star" = "★ Star";
+"action.starHelp" = "Open the AIStats GitHub repository to leave a star.";
+"action.starLabel" = "Star AIStats on GitHub";
 "agent.active" = "Active sessions: %@";
 "agent.backup" = " · Backup: %@";
 "agent.checkFailed" = "Check failed";

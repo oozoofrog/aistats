@@ -1,6 +1,9 @@
 "action.cancel" = "취소";
 "action.close" = "닫기";
 "action.quit" = "종료";
+"action.star" = "★ 별 주기";
+"action.starHelp" = "AIStats GitHub 저장소를 열어 별을 남깁니다.";
+"action.starLabel" = "GitHub에서 별 주기";
 "agent.active" = "세션 %@개 사용 중";
 "agent.backup" = " · 백업: %@";
 "agent.checkFailed" = "확인 실패";
