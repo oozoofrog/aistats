@@ -416,6 +416,34 @@ struct SwiftalMacAnatomySection: SwiftalView {
                          color: detail.opacity(a), alignment: .center, lineLimit: 1))
         let y = box.maxY + 1.5
         Self.trace(&out, [SIMD2(mid.x, y), SIMD2(mid.x, r.y - 1)], tick, 0.75)
+        drawApertureInternalReadout(&out, geo: geo, phases: phases, alpha: a)
+    }
+
+    /// Compact live internal telemetry readout (`C 23% · G 46% · M 61%`) below the recessed aperture bus lanes
+    /// whenever the center column has clear vertical room, keeping internal state readable in IMPLANTS mode.
+    private func drawApertureInternalReadout(_ out: inout PrimitiveEmitter, geo: AnatomyStageGeometry,
+                                             phases: AnatomyChoreography, alpha a: Float) {
+        let busBottom = geo.busBottom(k: phases.coreScale)
+        let top = busBottom + 4
+        let availH = geo.size.height - top
+        guard availH >= 11 else { return }
+        let items: [(String, MetricID)] = [("C", .cpu), ("G", .gpu), ("M", .memory)]
+        let boxX = geo.schematic.x + 8
+        let boxW = max(24, geo.schematic.width - 16)
+        let colW = boxW / Float(items.count)
+        let rowH: Float = min(11, availH)
+        let rowY = top + (availH - rowH) * 0.5
+        let font = FontSpec(family: "JetBrainsMono-Bold", size: boxW < 88 ? 6.0 : 6.8, monospaced: true)
+        for (idx, (tag, id)) in items.enumerated() {
+            guard let display = data.display(id) else { continue }
+            let fault = data.slotFault(id)
+            let ink = (options.increaseContrast && fault != .critical ? Ink.text : id.ink(display, fault)).rgba
+            let text = "\(tag) \(display.compactReading ?? display.reading)"
+            let cell = Rect2D(x: boxX + Float(idx) * colW, y: rowY, width: colW, height: rowH)
+            out.emit(TextRun(text: text, frame: cell, font: font,
+                             color: ink.opacity((options.increaseContrast ? 1 : 0.88) * a),
+                             alignment: .center, lineLimit: 1))
+        }
     }
 
     /// Reticle label box above the aperture, clear of the bus lanes on both sides.

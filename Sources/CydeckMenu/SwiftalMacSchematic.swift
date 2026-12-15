@@ -93,10 +93,10 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
             implantMatrix(&out, transform: transform, scale: scale, alpha: matrixAlpha, portAlpha: portAlpha)
         }
         if showLeaders && (spatial == nil || implantBlend <= 0) { leaders(&out, size: size, placement: placement) }
-        if let phase, !readings.faults.isEmpty, implantBlend < 0.5 {
+        if let phase, !readings.faults.isEmpty, (spatial != nil || implantBlend < 0.5) {
             faults(&out, phase: phase, size: size, placement: placement, miniature: miniature)
         }
-        if implantBlend < 0.5 { empShockwave(&out, transform: transform) }
+        if spatial != nil || implantBlend < 0.5 { empShockwave(&out, transform: transform) }
     }
 
     // MARK: - Direction 3 cyberpsychosis VFX
@@ -196,11 +196,13 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                                staticUnderReduceMotion: false)
                 }
                 guard index == 0 else { continue }
-                // Bolt 1: die edge toward its slot rim along the leader.
-                let leader = layout.leader(id, in: size).map { $0.applying(placement) }
-                if let anchor = leader.last, let rim = leader.first {
-                    let reach = CGPoint(x: anchor.x + (rim.x - anchor.x) * 0.55, y: anchor.y + (rim.y - anchor.y) * 0.55)
-                    Self.arc(&out, from: anchor, to: reach, tier: tier, seed: id.seed * 31 + 1, options: options, densityScale: arcScale)
+                // Bolt 1: die edge toward its slot rim along the leader (INTERNAL only; in IMPLANTS keep bolts inside the chassis).
+                if implantBlend < 0.5 {
+                    let leader = layout.leader(id, in: size).map { $0.applying(placement) }
+                    if let anchor = leader.last, let rim = leader.first {
+                        let reach = CGPoint(x: anchor.x + (rim.x - anchor.x) * 0.55, y: anchor.y + (rim.y - anchor.y) * 0.55)
+                        Self.arc(&out, from: anchor, to: reach, tier: tier, seed: id.seed * 31 + 1, options: options, densityScale: arcScale)
+                    }
                 }
                 // Bolt 2: die edge toward the nearest outer chassis wall.
                 let center = CGPoint(x: die.midX, y: die.midY)
@@ -331,11 +333,14 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                 let thick = active || options.increaseContrast || fault == .critical
                 let dashed = !miniature && !metric.available
                 let dieHeat = readings.componentHeat(id)
+                let recessed = spatial != nil && implantBlend >= 0.5
+                let fillStrength: Float = miniature ? (0.09 + level * 0.48)
+                    : recessed ? (0.14 + level * 0.34) : (0.09 + level * 0.21)
                 out.roundedRect(Rect2D(rect), fill: Ink.ground.rgba.opacity(alpha), cornerRadius: scale)
-                out.roundedRect(Rect2D(rect), fill: ink.rgba.opacity((0.09 + level * (miniature ? 0.48 : 0.21)) * alpha),
+                out.roundedRect(Rect2D(rect), fill: ink.rgba.opacity(fillStrength * alpha),
                                 cornerRadius: scale, border: outline.rgba.opacity(alpha),
                                 borderWidth: dashed ? 0 : miniature ? 0.9 : thick ? 2 : 1,
-                                glow: busy && options.gutterEffects ? 4 * scale * alpha : 0)
+                                glow: (busy || (recessed && (level > 0.35 || fault != .none))) && options.gutterEffects ? 4 * scale * alpha : 0)
                 if dieHeat > 0.2 && !options.increaseContrast && metric.available {
                     let thermalRGB = CutawayReadings.thermalColor(for: dieHeat)
                     out.roundedRect(Rect2D(rect.insetBy(dx: 0.5 * CGFloat(scale), dy: 0.5 * CGFloat(scale))),
@@ -369,6 +374,16 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                 }
                 if index == 0 {
                     stencil(&out, rect, id, ink.rgba.opacity(alpha), miniature: miniature)
+                    if recessed && !miniature && metric.available && rect.width >= 10 && rect.height >= 10 {
+                        let pad = CGFloat(1.5 * scale)
+                        let trackW = max(2, rect.width - pad * 2)
+                        let barH = CGFloat(1.5 * scale)
+                        let barY = rect.maxY - pad - barH
+                        out.roundedRect(Rect2D(rect.minX + pad, barY, trackW, barH),
+                                        fill: Ink.track.rgba.opacity(0.75 * alpha))
+                        out.roundedRect(Rect2D(rect.minX + pad, barY, max(1, trackW * CGFloat(level)), barH),
+                                        fill: ink.rgba.opacity(0.95 * alpha))
+                    }
                 } else if !miniature {
                     out.roundedRect(Rect2D(rect.minX + 2, rect.minY + 2, max(1, rect.width - 4), 2),
                                     fill: ink.rgba.opacity(0.65 * alpha))

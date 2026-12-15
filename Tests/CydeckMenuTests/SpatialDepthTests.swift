@@ -433,4 +433,21 @@ import Testing
             if !hidden { #expect(borders.first?.borderColor == SwiftalBezelFrame.criticalRim) }
         }
     }
+
+    @Test func recessedImplantsCoreKeepsInternalDieStatusesVisible() throws {
+        let docked = AnatomyChoreography(1)
+        #expect(docked.dieAlpha == 1)
+        #expect(docked.matrixAlpha == 0)
+        let screen = try PanelFixtures.screen()
+        let size = Size2D(width: Float(S.panelWidth), height: Float(S.panelHeight))
+        let scene = SwiftalEngine(root: SwiftalMainPanelView(state: state(screen, blend: 1), streams: .init(screen)),
+                                  viewport: size).buildSceneSync()
+        let texts = Set(scene.textRuns.map(\.text))
+        #expect(!texts.contains("I / O MATRIX"))
+        #expect(texts.contains("GPU"))
+        #expect(texts.contains("SSD"))
+        #expect(scene.textRuns.contains { $0.text.hasPrefix("C ") })
+        #expect(scene.textRuns.contains { $0.text.hasPrefix("G ") })
+        #expect(scene.textRuns.contains { $0.text.hasPrefix("M ") })
+    }
 }

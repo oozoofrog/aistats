@@ -134,9 +134,10 @@ struct AnatomyChoreography: Equatable, Sendable {
     }
     /// Aperture brackets and reticle.
     var aperture: Float { step(0.55, 0.95) }
-    /// Internal dies (packages) under the cards; the I/O matrix takes over late.
-    var dieAlpha: Float { 1 - step(0.58, 0.92) }
-    var matrixAlpha: Float { step(0.52, 0.90) }
+    /// Internal dies (packages) stay live inside the recessed core; the port LED bar anchors the bus without
+    /// covering the silicon with an opaque I/O matrix box.
+    var dieAlpha: Float { 1 }
+    var matrixAlpha: Float { 0 }
     var portAlpha: Float { step(0.30, 0.56) }
 
     // Phase 3 · bus extension and implant expansion `t ∈ [0.36, 1]`.
@@ -345,6 +346,13 @@ struct AnatomyStageGeometry: Equatable, Sendable {
     var ledRadius: Float {
         let bar = layout.portBarRect.applying(layout.transform(in: schematicSize))
         return Float(max(2.2, min(3.4, bar.height * 0.26)))
+    }
+
+    /// Lowest y coordinate reached by the nested bottom bus lanes at core scale `k`.
+    func busBottom(k: Float) -> Float {
+        let bar = layout.portBarRect.applying(layout.transform(in: schematicSize))
+        let barBottom = project(SIMD2(0, schematic.y + Float(bar.maxY)), k: k).y
+        return min(size.height - 3, barBottom + 4 + 3.5 * 2)
     }
 
     /// Orthogonal bus route from an implant slot's inner edge to its port LED (focal, projected at `k`),
