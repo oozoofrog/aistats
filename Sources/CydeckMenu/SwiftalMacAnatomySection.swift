@@ -60,11 +60,8 @@ struct SwiftalMacAnatomySection: SwiftalView {
                 let glassMode = options.gutterEffects && !contrast
                 for (rect, ink) in [(left, Ink.cyan), (right, Ink.magenta)] {
                     if glassMode {
-                        var glass = RenderPrimitive(frame: rect, kind: .glassPanel, fill: Ink.surface.rgba,
-                                                    cornerRadius: 5, param0: 0.55, param1: 0.68,
-                                                    param2: 5, param3: 3.5)
-                        glass.glassGroup = 2
-                        out.emit(glass)
+                        SwiftalSharedComponents.glassControl(&out, frame: rect, fill: Ink.surface.rgba,
+                                                             radius: 5, specular: 0.55, tint: 0.68, group: 2)
                         out.chamferRect(rect, cut: 5, fill: .clear,
                                         border: ink.rgba.opacity(0.45), borderWidth: boundary)
                     } else {
@@ -452,10 +449,9 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let box = Self.reticleBox(geo: geo, aperture: r)
         if options.gutterEffects && !contrast && a > 0.05 {
             let pill = Rect2D(x: box.x - 4, y: box.y - 1.5, width: box.width + 8, height: box.height + 3)
-            out.emit(RenderPrimitive(frame: pill, kind: .glassPanel, fill: Ink.ground.rgba,
-                                     borderColor: ink.opacity(0.45), borderWidth: 0.75,
-                                     cornerRadius: 5, param0: 0.72 * a, param1: 0.44 * a,
-                                     param2: 6, param3: 4))
+            SwiftalSharedComponents.glassControl(&out, frame: pill, fill: Ink.ground.rgba,
+                                                 radius: 5, specular: 0.72, tint: 0.44,
+                                                 border: ink.opacity(0.45), width: 0.75, opacity: a)
         }
         // Canvas closures draw after `body` leaves its locale scope; resolve the label in the panel's language.
         let title = L10n.withLocale(state.language.rawValue) { L10n.text("anatomy.coreReturn") }

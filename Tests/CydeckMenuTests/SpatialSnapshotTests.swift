@@ -8,7 +8,7 @@ import Testing
 /// `CYDECK_25D_SNAPSHOT_DIR` to an output directory (the PNGs are review artifacts, never committed).
 @MainActor
 @Suite struct SpatialSnapshotTests {
-    private static let directory = ProcessInfo.processInfo.environment["CYDECK_25D_SNAPSHOT_DIR"]
+    nonisolated private static let directory = ProcessInfo.processInfo.environment["CYDECK_25D_SNAPSHOT_DIR"]
 
     private func write(_ image: CGImage, _ name: String) throws {
         let directory = try #require(Self.directory)
@@ -57,6 +57,7 @@ import Testing
         process.sample?.battery = nil
         let processStreams = SwiftalPanelChartStreams(process)
         var trace = panelState(process, blend: 0, streams: processStreams)
+        trace.stratum = .processes
         trace.processState.tab = .trace
         if let tree = process.tree, let node = tree.nodes[4821] {
             trace.processState.reveal(4821, token: node.startToken, in: tree)

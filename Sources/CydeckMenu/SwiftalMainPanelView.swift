@@ -734,11 +734,8 @@ struct SwiftalMainPanelView: SwiftalView {
                 let glassRail = state.theme.options.gutterEffects && !contrast
                 for rect in segments {
                     if glassRail {
-                        var glass = RenderPrimitive(frame: rect, kind: .glassPanel, fill: Ink.track.rgba,
-                                                    cornerRadius: 4, param0: 0.55, param1: 0.68,
-                                                    param2: 5, param3: 3.5)
-                        glass.glassGroup = 1
-                        out.emit(glass)
+                        SwiftalSharedComponents.glassControl(&out, frame: rect, fill: Ink.track.rgba,
+                                                             radius: 4, specular: 0.55, tint: 0.68, group: 1)
                         out.chamferRect(rect, cut: 4, fill: .clear,
                                         border: Ink.cyan.rgba.opacity(0.35), borderWidth: boundary)
                     } else {

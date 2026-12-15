@@ -136,9 +136,12 @@ import Testing
             #expect(scene.meshes3D.isEmpty)
             #expect(Set(scene.viewports3D.map(\.id)) == [PanelSpatial.viewportID, PanelSpatial.stageViewportID])
             #expect(scene.viewports3D.allSatisfy { $0.depthBuffer == .off })
-            // Swiftal 0.9.0 fluid Liquid Glass groups: Z-depth rail (group 1) & INTERNAL/IMPLANTS mode bar (group 2).
+            // Liquid Glass groups: Z-depth rail (group 1) & INTERNAL/IMPLANTS mode bar (group 2).
             #expect(scene.primitives.filter { $0.glassGroup == 1 && $0.requiresBackdrop }.count == 3)
             #expect(scene.primitives.filter { $0.glassGroup == 2 && $0.requiresBackdrop }.count == 2)
+            #expect(scene.primitives.filter { $0.glassGroup != 0 }.allSatisfy {
+                $0.glassProfile == .macOSRegular && $0.glassAppearance == .dark
+            })
             let layers = Set(scene.spatialLayers.map(\.id))
             #expect(layers.isSuperset(of: [PanelSpatial.gridLayer, PanelSpatial.coreLayer]))
             // Z0 is the only mounted stratum: no process plane, no rising stratum plane at rest.
@@ -153,6 +156,17 @@ import Testing
             let processLayers = Set(process.spatialLayers.map(\.id))
             #expect(processLayers.contains(PanelSpatial.processLayer) == (blend != 1))
             #expect(!processLayers.contains(PanelSpatial.coreLayer))
+        }
+    }
+
+    @Test func glassProfilesRespectAccessibility() throws {
+        let screen = try PanelFixtures.screen()
+        for options in [DisplayOptions(increaseContrast: true), DisplayOptions(reduceTransparency: true)] {
+            let panel = state(screen, blend: 1, options: options)
+            let scene = SwiftalEngine(root: SwiftalMainPanelView(state: panel, streams: .init(screen)),
+                                      viewport: Size2D(width: Float(panel.size.width), height: Float(panel.size.height)))
+                .buildSceneSync()
+            #expect(!scene.primitives.contains { $0.requiresBackdrop })
         }
     }
 

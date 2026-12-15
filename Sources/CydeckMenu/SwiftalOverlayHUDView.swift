@@ -219,20 +219,20 @@ struct SwiftalOverlayHUDView: SwiftalView {
         let heat = p.cutaway.thermalHeat
         let pillBorder: ColorRGBA
         let pillGlow: Float
+        let glass = options.gutterEffects && !options.increaseContrast
+        let borderAlpha: Float = glass ? 1 : alpha
         if heat > 0.25 && !options.increaseContrast {
             let heatRGB = CutawayReadings.thermalColor(for: heat)
-            pillBorder = Ink.muted.rgb.toward(heatRGB, by: heat).rgba.opacity(Float(0.45 + heat * 0.45) * alpha)
-            pillGlow = options.gutterEffects ? Float(heat * 3.5) * alpha : 0
+            pillBorder = Ink.muted.rgb.toward(heatRGB, by: heat).rgba.opacity(Float(0.45 + heat * 0.45) * borderAlpha)
+            pillGlow = options.gutterEffects ? Float(heat * 3.5) * borderAlpha : 0
         } else {
-            pillBorder = Ink.muted.rgba.opacity(0.35 * alpha)
+            pillBorder = Ink.muted.rgba.opacity(0.35 * borderAlpha)
             pillGlow = 0
         }
-        if options.gutterEffects && !options.increaseContrast {
-            out.emit(RenderPrimitive(frame: pill, kind: .glassPanel, fill: Ink.ground.rgba,
-                                     borderColor: pillBorder, borderWidth: 1,
-                                     cornerRadius: Float(10 * s), glowRadius: pillGlow,
-                                     param0: 0.70 * alpha, param1: 0.58 * alpha,
-                                     param2: Float(5 * s), param3: Float(3.5 * s)))
+        if glass {
+            SwiftalSharedComponents.glassControl(&out, frame: pill, fill: Ink.ground.rgba,
+                                                 radius: Float(10 * s), specular: 0.70, tint: 0.58,
+                                                 border: pillBorder, width: 1, glow: pillGlow, opacity: alpha)
         } else {
             out.roundedRect(pill, fill: Ink.ground.rgba.opacity(0.58 * alpha), cornerRadius: Float(10 * s),
                             border: pillBorder, borderWidth: 1, glow: pillGlow)

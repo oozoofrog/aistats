@@ -6,6 +6,20 @@ import Swiftal
 /// (`expansion = 0`) and the expanded Main Panel (`expansion = 1`).
 /// Using one implementation guarantees zero visual pop at both endpoints of a seamless layout morph.
 enum SwiftalSharedComponents {
+    /// Only controls above painted content need the filtered backdrop. The outer bezel
+    /// keeps its explicit optics so it can interpolate continuously through the morph.
+    static func glassControl(_ out: inout PrimitiveEmitter, frame: Rect2D, fill: ColorRGBA,
+                             radius: Float, specular: Float, tint: Float, group: UInt32 = 0,
+                             border: ColorRGBA = .clear, width: Float = 0, glow: Float = 0, opacity: Float = 1) {
+        var glass = RenderPrimitive(frame: frame, kind: .glassPanel, fill: fill,
+                                    borderColor: border, borderWidth: width, cornerRadius: radius,
+                                    glowRadius: glow, opacity: opacity, param0: specular, param1: tint)
+        glass.glassGroup = group
+        glass.glassProfile = .macOSRegular
+        glass.glassAppearance = .dark
+        out.emit(glass)
+    }
+
     static func clamp01(_ v: Float) -> Float { max(0, min(1, v)) }
     /// Exact at both endpoints so settled transitions match the static frame bit-for-bit.
     static func lerp(_ a: Float, _ b: Float, _ t: Float) -> Float { a * (1 - t) + b * t }
