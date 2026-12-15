@@ -7,9 +7,9 @@ Free · MIT License · **100% local** (zero network calls, zero telemetry, zero 
 > **Languages (`v1.0.0`):** Full **English** and **Korean** app UI selected automatically from macOS system language settings (306 localized keys across Swiftal Metal UI and AppKit menus). The CLI and MCP server (`cydeck`) are 100% English.
 
 <p align="center">
-  <img src="docs/assets/cydeck-demo.gif" alt="Cydeck v1.0.0 seamless flow: Liquid Glass X-Ray HUD hover bloom and shared-element morph into the bezelless Metal Main Panel, Internal Anatomy to Ripperdoc Implants Bay (I/O Matrix), and GPU-scrolled Process Module" width="400">
+  <img src="docs/assets/cydeck-demo.gif" alt="Cydeck v1.0.0 2x Retina Metal showcase: CRT ignition and launch glitch, Mac mini Internal telemetry, zero-shift Ripperdoc Implants Bay (I/O Matrix), MacBook Pro and Mac Studio cutaways, 5-stage blazing Cyberpsychosis overheat and electric spark cascade, GPU-scrolled Process Module, and CRT beam collapse" width="380">
   <br>
-  <sub>Live capture on macOS (Mac mini M4 Pro): X-Ray HUD → hover bloom &amp; shared-element morph → <code>INTERNAL</code> ↔ <code>IMPLANTS</code> bay → GPU scroll. <a href="docs/assets/cydeck-demo.mp4">Watch full 720p MP4</a></sub>
+  <sub>Rendered directly via Swiftal 0.6.0 Metal (2× Retina <code>760×1520</code>, 30 fps): CRT ignition → <code>INTERNAL</code> ↔ <code>IMPLANTS (6)</code> → multi-Mac cutaways → 5-stage blazing overload spark cascade → GPU-scrolled Process &amp; Orphan module → CRT collapse. <a href="docs/assets/cydeck-demo.mp4">Watch full 2× Retina MP4 with Lo-Fi Synth SFX</a></sub>
 </p>
 
 ## Quick install

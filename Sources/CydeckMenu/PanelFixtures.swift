@@ -358,13 +358,13 @@ enum PanelFixtures {
     }
 
     static func renderPanel(_ state: SwiftalPanelState, phase: CRTPhase = .on, effect: CRTScreenEffect = .off,
-                            offset: Float = 0) throws -> CGImage {
+                            offset: Float = 0, animationClock: Double = 0, scale: Float = 2) throws -> CGImage {
         let streams = SwiftalPanelChartStreams(state.data.screen)
         let root = SwiftalMainPanelView(state: state, streams: streams)
         return try SwiftalSnapshot.render(root: root, viewport: .init(width: Float(state.size.width), height: Float(state.size.height)),
-                                          clearColor: Ink.ground.rgba, streams: [streams.cpu, streams.gpu],
+                                          scale: scale, clearColor: Ink.ground.rgba, streams: [streams.cpu, streams.gpu],
                                           crtEnvelope: CRTMath.frame(for: phase).envelope, screenEffect: effect,
-                                          scrollOffsetY: offset).image
+                                          scrollOffsetY: offset, animationClock: animationClock).image
     }
 
     @MainActor
@@ -541,117 +541,193 @@ enum PanelFixtures {
     }
 
     @MainActor
-    static func renderDemoFrames(to directory: URL) throws {
-        try L10n.withLocale("ko") { try renderKoreanDemo(to: directory) }
+    static func renderDemoFrames(to directory: URL, language: L10n.Language = .en) throws {
+        try L10n.withLocale(language.rawValue) { try renderShowcaseDemo(to: directory, language: language) }
     }
 
     @MainActor
-    private static func renderKoreanDemo(to directory: URL) throws {
+    private static func renderShowcaseDemo(to directory: URL, language: L10n.Language) throws {
+        _ = PanelFonts.shared
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for cue in [CyberSoundCue.crtOn, .select, .toggle, .warning, .crtOff] {
             try CyberSynth.wavData(for: cue).write(to: directory.appendingPathComponent("\(cue.rawValue).wav"), options: .atomic)
         }
-        // 30 fps × 8.0 s = 240 frames:
-        // 0..2: dark, 3..14: CRT on, 15..44: Mac mini CPU, 45..74: Mac mini GPU,
-        // 75..104: MacBook Pro, 105..134: Mac Studio,
-        // 135..150: Cascade 1 (CPU sparks), 151..166: Cascade 2 (+GPU),
-        // 167..182: Cascade 3 (+MEM), 183..198: Cascade 4 (+DISK),
-        // 199..220: Cascade 5 (+NET all 5 sparking),
-        // 221..232: CRT off, 233..239: dark
-        func makeScene(_ snapshot: ScreenSnapshot, metric: MetricID) -> SwiftalPanelState {
-            SwiftalPanelState(data: PanelData(snapshot), size: CGSize(width: S.panelWidth, height: S.panelHeight),
-                              selectedMetric: metric)
+        // 30 fps × 13.0 s = 390 frames @ 2x Retina (760×1520 px):
+        //   0..2:   dark
+        //   3..17:  CRT beam ignition + launch glitch + wordmark decode (Mac mini INTERNAL CPU)
+        //   18..59: Mac mini INTERNAL (CPU -> GPU, live spinning GPU fan + scanline)
+        //   60..67: Smooth 0.26s crossfade INTERNAL -> IMPLANTS (6)
+        //   68..141: Ripperdoc Implants Bay (TB5 DOCK -> OPTICS -> STORAGE, I/O Matrix + 5-LED port bar)
+        //   142..149: Smooth 0.26s crossfade IMPLANTS -> INTERNAL
+        //   150..185: Multi-Mac form factors (MacBook Pro -> Mac Studio)
+        //   186..305: 5-stage blazing Cyberpsychosis overheat & spark cascade (CPU -> +GPU -> +MEM/SWAP -> +DISK -> +NET ALL 5 OVR!)
+        //   306..371: Smooth GPU scroll down to Process Module (SCAN culprit -> TRACE tree -> ORPHAN danger) & Agents, then scroll back up
+        //   372..385: CRT beam collapse + phosphor afterglow
+        //   386..389: dark
+        func makeState(_ snapshot: ScreenSnapshot, metric: MetricID,
+                       anatomyMode: AnatomyMode = .internal,
+                       selectedImplant: ImplantSlotID = .dock,
+                       implantBlend: Float = 0,
+                       processTab: ProcessTab = .scan) -> SwiftalPanelState {
+            var st = SwiftalPanelState(data: PanelData(snapshot),
+                                       size: CGSize(width: S.panelWidth, height: S.panelHeight),
+                                       selectedMetric: metric,
+                                       anatomyMode: anatomyMode,
+                                       selectedImplant: selectedImplant,
+                                       implantBlend: implantBlend,
+                                       bezelless: true,
+                                       language: language)
+            st.processState.tab = processTab
+            if processTab == .trace, let tree = snapshot.tree, let node = tree.nodes[4821] {
+                st.processState.reveal(4821, token: node.startToken, in: tree)
+            }
+            return st
         }
 
-        let baseSpecs: [(form: MacFormFactor, chip: String, id: String, metric: MetricID, battery: Bool)] = [
-            (.macMini, "Apple M4 Pro", "Mac16,11", .cpu, false),
-            (.macMini, "Apple M4 Pro", "Mac16,11", .gpu, false),
-            (.macBookPro, "Apple M4 Pro", "Mac16,7", .cpu, true),
-            (.macStudio, "Apple M4 Max", "Mac16,9", .gpu, false),
-        ]
-        var scenes: [SwiftalPanelState] = try baseSpecs.map { spec in
-            var snap = try screen(formFactor: spec.form, chipName: spec.chip, modelIdentifier: spec.id)
-            if !spec.battery { snap.sample?.battery = nil }
-            return makeScene(snap, metric: spec.metric)
-        }
+        var mini = try screen(formFactor: .macMini, chipName: "Apple M4 Pro", modelIdentifier: "Mac16,11")
+        mini.sample?.battery = nil
+        var procBase = try processScreen()
+        procBase.sample?.battery = nil
+        let mbp = try macBookProScreen()
+        var studio = try screen(formFactor: .macStudio, chipName: "Apple M4 Max", modelIdentifier: "Mac16,9")
+        studio.sample?.battery = nil
 
         // 5-stage sequential overheat & overload cascade on Mac mini: CPU -> GPU -> MEM -> DISK -> NET
-        var cascade = try screen(formFactor: .macMini, chipName: "Apple M4 Pro", modelIdentifier: "Mac16,11")
-        cascade.sample?.battery = nil
+        var cascade1 = procBase
+        cascade1.sample?.cpu.usagePercent = 96.4
+        cascade1.sample?.thermalState = "critical"
+        cascade1.sample?.sensors?.cpuTempCelsius = 99.4
+        cascade1.sample?.sensors?.systemWatts = 58.0
+        cascade1.sample?.sensors?.fans[0].rpm = 3800
 
-        // Stage 1 (index 4): CPU overheat + thermal throttling + critical sparks
-        cascade.sample?.cpu.usagePercent = 96.4
-        cascade.sample?.thermalState = "critical"
-        cascade.sample?.sensors?.cpuTempCelsius = 99.4
-        cascade.sample?.sensors?.systemWatts = 58.0
-        cascade.sample?.sensors?.fans[0].rpm = 3800
-        scenes.append(makeScene(cascade, metric: .cpu))
+        var cascade2 = cascade1
+        cascade2.sample?.gpu?.usagePercent = 95.8
+        cascade2.sample?.sensors?.gpuTempCelsius = 96.2
+        cascade2.sample?.sensors?.systemWatts = 79.0
+        cascade2.sample?.sensors?.fans[0].rpm = 4600
 
-        // Stage 2 (index 5): CPU + GPU overheat + critical sparks
-        cascade.sample?.gpu?.usagePercent = 95.8
-        cascade.sample?.sensors?.gpuTempCelsius = 96.2
-        cascade.sample?.sensors?.systemWatts = 79.0
-        cascade.sample?.sensors?.fans[0].rpm = 4600
-        scenes.append(makeScene(cascade, metric: .gpu))
+        var cascade3 = cascade2
+        cascade3.sample?.memory.usedBytes = 32_298_154_065 // 94%
+        cascade3.sample?.memory.swapUsedBytes = 2_147_483_648 // 2.0 GB swap
+        cascade3.sample?.memory.pressure = "critical"
 
-        // Stage 3 (index 6): CPU + GPU + MEM critical pressure + swap bus + sparks
-        cascade.sample?.memory.usedBytes = 32_298_154_065 // 94%
-        cascade.sample?.memory.swapUsedBytes = 2_147_483_648 // 2.0 GB swap
-        cascade.sample?.memory.pressure = "critical"
-        scenes.append(makeScene(cascade, metric: .memory))
+        var cascade4 = cascade3
+        cascade4.sample?.disk?.availableBytes = 4_294_967_296 // 4.0 GiB
+        cascade4.sample?.sensors?.ssdTempCelsius = 74.5
 
-        // Stage 4 (index 7): CPU + GPU + MEM + DISK critical low space + sparks
-        cascade.sample?.disk?.availableBytes = 4_294_967_296 // 4.0 GiB
-        cascade.sample?.sensors?.ssdTempCelsius = 74.5
-        scenes.append(makeScene(cascade, metric: .disk))
+        var cascade5 = cascade4
+        cascade5.sample?.network.receivedBytesPerSecond = 960_000_000 // 960 MB/s
+        cascade5.sample?.network.sentBytesPerSecond = 180_000_000     // 180 MB/s
+        cascade5.sample?.sensors?.systemWatts = 94.0
+        cascade5.sample?.sensors?.fans[0].rpm = 5150
 
-        // Stage 5 (index 8): CPU + GPU + MEM + DISK + NET all 5 overheating & sparking (CYBERPSYCHOSIS OVR)
-        cascade.sample?.network.receivedBytesPerSecond = 960_000_000 // 960 MB/s
-        cascade.sample?.network.sentBytesPerSecond = 180_000_000     // 180 MB/s
-        cascade.sample?.sensors?.systemWatts = 94.0
-        cascade.sample?.sensors?.fans[0].rpm = 5150
-        scenes.append(makeScene(cascade, metric: .network))
+        let totalFrames = 390
+        for i in 0..<totalFrames {
+            try autoreleasepool {
+                let clock = Double(i) / 30.0
+                let phase: CRTPhase
+                var scrollY: Float = 0
+                var state: SwiftalPanelState
+                var glitch: Float = 0
 
-        for i in 0..<240 {
-            let phase: CRTPhase
-            let sceneIndex: Int
-            switch i {
-            case 0..<3: phase = .off; sceneIndex = 0
-            case 3..<15: phase = .turningOn(progress: Double(i - 3) / 11.0); sceneIndex = 0
-            case 15..<45: phase = .on; sceneIndex = 0
-            case 45..<75: phase = .on; sceneIndex = 1
-            case 75..<105: phase = .on; sceneIndex = 2
-            case 105..<135: phase = .on; sceneIndex = 3
-            case 135..<154: phase = .on; sceneIndex = 4
-            case 154..<173: phase = .on; sceneIndex = 5
-            case 173..<192: phase = .on; sceneIndex = 6
-            case 192..<210: phase = .on; sceneIndex = 7
-            case 210..<227: phase = .on; sceneIndex = 8
-            case 227..<237: phase = .turningOff(progress: Double(i - 227) / 9.0); sceneIndex = 8
-            default: phase = .off; sceneIndex = 8
+                switch i {
+                case 0..<3:
+                    phase = .off
+                    state = makeState(mini, metric: .cpu)
+                case 3..<18:
+                    phase = .turningOn(progress: Double(i - 3) / 14.0)
+                    state = makeState(mini, metric: .cpu)
+                    state.pinnedBoot = Double(i - 3) / 30.0
+                    glitch = CRTMath.launchGlitch(progress: Double(i - 3) / 15.0)
+                case 18..<39:
+                    phase = .on
+                    state = makeState(mini, metric: .cpu)
+                    if i < 25 { glitch = CRTMath.launchGlitch(progress: Double(i - 3) / 22.0) }
+                case 39..<60:
+                    phase = .on
+                    state = makeState(mini, metric: .gpu)
+                case 60..<68:
+                    phase = .on
+                    let u = Float(i - 60) / 7.0
+                    let blend = 1 - pow(1 - u, 3)
+                    state = makeState(mini, metric: .cpu, anatomyMode: .implants, selectedImplant: .dock, implantBlend: blend)
+                case 68..<93:
+                    phase = .on
+                    state = makeState(mini, metric: .cpu, anatomyMode: .implants, selectedImplant: .dock, implantBlend: 1)
+                case 93..<118:
+                    phase = .on
+                    state = makeState(mini, metric: .gpu, anatomyMode: .implants, selectedImplant: .optics, implantBlend: 1)
+                case 118..<142:
+                    phase = .on
+                    state = makeState(mini, metric: .memory, anatomyMode: .implants, selectedImplant: .storage, implantBlend: 1)
+                case 142..<150:
+                    phase = .on
+                    let u = Float(i - 142) / 7.0
+                    let blend = 1 - (1 - pow(1 - u, 3))
+                    state = makeState(mini, metric: .cpu, anatomyMode: .internal, selectedImplant: .storage, implantBlend: blend)
+                case 150..<168:
+                    phase = .on
+                    state = makeState(mbp, metric: .cpu)
+                case 168..<186:
+                    phase = .on
+                    state = makeState(studio, metric: .gpu)
+                case 186..<208:
+                    phase = .on
+                    state = makeState(cascade1, metric: .cpu)
+                case 208..<230:
+                    phase = .on
+                    state = makeState(cascade2, metric: .gpu)
+                case 230..<252:
+                    phase = .on
+                    state = makeState(cascade3, metric: .memory)
+                    if i % 15 < 3 { glitch = 0.22 }
+                case 252..<274:
+                    phase = .on
+                    state = makeState(cascade4, metric: .disk)
+                    if i % 13 < 3 { glitch = 0.28 }
+                case 274..<306:
+                    phase = .on
+                    state = makeState(cascade5, metric: .network)
+                    if i % 9 < 3 { glitch = 0.36 }
+                case 306..<372:
+                    phase = .on
+                    let sub = i - 306
+                    let tab: ProcessTab = sub < 28 ? .scan : sub < 50 ? .trace : .orphan
+                    state = makeState(cascade5, metric: .cpu, processTab: tab)
+                    if sub < 14 {
+                        let u = Float(sub) / 14.0
+                        scrollY = 340 * (u < 0.5 ? 2 * u * u : 1 - pow(-2 * u + 2, 2) / 2)
+                    } else if sub < 56 {
+                        scrollY = 340
+                    } else {
+                        let u = Float(sub - 56) / 15.0
+                        scrollY = 340 * (1 - (u < 0.5 ? 2 * u * u : 1 - pow(-2 * u + 2, 2) / 2))
+                    }
+                    if i % 15 < 2 { glitch = 0.18 }
+                case 372..<386:
+                    phase = .turningOff(progress: Double(i - 372) / 13.0)
+                    state = makeState(cascade5, metric: .network)
+                default:
+                    phase = .off
+                    state = makeState(cascade5, metric: .network)
+                }
+
+                // Drive live GPU fan rotors smoothly from the continuous animation clock.
+                let layout = MacAnatomyLayout(state.data.screen.hardware.formFactor)
+                let readings = state.readings
+                state.fanRotors = layout.fans.indices.map { idx in
+                    GPURotor(rate: Float(readings.fanRate(at: idx)))
+                }
+
+                let screenEffect = CRTScreenEffect.screen(glitch: glitch, time: Float(clock), options: .init())
+                let cg = try renderPanel(state, phase: phase, effect: screenEffect,
+                                         offset: scrollY, animationClock: clock, scale: 2)
+                guard let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                let name = String(format: "frame_%04d.png", i)
+                try png.write(to: directory.appendingPathComponent(name), options: .atomic)
             }
-            if sceneIndex >= 4 {
-                let sparkPhase = (Double(i - 135) / 24.0).truncatingRemainder(dividingBy: 1.0)
-                scenes[sceneIndex].pinnedPhase = sparkPhase
-            }
-            let t = Float(i) / 30.0
-            let glitch: Float
-            if i >= 6 && i < 24 {
-                glitch = CRTMath.launchGlitch(progress: Double(i - 6) / 18.0)
-            } else if sceneIndex >= 6 && (i % 19 < 4) {
-                glitch = 0.24
-            } else if sceneIndex == 8 && (i % 11 < 3) {
-                glitch = 0.34
-            } else {
-                glitch = 0
-            }
-            let screenEffect = CRTScreenEffect.screen(glitch: glitch, time: t, options: .init())
-            let cg = try renderPanel(scenes[sceneIndex], phase: phase, effect: screenEffect)
-            guard let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
-                throw CocoaError(.fileWriteUnknown)
-            }
-            let name = String(format: "frame_%04d.png", i)
-            try png.write(to: directory.appendingPathComponent(name), options: .atomic)
         }
     }
 

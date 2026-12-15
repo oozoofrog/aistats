@@ -729,9 +729,15 @@ MainActor.assumeIsolated {
             exit(1)
         }
     }
-    if arguments.count == 3, arguments[1] == "--render-demo" {
+    if arguments.dropFirst().first == "--render-demo" {
+        let language = arguments.count == 5 && arguments[3] == "--locale"
+            ? (L10n.Language(rawValue: arguments[4]) ?? .en) : .en
+        guard arguments.count == 3 || (arguments.count == 5 && arguments[3] == "--locale") else {
+            FileHandle.standardError.write(Data("Usage: --render-demo DIRECTORY [--locale en|ko]\n".utf8))
+            exit(2)
+        }
         do {
-            try PanelFixtures.renderDemoFrames(to: URL(fileURLWithPath: arguments[2], isDirectory: true))
+            try PanelFixtures.renderDemoFrames(to: URL(fileURLWithPath: arguments[2], isDirectory: true), language: language)
             exit(0)
         } catch {
             FileHandle.standardError.write(Data("\(error)\n".utf8))
