@@ -278,7 +278,7 @@ extension SwiftalMainPanelView {
                 HStack(spacing: 4) {
                     for style in OverlayStyle.allCases {
                         // Minimal uses the existing strip layout and its persisted raw value.
-                        let title = style == .strip ? (state.language == .ko ? "미니멀" : "Minimal") : style.label
+                        let title = style == .strip ? L10n.text("style.minimal") : style.label
                         control("cydeck.overlayStyle." + style.rawValue, title, half,
                                 label: L10n.text("settings.style") + ", " + title,
                                 checked: style == overlay.style, choice: true) {
@@ -289,9 +289,13 @@ extension SwiftalMainPanelView {
                     }
                 }
                 surfaceLockRow(overlay)
-                // English corner names need more than a quarter of a narrow panel.
-                let columns = state.language == .en ? 2 : 4
+                // Four columns only when every corner label fits a quarter of this panel at full size
+                // (short CJK labels); longer European labels take two columns.
                 let corners = OverlayCorner.allCases
+                let quarter = (width + 4) / 4 - 4 - 6
+                let columns = corners.allSatisfy {
+                    CoreTextMeasurer.shared.measure($0.label, font: FontSpec(size: 11, weight: .semibold)).width <= quarter
+                } ? 4 : 2
                 stride(from: 0, to: corners.count, by: columns).map { start in
                     HStack(spacing: 4) {
                         corners.dropFirst(start).prefix(columns).map { corner in

@@ -227,6 +227,7 @@
 "settings.soundOff" = ", 사운드 꺼짐";
 "settings.soundOn" = ", 사운드 켜짐";
 "settings.style" = "오버레이 형태";
+"style.minimal" = "미니멀";
 "status.activity" = "에이전트가 조회 중";
 "status.agents" = "에이전트 %@개 연결됨";
 "status.disk" = "DISK 여유 %@%@";
