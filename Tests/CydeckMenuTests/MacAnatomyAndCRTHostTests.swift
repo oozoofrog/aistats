@@ -363,8 +363,11 @@ extension MacAnatomyAndCRTHostTests {
             }
             host.stopCRTTransition()
             let fixed = scene.accessibilityNodes.filter { $0.identifier == "panel.header" || $0.identifier == "panel.quit" }
-            #expect(fixed.count == 2 && fixed.allSatisfy { $0.scrollGroup == 0 })
-            #expect(scene.accessibilityNodes.contains { $0.identifier == "cydeck.menuBarToggle" && $0.scrollGroup == 1 })
+            // The panel lives in the `panel.spatial` viewport space; "fixed" means outside every scroll region.
+            let scrollGroups = Set(scene.effectiveScrollRegions.map(\.groupId))
+            func scrolls(_ node: AccessibilityNode) -> Bool { scene.spaceChain(node.scrollGroup).contains { scrollGroups.contains($0) } }
+            #expect(fixed.count == 2 && fixed.allSatisfy { !scrolls($0) })
+            #expect(scene.accessibilityNodes.contains { $0.identifier == "cydeck.menuBarToggle" && scrolls($0) })
             #expect(host.scrollOverflow > 240)
             let scroll = ScrollTransition(from: 0, to: 140, timeline: GPUTimeline(startTime: 0, duration: 1))
             host.playScrollTransition(scroll)

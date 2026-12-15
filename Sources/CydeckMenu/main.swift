@@ -208,7 +208,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
                                            theme: theme, corner: corner, hudRectInPanel: hudRect, targets: targets,
                                            fanRotors: rotors, selectedMetric: windowHost.selectedMetric,
                                            selectedImplant: windowHost.selectedImplant,
-                                           implantBlend: windowHost.currentImplantBlend, progress: 0)
+                                           implantBlend: windowHost.currentImplantBlend, progress: 0,
+                                           handoffBloomScale: Float(overlayHost.bloomScale))
         morph.animate(on: window, signal: windowHost.morphSignal, initialState: startState,
                       duration: 0.36, to: 1,
                       panelHost: { [weak self] in self?.windowHost.swiftalHostView }) { [weak self, weak window] in
@@ -301,7 +302,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
                                                fanRotors: windowHost.currentFanRotors,
                                                selectedMetric: windowHost.selectedMetric,
                                                selectedImplant: windowHost.selectedImplant,
-                                               implantBlend: windowHost.currentImplantBlend, progress: 1)
+                                               implantBlend: windowHost.currentImplantBlend, progress: 1,
+                                               handoffBloomScale: Float(overlayHost.bloomScale))
             windowHost.setHideSharedElements(true)
             morph.animate(on: window, signal: windowHost.morphSignal, initialState: startState,
                           duration: 0.28, to: 0,

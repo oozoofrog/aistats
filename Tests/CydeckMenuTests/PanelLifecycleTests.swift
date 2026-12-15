@@ -436,6 +436,8 @@ struct PanelLifecycleTests {
                     screenEffect: screen.crtEffectEnabled ? .cyberpunkCRT() : .off)
                 let live = host.resourceSnapshot()
                 try #require(live.geometryBufferBytes > 0 && live.glyphBufferBytes > 0)
+                // 2.5D panel: depth is memoryless and there are zero `Mesh3D`s, so neither allocates system memory.
+                #expect(scene.meshes3D.isEmpty && live.depthTextureBytes == 0)
                 #expect((live.intermediateTextureBytes > 0) == screen.crtEffectEnabled)
                 peak = max(peak, live.geometryBufferBytes + live.glyphBufferBytes + live.streamBufferBytes
                     + live.intermediateTextureBytes + live.atlasBytes)
@@ -444,7 +446,10 @@ struct PanelLifecycleTests {
             }
             try await waitUntil { retired == nil && context.resourceSnapshot() == baseline }
         }
-        print("100 panel cycles, peak recreatable bytes \(peak), each close returned to \(baseline)")
+        let settled = context.resourceSnapshot()
+        #expect(settled.depthTextureBytes == 0 && settled.meshBufferBytes == 0 && settled.atlasBytes == 0)
+        print("100 panel cycles, peak recreatable bytes \(peak), each close returned to \(baseline); depth "
+              + "\(settled.depthTextureBytes) B, mesh \(settled.meshBufferBytes) B, atlas \(settled.atlasBytes) B")
     }
 
     @Test func standaloneMainPanelWindowIsBezellessDraggableAndClosable() async throws {

@@ -39,6 +39,8 @@ struct SwiftalPanelTransitions: Equatable, Sendable {
     var selectionPulse: Float = 1
     var previousMetric: MetricID?
     var previousImplant: ImplantSlotID?
+    /// Natural INTERNAL (`x`) and IMPLANTS (`y`) inspector heights while `implantBlend` moves (0 pt jump).
+    var inspectorHeights: SIMD2<Float>?
     /// 4. Shared `metric.inspector` border morph from `inspectorColor` and a `+6 pt → 0` content settle.
     var inspectorTransition: Float = 1
     var inspectorColor: ColorRGBA?
@@ -239,9 +241,59 @@ struct SwiftalMainPanelView: SwiftalView {
         L10n.withLocale(state.language.rawValue) { panel }
     }
 
-    private var panel: some SwiftalView {
-        VStack(spacing: Float(S.sectionGap)) {
+    private var panel: AnySwiftalView {
+        let size = Size2D(width: Float(state.size.width), height: Float(state.size.height))
+        // One perspective window over the whole panel: the grid recedes to `z = -36`, the focal UI stays on
+        // `z = 0` (pixel-locked under hover parallax), the Mac cutaway lives in the anatomy stage's own viewport.
+        // Type-erased layers keep the generic view type shallow enough for worker-thread stacks to demangle.
+        return AnySwiftalView(Viewport3D(id: PanelSpatial.viewportID, camera: PanelSpatial.panelCamera(size), depthBuffer: .automatic) {
+            ZStack(alignment: .topLeading) {
+                Canvas { frame, out in
+                    // During a HUD ↔ Panel morph the morph layer owns the one bezel (fill, rim, brackets).
+                    guard !state.hideSharedElements else { return }
+                    SwiftalBezelFrame.drawFill(&out, bezel(frame))
+                }
+                .frame(width: size.width, height: size.height)
+                Surface3D(id: PanelSpatial.gridLayer, transform: PanelSpatial.gridTransform(size)) {
+                    Canvas { frame, out in
+                        guard !state.hideSharedElements else { return }
+                        Self.drawGrid(&out, frame: frame, theme: state.theme, animated: state.animated,
+                                      pinnedPhase: state.pinnedPhase, rounded: state.hasRoundedFrame, alpha: 1)
+                    }
+                    .frame(width: size.width, height: size.height)
+                }
+                content
+                if state.hasRoundedFrame {
+                    // Above the header / footer bands (z-index 1), so the rim and its brackets stay whole.
+                    Canvas { frame, out in
+                        guard !state.hideSharedElements else { return }
+                        SwiftalBezelFrame.drawRim(&out, bezel(frame))
+                    }
+                    .frame(width: size.width, height: size.height)
+                    .zIndex(2)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+        }
+        .frame(width: size.width, height: size.height))
+    }
+
+    /// Resting bezel of this panel; square and rimless for the popover drop-down.
+    private func bezel(_ frame: Rect2D) -> SwiftalBezelFrame.Style {
+        var style = SwiftalBezelFrame.panel(rect: frame, strain: state.data.strain, theme: state.theme)
+        if !state.hasRoundedFrame { style.cornerRadius = 0 }
+        return style
+    }
+
+    private var content: AnySwiftalView {
+        let width = Float(state.size.width)
+        let gap = Float(S.sectionGap), inset = Float(S.panelInset)
+        return AnySwiftalView(VStack(spacing: 0) {
             header
+                .padding(EdgeInsets(top: inset, bottom: gap))
+                .frame(width: width)
+                .background { band }
+                .zIndex(1)
             Swiftal.ScrollView {
                 VStack(spacing: Float(S.sectionGap)) {
                     if !state.data.warnings.isEmpty || !state.transitions.exitingWarnings.isEmpty { warnings }
@@ -260,29 +312,62 @@ struct SwiftalMainPanelView: SwiftalView {
                 .padding(horizontal: Float(S.panelInset), vertical: Float(S.xs))
             }
             footer
+                .padding(EdgeInsets(top: gap, bottom: inset))
+                .frame(width: width)
+                .background { band }
+                .zIndex(1)
         }
-        .padding(vertical: Float(S.panelInset))
-        .frame(width: Float(state.size.width), height: Float(state.size.height))
-        .background {
-            Canvas { frame, out in
-                let rounded = state.hasRoundedFrame
-                let radius: Float = rounded ? 12 : 0
-                out.roundedRect(frame, fill: Ink.ground.rgba, cornerRadius: radius)
-                if state.theme.options.gutterEffects {
-                    out.effect(state.effect(.grid, period: Motion.grid, pitch: Float(S.gridTile), stroke: 1),
-                               in: frame, color: Ink.cyan.rgba.opacity(Float(FX.gridAlpha)), cornerRadius: radius)
-                    for x in [frame.x + 2, frame.maxX - 8] {
-                        out.effect(state.effect(.shimmer, period: Motion.shimmer, pitch: Float(FX.shimmerLength)),
-                                   in: Rect2D(x: x, y: frame.y, width: 6, height: frame.height),
-                                   color: Ink.cyan.rgba.opacity(Float(FX.shimmerAlpha)))
-                    }
-                }
-                if rounded {
-                    let rim = Ink.cyan.rgba.opacity(state.theme.options.increaseContrast ? 0.75 : 0.35)
-                    out.roundedRect(frame, fill: .clear, cornerRadius: radius,
-                                    border: rim, borderWidth: Float(state.theme.boundary))
-                }
+        .frame(width: width, height: Float(state.size.height)))
+    }
+
+    /// Opaque backdrop of the header / footer bands: the panel fill and the grid exactly as they lie under the
+    /// band, painted above the scroll content. Swiftal 0.8.0 does not intersect a `Surface3D` layer's clip with
+    /// its enclosing `ScrollView` viewport, so the `anatomy.core` / `process.content` planes can render past the
+    /// scroll edges; the bands cover that overdraw. (During a morph the morph backdrop owns the fill.)
+    private var band: some SwiftalView {
+        Canvas { frame, out in
+            guard !state.hideSharedElements else { return }
+            let panel = Rect2D(x: 0, y: 0, width: Float(state.size.width), height: Float(state.size.height))
+            var local = PrimitiveEmitter(bounds: panel)
+            SwiftalBezelFrame.drawFill(&local, bezel(panel))
+            Self.drawGrid(&local, frame: panel, theme: state.theme, animated: state.animated,
+                          pinnedPhase: state.pinnedPhase, rounded: state.hasRoundedFrame,
+                          alpha: PanelSpatial.gridBrightness)
+            out.emitTranslated(local, dx: 0, dy: 0, clip: frame)
+        }
+    }
+
+    /// Oscilloscope grid, gutter shimmer and registration crosshairs (drawn on the `z = -36` stratum, and flat
+    /// by the morph backdrop while it fades in). Outset so the edges stay covered under parallax.
+    static func drawGrid(_ out: inout PrimitiveEmitter, frame: Rect2D, theme: Theme, animated: Bool,
+                         pinnedPhase: Double?, rounded: Bool, alpha: Float) {
+        let options = theme.options
+        guard options.gutterEffects, alpha > 0.001 else { return }
+        func effect(_ kind: GPUProceduralEffect, period: Double, pitch: Float = 0, stroke: Float = 0) -> GPUEffectDescriptor {
+            GPUEffectDescriptor(kind: kind, parameters: SIMD4(pitch, stroke, 0, 0),
+                                speed: animated ? Float(1 / period) : 0, phase: Float(pinnedPhase ?? 0))
+        }
+        let pad: Float = 4
+        let outer = Rect2D(x: frame.x - pad, y: frame.y - pad, width: frame.width + 2 * pad, height: frame.height + 2 * pad)
+        out.effect(effect(.grid, period: Motion.grid, pitch: Float(S.gridTile), stroke: 1),
+                   in: outer, color: Ink.cyan.rgba.opacity(Float(FX.gridAlpha) * alpha),
+                   cornerRadius: rounded ? 12 + pad : 0)
+        for x in [frame.x + 2, frame.maxX - 8] {
+            out.effect(effect(.shimmer, period: Motion.shimmer, pitch: Float(FX.shimmerLength)),
+                       in: Rect2D(x: x, y: frame.y, width: 6, height: frame.height),
+                       color: Ink.cyan.rgba.opacity(Float(FX.shimmerAlpha) * alpha))
+        }
+        // Registration crosshairs on a coarse lattice (visible only in the gutters between cards).
+        let ink = Ink.cyan.rgba.opacity(0.16 * alpha)
+        var y = frame.y + 60
+        while y < frame.maxY - 20 {
+            var x = frame.x + 70
+            while x < frame.maxX - 20 {
+                out.line(from: Point2D(x: x - 4, y: y), to: Point2D(x: x + 4, y: y), color: ink, width: 0.75, glow: 0)
+                out.line(from: Point2D(x: x, y: y - 4), to: Point2D(x: x, y: y + 4), color: ink, width: 0.75, glow: 0)
+                x += 120
             }
+            y += 120
         }
     }
 

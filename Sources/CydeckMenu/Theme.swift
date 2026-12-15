@@ -234,7 +234,8 @@ struct Theme: Equatable {
 
         // Screen transitions. All coalesce into one short-lived interpolation task per panel.
         static let warningReveal = 0.22
-        static let implantBlend = 0.26
+        /// INTERNAL ↔ IMPLANTS target-core fold + aperture morph (quintic in-out; snaps under Reduce Motion).
+        static let implantBlend = 0.46
         static let selectionPulse = 0.18
         static let inspector = 0.20
         static let telemetry = 0.28
@@ -246,6 +247,8 @@ struct Theme: Equatable {
         static let hudFrame = 0.24
         static let tierScramble = 0.28
         static let transitionFPS = 60.0
+        /// Hover parallax glide back to a centered head on pointer exit.
+        static let parallaxReturn = 0.32
 
         // Direction 3 cyberpsychosis VFX.
         static let empShockwave = 0.6

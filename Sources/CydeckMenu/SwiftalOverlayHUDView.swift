@@ -81,17 +81,6 @@ struct SwiftalOverlayHUDView: SwiftalView {
     private var right: CGFloat { width - (xray ? 12 : 17) }
     private var badgeWidth: CGFloat { p.showsAgentBadge ? p.badgeWidth - (xray ? 10 : 0) : 0 }
     private var controls: CGFloat { state.unlocked ? (xray ? 58 : 66) : 0 }
-    private var rim: ColorRGBA {
-        if options.increaseContrast { return Ink.focus.rgba }
-        if state.unlocked { return Ink.yellow.rgba }
-        if !options.gutterEffects { return Ink.focus.rgba }
-        switch p.worstFault {
-        case .critical: return ColorRGBA(r: 1, g: 0.19, b: 0.32)
-        case .warning: return Ink.amber.rgba
-        case .none: return Ink.cyan.rgba.opacity(p.agentActive ? 1 : 0.35)
-        }
-    }
-
     var body: some SwiftalView {
         let telemetry = xray ? p.telemetry : ""
         let available = right - 90 - controls - badgeWidth
@@ -130,18 +119,8 @@ struct SwiftalOverlayHUDView: SwiftalView {
     }
 
     private func backdrop(_ out: inout PrimitiveEmitter) {
-        let radius = Float(p.style.cornerRadius)
-        let fill = options.gutterEffects ? p.tint.rgba.opacity(0.76) : Ink.ground.rgba
-        out.emit(RenderPrimitive(frame: out.bounds, kind: .roundedRect, fill: fill,
-                                 borderColor: rim, borderWidth: Float(state.theme.boundary),
-                                 cornerRadius: radius))
-        for dx: CGFloat in [-1, 1] {
-            for dy: CGFloat in [-1, 1] {
-                let x = dx > 0 ? 7.5 : width - 7.5
-                let y = dy > 0 ? 7.5 : height - 7.5
-                out.trace([CGPoint(x: x + dx * 5, y: y), CGPoint(x: x, y: y), CGPoint(x: x, y: y + dy * 5)], rim, 1)
-            }
-        }
+        SwiftalBezelFrame.draw(&out, SwiftalBezelFrame.hud(rect: out.bounds, presentation: p, theme: state.theme,
+                                                            unlocked: state.unlocked))
         // Blazing `.ember` (+ forked `.arc` when critical) along the top rim; static CPU arcs when pinned or reduced.
         if (!xray || p.strain.faults.isEmpty), let phase = state.sparkPhaseOverride ?? p.sparkPhase {
             SwiftalMacSchematic.sparks(&out, CGRect(x: 0, y: 0, width: 52, height: 3), max(.warning, p.worstFault), phase, 7,

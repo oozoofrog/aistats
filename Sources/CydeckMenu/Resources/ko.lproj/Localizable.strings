@@ -50,6 +50,8 @@
 "alerts.step" = "←/→ %@ %@씩, Shift는 10배";
 "alerts.threshold" = "알림 기준 · %@";
 "alerts.toggle" = "도달 시 알림";
+"anatomy.coreReturn" = "코어 · 클릭하면 복귀";
+"anatomy.coreReturnHelp" = "내부 텔레메트리 뷰로 돌아갑니다.";
 "anatomy.implants" = "임플란트 (%@)";
 "anatomy.internal" = "내부 구조";
 "anatomy.modeHelp" = "내부 텔레메트리와 연결된 외장 임플란트 뷰를 전환합니다.";

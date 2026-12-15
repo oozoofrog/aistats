@@ -17,28 +17,25 @@ struct SwiftalMacAnatomySection: SwiftalView {
         L10n.withLocale(state.language.rawValue) { content }
     }
 
-    private var content: some SwiftalView {
-        let stage = CydeckStageLayout.resolve(
-            stage: state.implantBlend >= 0.5 ? .panelImplants : .panelInternal,
-            width: CGFloat(width)
-        )
-        let center = CGFloat(stage.centerWidth)
-        return VStack(spacing: Float(S.rowGap)) {
+    private var content: AnySwiftalView {
+        AnySwiftalView(VStack(spacing: Float(S.rowGap)) {
             modeBar
             VStack(spacing: Float(S.sectionGap)) {
-                HStack(spacing: 0) {
-                    gauge.frame(width: stage.gaugeWidth, height: stage.stageHeight)
-                        .padding(EdgeInsets(trailing: Float(MacAnatomyLayout.gaugeGap)))
-                    column(MetricID.left, width: stage.slotColumnWidth)
-                    schematic(size: CGSize(width: center, height: CGFloat(stage.stageHeight)))
-                    column(MetricID.right, width: stage.slotColumnWidth)
-                }
-                if state.implantBlend >= 0.5 {
-                    implantInspector(state.selectedImplant)
-                } else if let metric = data.display(state.selectedMetric) {
-                    inspector(state.selectedMetric, metric)
-                }
+                stageView
+                inspectorSection
             }
+        })
+    }
+
+    @Swiftal.ViewBuilder fileprivate var inspectorSection: some SwiftalView {
+        let blend = state.implantBlend
+        if blend > 0, blend < 1, let heights = state.transitions.inspectorHeights,
+           let metric = data.display(state.selectedMetric) {
+            morphingInspector(metric, heights: heights)
+        } else if blend >= 0.5 {
+            implantInspector(state.selectedImplant)
+        } else if let metric = data.display(state.selectedMetric) {
+            inspector(state.selectedMetric, metric)
         }
     }
 
@@ -162,7 +159,8 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let wasActive = implantsActive ? transitions.previousImplant == implant.slot : transitions.previousMetric == id
         let fill = transitions.smoothedFractions[id]
         return Canvas { f, out in
-            guard !state.hideSharedElements else { return }
+            // Mid-morph the stage overlay draws the folding INTERNAL cards and expanding IMPLANTS cards.
+            guard !state.hideSharedElements, state.implantBlend <= 0 || state.implantBlend >= 1 else { return }
             SwiftalImplantCell.drawBlended(&out, frame: f, id: id, metric: metric, label: label,
                                            fault: fault, metricActive: metricActive,
                                            implant: implant, implantActive: implantActive,
@@ -189,8 +187,53 @@ struct SwiftalMacAnatomySection: SwiftalView {
         .accessibility(identifier: key, label: ax, help: help, isSelected: active)
     }
 
-    private func schematic(size: CGSize) -> some SwiftalView {
-        let layout = MacAnatomyLayout(data.screen.hardware.formFactor)
+    // MARK: 2.5D anatomy stage
+
+    private var layout: MacAnatomyLayout { MacAnatomyLayout(data.screen.hardware.formFactor) }
+
+    /// Gauge, slot columns and the Mac cutaway. The cutaway (and the INTERNAL cards while they fold into it)
+    /// lives on the `anatomy.core` plane of a nested viewport that rides the scroll view; traces, implant cards,
+    /// the aperture frame and every hit target stay on the focal plane.
+    private var stageView: AnySwiftalView {
+        let geo = AnatomyStageGeometry(layout: layout, width: width)
+        let stage = geo.stage
+        let phases = AnatomyChoreography(state.implantBlend)
+        let distance = PanelSpatial.distance(panelHeight: Float(state.size.height))
+        let size = geo.size
+        let scene = schematicScene(phases)
+        return AnySwiftalView(ZStack(alignment: .topLeading) {
+            Viewport3D(id: PanelSpatial.stageViewportID, camera: PanelSpatial.nestedCamera(size, distance: distance),
+                       depthBuffer: .automatic) {
+                Surface3D(id: PanelSpatial.coreLayer, transform: geo.coreTransform(phases, distance: distance)) {
+                    Canvas { frame, out in
+                        guard !state.hideSharedElements else { return }
+                        var local = PrimitiveEmitter(bounds: Rect2D(x: 0, y: 0, width: size.width, height: size.height))
+                        drawCore(&local, geo: geo, phases: phases, scene: scene)
+                        out.emitTranslated(local, dx: frame.x, dy: frame.y)
+                    }
+                    .frame(width: size.width, height: size.height)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            HStack(spacing: 0) {
+                gauge.frame(width: stage.gaugeWidth, height: stage.stageHeight)
+                    .padding(EdgeInsets(trailing: Float(MacAnatomyLayout.gaugeGap)))
+                column(MetricID.left, width: stage.slotColumnWidth)
+                centerTargets(geo, phases).frame(width: stage.centerWidth, height: stage.stageHeight)
+                column(MetricID.right, width: stage.slotColumnWidth)
+            }
+            Canvas { frame, out in
+                guard !state.hideSharedElements else { return }
+                var local = PrimitiveEmitter(bounds: Rect2D(x: 0, y: 0, width: size.width, height: size.height))
+                drawFocal(&local, geo: geo, phases: phases)
+                out.emitTranslated(local, dx: frame.x, dy: frame.y)
+            }
+            .frame(width: size.width, height: size.height)
+        }
+        .frame(width: size.width, height: size.height))
+    }
+
+    private func schematicScene(_ phases: AnatomyChoreography) -> SwiftalMacSchematic {
         let readings = state.readings
         let rotors = layout.fans.indices.map { index -> GPURotor in
             guard state.animated else { return GPURotor(phase: Float(state.pinnedPhase ?? 0)) }
@@ -200,44 +243,252 @@ struct SwiftalMacAnatomySection: SwiftalView {
             }
             return state.fanRotors[index].rebased(rate: rate)
         }
-        let scene = SwiftalMacSchematic(layout: layout, readings: readings, selection: state.selectedMetric,
-                                        options: options, phase: state.pinnedPhase ?? SparkGeometry.restingPhase,
-                                        fanRotors: rotors, proceduralSparks: state.animated,
-                                        implantBlend: state.implantBlend,
-                                        selectedImplant: state.implantBlend >= 0.5 ? state.selectedImplant : nil,
-                                        externalDevices: data.screen.externalDevices,
-                                        empEpoch: state.animated ? state.transitions.empEpoch : nil,
-                                        strainTier: data.strain.tier, strainScore: data.strain.score,
-                                        selectionPulse: state.animated ? state.transitions.selectionPulse : 1)
-        let rawPort = layout.portBarRect.applying(layout.transform(in: size))
+        return SwiftalMacSchematic(layout: layout, readings: readings, selection: state.selectedMetric,
+                                   options: options, phase: state.pinnedPhase ?? SparkGeometry.restingPhase,
+                                   fanRotors: rotors, proceduralSparks: state.animated,
+                                   implantBlend: state.implantBlend,
+                                   selectedImplant: state.implantBlend >= 0.5 ? state.selectedImplant : nil,
+                                   externalDevices: data.screen.externalDevices,
+                                   empEpoch: state.animated ? state.transitions.empEpoch : nil,
+                                   strainTier: data.strain.tier, strainScore: data.strain.score,
+                                   selectionPulse: state.animated ? state.transitions.selectionPulse : 1,
+                                   spatial: phases)
+    }
+
+    /// Core plane (stage-local): the cutaway, then — mid-morph — the contracting internal traces, the cards
+    /// folding onto their own dies and the seat-lock outline.
+    private func drawCore(_ out: inout PrimitiveEmitter, geo: AnatomyStageGeometry, phases: AnatomyChoreography,
+                          scene: SwiftalMacSchematic) {
+        var cutaway = PrimitiveEmitter(bounds: Rect2D(x: 0, y: 0, width: geo.schematic.width, height: geo.schematic.height))
+        scene.draw(&cutaway, size: geo.schematicSize)
+        out.emitTranslated(cutaway, dx: geo.schematic.x, dy: geo.schematic.y)
+        guard phases.t > 0, phases.t < 0.52 else { return }
+        let readings = state.readings
+        let ease = AnatomyChoreography.ease(phases.fold)
+        if phases.t < AnatomyChoreography.foldEnd {
+            // Each orthogonal PCB trace contracts from the card end into its die pin.
+            for id in MetricID.left + MetricID.right {
+                guard let metric = readings.components[id] else { continue }
+                let ink = id.ink(metric, readings.faults[id] ?? .none).rgba
+                let points = layout.leader(id, in: geo.schematicSize).map {
+                    SIMD2(geo.schematic.x + Float($0.x), geo.schematic.y + Float($0.y))
+                }
+                let part = AnatomyStageGeometry.trimmed(points, from: ease, to: 1)
+                guard part.count > 1 else { continue }
+                Self.trace(&out, part, Ink.ground.rgba, 3)
+                Self.trace(&out, part, ink, id == state.selectedMetric ? 2 : 1)
+            }
+        }
+        for id in MetricID.left + MetricID.right {
+            guard let metric = data.display(id) else { continue }
+            foldCard(&out, id: id, metric: metric, rect: geo.foldRect(id, phases), geo: geo, phases: phases)
+        }
+        // Seat-lock: a restrained 1 pt accent outline around each die as its card seats.
+        guard phases.seatLock > 0, !options.reduceMotion else { return }
+        for id in MetricID.left + MetricID.right {
+            guard let metric = data.display(id) else { continue }
+            let die = geo.die(id)
+            let ink = id.ink(metric, data.slotFault(id)).rgba
+            if options.increaseContrast {
+                out.roundedRect(Self.outset(die, 2), fill: .clear, cornerRadius: 1, border: Ink.text.rgba, borderWidth: 2)
+            } else {
+                let pad = 1.5 + 2.5 * phases.seatLockProgress
+                out.roundedRect(Self.outset(die, pad), fill: .clear, cornerRadius: 1,
+                                border: ink.opacity(phases.seatLock), borderWidth: 1)
+            }
+        }
+    }
+
+    /// One INTERNAL card folding onto its die: surface, its content clipped to the shrinking interior
+    /// (faded out by `t = 0.22`), then the chamfer frame.
+    private func foldCard(_ out: inout PrimitiveEmitter, id: MetricID, metric: MetricDisplay, rect: Rect2D,
+                          geo: AnatomyStageGeometry, phases: AnatomyChoreography) {
+        let frameAlpha = phases.cardFrame
+        guard frameAlpha > 0.01, rect.width > 0.5, rect.height > 0.5 else { return }
+        let fault = data.slotFault(id)
+        let active = id == state.selectedMetric
+        let cut = min(Float(S.smallChamfer), 0.3 * min(rect.width, rect.height))
+        let fill = phases.cardFill * frameAlpha
+        if fill > 0.01 { out.chamferRect(rect, cut: cut, fill: Ink.surface.rgba.opacity(fill)) }
+        let content = phases.internalContent
+        if content > 0.01 {
+            var cell = PrimitiveEmitter(bounds: rect)
+            SwiftalMetricCell.drawExpanded(&cell, frame: geo.unproject(geo.slot(id), k: phases.coreScale), id: id,
+                                           metric: metric, label: data.label(id), fault: fault, active: active,
+                                           focused: false, theme: state.theme, options: options, detail: detail,
+                                           alpha: content, fill: state.transitions.smoothedFractions[id])
+            out.emitTranslated(cell, dx: 0, dy: 0, clip: Self.outset(rect, -1.5), dropChamfers: true)
+        }
+        let border = (active && options.increaseContrast ? Ink.focus.rgba : id.ink(metric, fault).rgba)
+        let strength: Float = active || fault != .none || options.increaseContrast ? 1 : 0.55
+        out.chamferRect(rect, cut: cut, fill: .clear, border: border.opacity(strength * frameAlpha),
+                        borderWidth: active ? 2 : Float(state.theme.boundary))
+    }
+
+    /// Focal plane (stage-local): outer rails, bus traces out of the recessed core's port LEDs, the IMPLANTS
+    /// cards expanding from the rails, and the aperture frame with its reticle.
+    private func drawFocal(_ out: inout PrimitiveEmitter, geo: AnatomyStageGeometry, phases: AnatomyChoreography) {
+        let t = phases.t
+        guard t > 0 else { return }
+        let k = phases.coreScale
+        let report = data.screen.externalDevices
+        if phases.rails > 0.01, t < 1 {
+            let rail = Ink.muted.rgba.opacity(0.55 * phases.rails)
+            for x in [geo.slot(.cpu).x + 0.5, geo.slot(.memory).maxX - 0.5] {
+                Self.trace(&out, [SIMD2(x, 0), SIMD2(x, geo.size.height)], rail, 1)
+            }
+        }
+        if phases.bus > 0.001 {
+            for slot in ImplantSlotID.left + ImplantSlotID.right {
+                let summary = report?.slot(slot) ?? .vacant(slot)
+                let ink = (summary.connected ? slot.ink : .track).rgba
+                let selected = t >= 0.5 && slot == state.selectedImplant
+                let route = Array(geo.busRoute(slot, k: k).reversed())
+                let part = AnatomyStageGeometry.trimmed(route, from: 0, to: phases.bus)
+                guard part.count > 1 else { continue }
+                let width: Float = selected ? 2 : 1.25
+                Self.trace(&out, part, Ink.ground.rgba, width + 2)
+                Self.trace(&out, part, ink, width, glow: selected && options.gutterEffects && phases.bus >= 1 ? 2 : 0)
+                let socket = route[0]
+                let r = geo.ledRadius * k + 1.6
+                out.circle(Rect2D(x: socket.x - r, y: socket.y - r, width: 2 * r, height: 2 * r),
+                           fill: ink.opacity(0.85 * min(1, phases.bus * 3)), ringWidth: 0.75)
+                if phases.bus >= 0.999, let end = route.last {
+                    out.circle(Rect2D(x: end.x - 2.5, y: end.y - 2.5, width: 5, height: 5), fill: Ink.ground.rgba)
+                    out.circle(Rect2D(x: end.x - 1.5, y: end.y - 1.5, width: 3, height: 3), fill: ink)
+                }
+            }
+        }
+        if t < 1, phases.implantExpand > 0.001 {
+            for id in MetricID.left + MetricID.right {
+                implantCard(&out, id: id, geo: geo, phases: phases)
+            }
+        }
+        if phases.aperture > 0.01 { aperture(&out, geo: geo, phases: phases) }
+    }
+
+    /// An IMPLANTS card growing inward from its column's outer rail; content fades in clipped to it.
+    private func implantCard(_ out: inout PrimitiveEmitter, id: MetricID, geo: AnatomyStageGeometry,
+                             phases: AnatomyChoreography) {
+        let slotRect = geo.slot(id)
+        let e = phases.implantExpand
+        let w = max(1.5, slotRect.width * e)
+        let rect = Rect2D(x: id.onLeft ? slotRect.x : slotRect.maxX - w, y: slotRect.y, width: w, height: slotRect.height)
+        let implant = implantSummary(for: id)
+        let active = implant.slot == state.selectedImplant
+        let baseInk = (implant.connected ? implant.slot.ink : .muted).rgba
+        let border = active && options.increaseContrast ? Ink.focus.rgba : baseInk
+        let strength: Float = active || options.increaseContrast ? 1 : implant.connected ? 0.62 : 0.35
+        let cut = min(Float(S.smallChamfer), 0.3 * min(rect.width, rect.height))
+        out.chamferRect(rect, cut: cut, fill: Ink.surface.rgba)
+        if phases.implantContent > 0.01 {
+            var cell = PrimitiveEmitter(bounds: slotRect)
+            SwiftalImplantCell.drawExpanded(&cell, frame: slotRect, summary: implant, active: active, focused: false,
+                                            theme: state.theme, options: options, detail: detail,
+                                            alpha: phases.implantContent)
+            out.emitTranslated(cell, dx: 0, dy: 0, clip: Self.outset(rect, -1.5), dropChamfers: true)
+        }
+        out.chamferRect(rect, cut: cut, fill: .clear, border: border.opacity(strength * min(1, 0.4 + e)),
+                        borderWidth: active ? 2 : Float(state.theme.boundary))
+    }
+
+    /// Razor 1 pt aperture brackets around the recessed core, side ticks, and the return reticle label.
+    private func aperture(_ out: inout PrimitiveEmitter, geo: AnatomyStageGeometry, phases: AnatomyChoreography) {
+        let a = phases.aperture
+        let r = geo.aperture(k: phases.coreScale)
+        let contrast = options.increaseContrast
+        let ink = (contrast ? Ink.focus : Ink.cyan).rgba.opacity((contrast ? 1 : 0.9) * a)
+        let lineWidth: Float = contrast ? 2 : 1
+        let arm: Float = 9
+        for (c, sx, sy) in [(SIMD2(r.x, r.y), Float(1), Float(1)), (SIMD2(r.maxX, r.y), -1, 1),
+                            (SIMD2(r.x, r.maxY), 1, -1), (SIMD2(r.maxX, r.maxY), -1, -1)] {
+            Self.trace(&out, [SIMD2(c.x + sx * arm, c.y), c, SIMD2(c.x, c.y + sy * arm)], ink, lineWidth)
+        }
+        let tick = detail.opacity(0.7 * a)
+        let mid = SIMD2(r.x + r.width / 2, r.y + r.height / 2)
+        for (p, d) in [(SIMD2(mid.x, r.y), SIMD2<Float>(0, 1)), (SIMD2(mid.x, r.maxY), SIMD2<Float>(0, -1)),
+                       (SIMD2(r.x, mid.y), SIMD2<Float>(1, 0)), (SIMD2(r.maxX, mid.y), SIMD2<Float>(-1, 0))] {
+            Self.trace(&out, [p, p + d * 3.5], tick, 0.75)
+        }
+        let box = Self.reticleBox(geo: geo, aperture: r)
+        let title = L10n.text("anatomy.coreReturn")
+        out.emit(TextRun(text: title, frame: box, font: Self.reticleFont(title, width: box.width),
+                         color: detail.opacity(a), alignment: .center, lineLimit: 1))
+        let y = box.maxY + 1.5
+        Self.trace(&out, [SIMD2(mid.x, y), SIMD2(mid.x, r.y - 1)], tick, 0.75)
+    }
+
+    /// Reticle label box above the aperture, clear of the bus lanes on both sides.
+    static func reticleBox(geo: AnatomyStageGeometry, aperture r: Rect2D) -> Rect2D {
+        let x = geo.schematic.x + 9
+        let w = max(20, geo.schematic.width - 18)
+        return Rect2D(x: x, y: max(0, r.y - 16), width: w, height: 11)
+    }
+
+    static func reticleFont(_ title: String, width: Float) -> FontSpec {
+        var font = FontSpec(family: "JetBrainsMono-Bold", size: 7, monospaced: true)
+        let measured = CoreTextMeasurer.shared.measure(title, font: font).width
+        if measured > width { font.size = max(5.5, font.size * width / measured) }
+        return font
+    }
+
+    /// Focal hit targets of the center column: dies and the port bar in INTERNAL, the recessed core aperture
+    /// (click to return) in IMPLANTS.
+    private func centerTargets(_ geo: AnatomyStageGeometry, _ phases: AnatomyChoreography) -> some SwiftalView {
+        let size = geo.schematicSize
+        let transform = layout.transform(in: size)
+        let rawPort = layout.portBarRect.applying(transform)
         let portBox = Rect2D(x: max(0, Float(rawPort.minX - 2)), y: max(0, Float(rawPort.minY)),
                              width: min(Float(size.width), Float(rawPort.width + 4)),
                              height: min(Float(size.height) - max(0, Float(rawPort.minY)), Float(rawPort.height + 4)))
-        let nextMode: AnatomyMode = state.anatomyMode == .internal ? .implants : .internal
+        let core = geo.aperture(k: phases.coreScale)
+        let coreBox = Rect2D(x: core.x - geo.schematic.x, y: core.y - geo.schematic.y, width: core.width, height: core.height)
         return ZStack(alignment: .topLeading) {
-            Canvas { frame, out in
-                guard !state.hideSharedElements else { return }
-                out.drawSchematic(scene, size: size, origin: frame.origin)
-            }.frame(width: Float(size.width), height: Float(size.height))
-            Canvas { _, _ in }
-                .frame(width: max(20, portBox.width), height: max(10, portBox.height))
-                .onTap { actions.onSelectAnatomyMode(nextMode) }.cursor(.pointingHand)
-                .padding(EdgeInsets(top: portBox.y, leading: portBox.x))
+            Canvas { _, _ in }.frame(width: Float(size.width), height: Float(size.height))
             if state.implantBlend < 0.5 {
+                Canvas { _, _ in }
+                    .frame(width: max(20, portBox.width), height: max(10, portBox.height))
+                    .onTap { actions.onSelectAnatomyMode(.implants) }.cursor(.pointingHand)
+                    .padding(EdgeInsets(top: portBox.y, leading: portBox.x))
                 for id in MetricID.allCases {
                     for unit in layout.components[id] ?? [] {
-                        let box = Rect2D(unit.applying(layout.transform(in: size)))
+                        let box = Rect2D(unit.applying(transform))
                         Canvas { _, _ in }
                             .frame(width: box.width, height: box.height)
                             .onTap { actions.onSelectMetric(id) }.cursor(.pointingHand)
                             .padding(EdgeInsets(top: box.y, leading: box.x))
                     }
                 }
+            } else {
+                Canvas { _, _ in }
+                    .frame(width: coreBox.width, height: coreBox.height)
+                    .onTap { actions.onSelectAnatomyMode(.internal) }
+                    .cursor(.pointingHand)
+                    .accessibility(identifier: "anatomy.core", label: L10n.text("anatomy.coreReturn"),
+                                   help: L10n.text("anatomy.coreReturnHelp"), role: .button)
+                    .padding(EdgeInsets(top: coreBox.y, leading: coreBox.x))
             }
-        }.frame(width: Float(size.width), height: Float(size.height))
+        }
     }
 
-    private func implantInspector(_ slotID: ImplantSlotID) -> some SwiftalView {
+    static func outset(_ r: Rect2D, _ d: Float) -> Rect2D {
+        Rect2D(x: r.x - d, y: r.y - d, width: max(0, r.width + 2 * d), height: max(0, r.height + 2 * d))
+    }
+
+    static func trace(_ out: inout PrimitiveEmitter, _ points: [SIMD2<Float>], _ color: ColorRGBA, _ width: Float,
+                      glow: Float = 0) {
+        for (a, b) in zip(points, points.dropFirst()) {
+            out.line(from: Point2D(x: a.x, y: a.y), to: Point2D(x: b.x, y: b.y), color: color, width: width, glow: glow)
+        }
+    }
+
+    private struct InspectorParts {
+        let body: AnySwiftalView
+        let ink: ColorRGBA
+        let label: String
+    }
+
+    private func implantInspectorParts(_ slotID: ImplantSlotID) -> InspectorParts {
         let report = data.screen.externalDevices
         let summary = report?.slot(slotID) ?? .vacant(slotID)
         let slotDevices = summary.devices
@@ -264,67 +515,116 @@ struct SwiftalMacAnatomySection: SwiftalView {
             lines.append(L10n.text("implant.devices") + ": " + names + more)
         }
         let ax = ([slotID.tag, slotID.localizedName, status, title] + lines).filter { !$0.isEmpty }.joined(separator: ", ")
-        return ChamferCard(cut: Float(S.cardChamfer), fill: Ink.surface.rgba, border: inspectorBorder(ink),
-                           borderWidth: Float(state.theme.boundary), glow: options.gutterEffects ? 2 : 0) {
-            VStack(alignment: .leading, spacing: Float(S.rowGap)) {
-                HStack(spacing: 6) {
-                    Text("◈ " + slotID.tag).font(FontSpec(family: "Orbitron-Bold", size: 11))
-                        .foregroundColor(ink)
-                    Text(slotID.localizedName).font(FontSpec(size: 12)).foregroundColor(Ink.text.rgba)
-                    Text(status, lineLimit: 1, truncationMode: .middle).font(.caption).foregroundColor(detail)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }.frame(width: inner)
-                Text(title, lineLimit: 1, truncationMode: .tail)
-                    .font(FontSpec(family: "JetBrainsMono-Bold", size: 17, monospaced: true))
-                    .foregroundColor(summary.connected ? ink : detail)
+        let body = VStack(alignment: .leading, spacing: Float(S.rowGap)) {
+            HStack(spacing: 6) {
+                Text("◈ " + slotID.tag).font(FontSpec(family: "Orbitron-Bold", size: 11))
+                    .foregroundColor(ink)
+                Text(slotID.localizedName).font(FontSpec(size: 12)).foregroundColor(Ink.text.rgba)
+                Text(status, lineLimit: 1, truncationMode: .middle).font(.caption).foregroundColor(detail)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }.frame(width: inner)
+            Text(title, lineLimit: 1, truncationMode: .tail)
+                .font(FontSpec(family: "JetBrainsMono-Bold", size: 17, monospaced: true))
+                .foregroundColor(summary.connected ? ink : detail)
+                .frame(width: inner, alignment: .leading)
+            for line in lines {
+                Text(line, lineLimit: 1, truncationMode: .tail)
+                    .font(FontSpec(size: 12, monospacedDigits: true)).foregroundColor(detail)
                     .frame(width: inner, alignment: .leading)
-                for line in lines {
-                    Text(line, lineLimit: 1, truncationMode: .tail)
-                        .font(FontSpec(size: 12, monospacedDigits: true)).foregroundColor(detail)
-                        .frame(width: inner, alignment: .leading)
-                }
-                Swiftal.HeatBar(fraction: Float(MotionMath.clamp(summary.connected ? summary.fillFraction : 0)),
-                                segments: S.slotCount, fill: ink, track: Ink.track.rgba)
-                    .frame(width: inner, height: Float(S.slotHeight))
             }
-            .padding(inspectorInsets)
-            .opacity(inspectorContentAlpha)
-        }.accessibility(identifier: "metric.inspector", label: ax, role: .group)
+            Swiftal.HeatBar(fraction: Float(MotionMath.clamp(summary.connected ? summary.fillFraction : 0)),
+                            segments: S.slotCount, fill: ink, track: Ink.track.rgba)
+                .frame(width: inner, height: Float(S.slotHeight))
+        }
+        return InspectorParts(body: AnySwiftalView(body), ink: ink, label: ax)
     }
 
-    private func inspector(_ id: MetricID, _ metric: MetricDisplay) -> some SwiftalView {
+    private func metricInspectorParts(_ id: MetricID, _ metric: MetricDisplay) -> InspectorParts {
         let label = data.label(id)
         let context = data.hardwareContext(id)
         let lines = (metric.detail == context || metric.detail.isEmpty ? [] : [metric.detail]) + data.inspectorLines(id)
         let ax = ([label.tag, label.name, context, metric.reading] + lines).filter { !$0.isEmpty }.joined(separator: ", ")
         let fill = state.transitions.smoothedFractions[id]
-        return ChamferCard(cut: Float(S.cardChamfer), fill: Ink.surface.rgba, border: inspectorBorder(Ink.cyan.rgba),
-                           borderWidth: Float(state.theme.boundary), glow: options.gutterEffects ? 2 : 0) {
-            VStack(alignment: .leading, spacing: Float(S.rowGap)) {
-                HStack(spacing: 6) {
-                    Text(label.tag == "BAT" ? "BATTERY" : label.tag).font(FontSpec(family: "Orbitron-Bold", size: 11))
-                        .foregroundColor(Ink.cyan.rgba)
-                    Text(label.name).font(FontSpec(size: 12)).foregroundColor(Ink.text.rgba)
-                    Text(context, lineLimit: 1, truncationMode: .middle).font(.caption).foregroundColor(detail)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }.frame(width: inner)
-                Text(metric.reading).font(.readout).foregroundColor(id.ink(metric, data.slotFault(id)).rgba)
+        let body = VStack(alignment: .leading, spacing: Float(S.rowGap)) {
+            HStack(spacing: 6) {
+                Text(label.tag == "BAT" ? "BATTERY" : label.tag).font(FontSpec(family: "Orbitron-Bold", size: 11))
+                    .foregroundColor(Ink.cyan.rgba)
+                Text(label.name).font(FontSpec(size: 12)).foregroundColor(Ink.text.rgba)
+                Text(context, lineLimit: 1, truncationMode: .middle).font(.caption).foregroundColor(detail)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }.frame(width: inner)
+            Text(metric.reading).font(.readout).foregroundColor(id.ink(metric, data.slotFault(id)).rgba)
+                .frame(width: inner, alignment: .leading)
+            for line in lines {
+                Text(line).font(FontSpec(size: 12, monospacedDigits: true)).foregroundColor(detail)
                     .frame(width: inner, alignment: .leading)
-                for line in lines {
-                    Text(line).font(FontSpec(size: 12, monospacedDigits: true)).foregroundColor(detail)
-                        .frame(width: inner, alignment: .leading)
-                }
-                if let fraction = metric.fraction {
-                    Swiftal.HeatBar(fraction: SwiftalSharedComponents.clamp01(fill ?? Float(MotionMath.clamp(fraction))),
-                                    segments: S.slotCount,
-                                    fill: (metric.warning ? Ink.amber : Ink.cyan).rgba, track: Ink.track.rgba)
-                        .frame(width: inner, height: Float(S.slotHeight))
-                }
-                if id == .cpu || id == .gpu { chart(id) }
             }
-            .padding(inspectorInsets)
-            .opacity(inspectorContentAlpha)
-        }.accessibility(identifier: "metric.inspector", label: ax, role: .group)
+            if let fraction = metric.fraction {
+                Swiftal.HeatBar(fraction: SwiftalSharedComponents.clamp01(fill ?? Float(MotionMath.clamp(fraction))),
+                                segments: S.slotCount,
+                                fill: (metric.warning ? Ink.amber : Ink.cyan).rgba, track: Ink.track.rgba)
+                    .frame(width: inner, height: Float(S.slotHeight))
+            }
+            if id == .cpu || id == .gpu { chart(id) }
+        }
+        return InspectorParts(body: AnySwiftalView(body), ink: Ink.cyan.rgba, label: ax)
+    }
+
+    private func implantInspector(_ slotID: ImplantSlotID) -> some SwiftalView {
+        let parts = implantInspectorParts(slotID)
+        return ChamferCard(cut: Float(S.cardChamfer), fill: Ink.surface.rgba, border: inspectorBorder(parts.ink),
+                           borderWidth: Float(state.theme.boundary), glow: options.gutterEffects ? 2 : 0) {
+            parts.body
+                .padding(inspectorInsets)
+                .opacity(inspectorContentAlpha)
+        }.accessibility(identifier: "metric.inspector", label: parts.label, role: .group)
+    }
+
+    private func inspector(_ id: MetricID, _ metric: MetricDisplay) -> some SwiftalView {
+        let parts = metricInspectorParts(id, metric)
+        return ChamferCard(cut: Float(S.cardChamfer), fill: Ink.surface.rgba, border: inspectorBorder(parts.ink),
+                           borderWidth: Float(state.theme.boundary), glow: options.gutterEffects ? 2 : 0) {
+            parts.body
+                .padding(inspectorInsets)
+                .opacity(inspectorContentAlpha)
+        }.accessibility(identifier: "metric.inspector", label: parts.label, role: .group)
+    }
+
+    /// Mid-morph inspector: one card whose height glides between the two measured natural heights (no jump)
+    /// while the INTERNAL and IMPLANTS texts crossfade in disjoint windows (never both visible).
+    private func morphingInspector(_ metric: MetricDisplay, heights: SIMD2<Float>) -> some SwiftalView {
+        let phases = AnatomyChoreography(state.implantBlend)
+        let internalParts = metricInspectorParts(state.selectedMetric, metric)
+        let implantParts = implantInspectorParts(state.selectedImplant)
+        let height = SwiftalSharedComponents.lerp(heights.x, heights.y, phases.inspectorHeight)
+        let border = SwiftalSharedComponents.lerpColor(internalParts.ink, implantParts.ink, phases.inspectorBorder)
+        let inset = Float(S.cardInset)
+        let internalAlpha = phases.inspectorInternal, implantAlpha = phases.inspectorImplant
+        return ChamferCard(cut: Float(S.cardChamfer), fill: Ink.surface.rgba, border: border,
+                           borderWidth: Float(state.theme.boundary), glow: options.gutterEffects ? 2 : 0) {
+            ZStack(alignment: .topLeading) {
+                if internalAlpha > 0.01 { internalParts.body.padding(inset).opacity(internalAlpha) }
+                if implantAlpha > 0.01 { implantParts.body.padding(inset).opacity(implantAlpha) }
+            }
+            .frame(width: width, height: max(0, height), alignment: .topLeading)
+            .clipped()
+        }.accessibility(identifier: "metric.inspector",
+                        label: phases.t < 0.5 ? internalParts.label : implantParts.label, role: .group)
+    }
+
+    /// Natural heights of the INTERNAL (`x`) and IMPLANTS (`y`) inspector cards for this state, measured with a
+    /// throwaway engine once per mode switch.
+    static func inspectorHeights(state: SwiftalPanelState, streams: SwiftalPanelChartStreams) -> SIMD2<Float>? {
+        var probe = state
+        probe.transitions = .settled
+        func height(_ blend: Float) -> Float? {
+            probe.implantBlend = blend
+            let view = InspectorProbe(section: SwiftalMacAnatomySection(state: probe, actions: .init(), streams: streams))
+            let scene = SwiftalEngine(root: view, viewport: Size2D(width: probe.contentWidth, height: 2000)).buildSceneSync()
+            return scene.accessibilityNodes.first { $0.identifier == "metric.inspector" }?.frame.height
+        }
+        guard let a = height(0), let b = height(1) else { return nil }
+        return SIMD2(a, b)
     }
 
     // MARK: Shared inspector morph (border color lerp + content fade and +6 pt settle)
@@ -375,6 +675,17 @@ struct SwiftalMacAnatomySection: SwiftalView {
     }
 }
 
+/// Lays out only the inspector card (natural-height measurement).
+private struct InspectorProbe: SwiftalView {
+    let section: SwiftalMacAnatomySection
+
+    var body: some SwiftalView {
+        L10n.withLocale(section.state.language.rawValue) {
+            VStack(spacing: 0) { section.inspectorSection }
+        }
+    }
+}
+
 extension PrimitiveEmitter {
     mutating func fitted(_ text: String, _ box: Rect2D, _ font: FontSpec, _ ink: ColorRGBA,
                          alignment: TextAlignment = .leading) {
@@ -384,36 +695,47 @@ extension PrimitiveEmitter {
         emit(TextRun(text: text, frame: box, font: face, color: ink, alignment: alignment, lineLimit: 1))
     }
 
-    // The shared cutaway draws in local coordinates. Swiftal's canvas, line
-    // endpoints and rotation pivots all use viewport coordinates.
-    fileprivate mutating func drawSchematic(_ scene: SwiftalMacSchematic, size: CGSize, origin: Point2D) {
-        var local = PrimitiveEmitter(bounds: Rect2D(CGRect(origin: .zero, size: size)))
-        scene.draw(&local, size: size)
+    /// Re-emits a locally drawn canvas translated by `(dx, dy)`. Swiftal's canvas, line endpoints and rotation
+    /// pivots all use viewport coordinates. `clip` (local) clips every primitive and text run; `dropChamfers`
+    /// removes chamfer frames so only a card's content is kept.
+    mutating func emitTranslated(_ local: PrimitiveEmitter, dx: Float, dy: Float, clip: Rect2D? = nil,
+                                 dropChamfers: Bool = false) {
+        func clipped(_ rect: Rect2D) -> Rect2D {
+            guard let clip else { return rect }
+            return rect == .infinite ? clip : rect.intersected(with: clip)
+        }
         for var p in local.primitives {
-            p.frame.x += origin.x
-            p.frame.y += origin.y
+            if dropChamfers && p.kind == .chamferRect { continue }
+            p.clipRect = clipped(p.clipRect)
+            p.frame.x += dx
+            p.frame.y += dy
             if p.kind == .lineSegment {
-                p.param0 += origin.x
-                p.param1 += origin.y
-                p.param2 += origin.x
-                p.param3 += origin.y
+                p.param0 += dx
+                p.param1 += dy
+                p.param2 += dx
+                p.param3 += dy
             }
             if p.motion != .none {
-                p.motion.pivot.x += origin.x
-                p.motion.pivot.y += origin.y
+                p.motion.pivot.x += dx
+                p.motion.pivot.y += dy
             }
             // GPU effects (`.ember`, `.arc`, `.shockwave`, `.jitterOutline`, `.pulse`) translate with their frame.
             // Their parameters are frame-center relative (bolt endpoints, ember half extents, ring radius),
             // so they stay invariant under the origin shift.
             if p.clipRect != .infinite {
-                p.clipRect.x += origin.x
-                p.clipRect.y += origin.y
+                p.clipRect.x += dx
+                p.clipRect.y += dy
             }
             emit(p)
         }
         for var run in local.textRuns {
-            run.frame.x += origin.x
-            run.frame.y += origin.y
+            run.clipRect = clipped(run.clipRect)
+            run.frame.x += dx
+            run.frame.y += dy
+            if run.clipRect != .infinite {
+                run.clipRect.x += dx
+                run.clipRect.y += dy
+            }
             emit(run)
         }
     }

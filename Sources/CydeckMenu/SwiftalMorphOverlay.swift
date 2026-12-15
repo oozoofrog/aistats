@@ -198,13 +198,56 @@ struct SwiftalMorphState: Sendable {
     var implantBlend: Float = 0
     /// `0.0` = compact Overlay HUD layout, `1.0` = expanded Main Panel layout.
     var progress: Float = 0
+    /// Layer scale of the bloomed HUD at handoff (`OverlayHost.bloomScale`), so radius, border and brackets
+    /// continue from exactly what was on screen.
+    var handoffBloomScale: Float = 1
+
+    var panelBounds: Rect2D { Rect2D(x: 0, y: 0, width: targets.panelSize.width, height: targets.panelSize.height) }
+
+    /// The single bezel of the morph: the bloomed HUD bezel at `0`, the resting Main Panel bezel at `1`.
+    func bezel(at t: Float? = nil) -> SwiftalBezelFrame.Style {
+        let hudStyle = SwiftalBezelFrame.hud(rect: hudRectInPanel, presentation: hud, theme: theme,
+                                             bloomScale: handoffBloomScale)
+        let panelStyle = SwiftalBezelFrame.panel(rect: panelBounds, strain: panel.strain, theme: theme)
+        return SwiftalBezelFrame.interpolated(hudStyle, panelStyle, t ?? progress)
+    }
 
     func containerRect() -> (rect: Rect2D, cornerRadius: Float) {
-        let t = SwiftalSharedComponents.clamp01(progress)
-        let panelBounds = Rect2D(x: 0, y: 0, width: targets.panelSize.width, height: targets.panelSize.height)
-        let rect = SwiftalSharedComponents.lerpRect(hudRectInPanel, panelBounds, t)
-        let radius = SwiftalSharedComponents.lerp(Float(hud.style.cornerRadius), Float(MainPanelWindow.cornerRadius), t)
-        return (rect, radius)
+        let style = bezel()
+        return (style.rect, style.cornerRadius)
+    }
+
+    /// Opacity of the veil (the bezel fill drawn again above the panel's non-shared content) and of the backdrop
+    /// under the panel. Together they composite to exactly the interpolated bezel fill.
+    func fillLayers(at t: Float? = nil) -> (backdrop: Float, veil: Float) {
+        let t = SwiftalSharedComponents.clamp01(t ?? progress)
+        let a = bezel(at: t).fill.a
+        let veil = a * (1 - SwiftalSharedComponents.smoothstep(0.45, 0.88, t))
+        guard a < 0.999, veil < 0.999 else { return (1, veil) }
+        return (max(0, 1 - (1 - a) / (1 - veil)), veil)
+    }
+}
+
+/// Bezel fill and the panel's background grid under the masked Main Panel during a morph. Always present in
+/// the host's `ZStack` (empty when idle) so the panel keeps its structural identity.
+struct SwiftalMorphBackdrop: SwiftalView {
+    let state: SwiftalMorphState?
+
+    var body: some SwiftalView {
+        Canvas { frame, out in
+            guard let state else { return }
+            let style = state.bezel()
+            let layers = state.fillLayers()
+            if layers.backdrop > 0.001 {
+                var fill = style
+                fill.fill = style.fill.opacity(layers.backdrop / max(1e-3, style.fill.a))
+                SwiftalBezelFrame.drawFill(&out, fill)
+            }
+            let gridAlpha = SwiftalSharedComponents.smoothstep(0.45, 0.95, state.progress)
+            guard gridAlpha > 0.01 else { return }
+            SwiftalMainPanelView.drawGrid(&out, frame: state.panelBounds, theme: state.theme, animated: !state.theme.options.reduceMotion,
+                                          pinnedPhase: nil, rounded: true, alpha: gridAlpha)
+        }
     }
 }
 
@@ -220,34 +263,24 @@ struct SwiftalMorphView: SwiftalView {
             draw(&out)
         }
         .frame(width: state.targets.panelSize.width, height: state.targets.panelSize.height)
+        .zIndex(10)
     }
 
     private func draw(_ out: inout PrimitiveEmitter) {
         let t = SwiftalSharedComponents.clamp01(state.progress)
         let hudGeo = HUDElementGeometry.compute(presentation: state.hud, hudRect: state.hudRectInPanel)
-        let (container, radius) = state.containerRect()
         let options = state.theme.options
         let detail = (options.increaseContrast ? Ink.text : Ink.muted).rgba
 
-        // 1. Container shell: bridges the HUD fill while the masked Main Panel fades in behind,
-        // and keeps a crisp continuous outer border throughout the entire transition.
-        let hudFillAlpha = 1 - SwiftalSharedComponents.smoothstep(0.10, 0.50, t)
-        let hudFill = (options.gutterEffects ? state.hud.tint.rgba.opacity(0.96) : Ink.ground.rgba).opacity(hudFillAlpha)
-        let rim = Ink.cyan.rgba.opacity(options.increaseContrast ? 0.75 : SwiftalSharedComponents.lerp(0.75, 0.35, t))
-        out.roundedRect(container, fill: hudFill, cornerRadius: radius,
-                        border: rim, borderWidth: Float(state.theme.boundary))
-
-        let tickAlpha = 1 - SwiftalSharedComponents.smoothstep(0, 0.32, t)
-        if tickAlpha > 0.01 {
-            let tickColor = rim.opacity(tickAlpha)
-            for dx: CGFloat in [-1, 1] {
-                for dy: CGFloat in [-1, 1] {
-                    let x = dx > 0 ? CGFloat(container.x) + 7.5 : CGFloat(container.maxX) - 7.5
-                    let y = dy > 0 ? CGFloat(container.y) + 7.5 : CGFloat(container.maxY) - 7.5
-                    out.trace([CGPoint(x: x + dx * 5, y: y), CGPoint(x: x, y: y), CGPoint(x: x, y: y + dy * 5)], tickColor, 1)
-                }
-            }
+        // 1. The single bezel: veil over the panel's non-shared content, rim and corner L-brackets.
+        let style = state.bezel()
+        let veil = state.fillLayers().veil
+        if veil > 0.001 {
+            var cover = style
+            cover.fill = style.fill.opacity(veil / max(1e-3, style.fill.a))
+            SwiftalBezelFrame.drawFill(&out, cover)
         }
+        SwiftalBezelFrame.drawRim(&out, style)
 
         // 2. Shared Component #1: Mac X-Ray schematic + continuously spinning GPU fans.
         drawSchematic(&out, hudGeo: hudGeo, t: t)

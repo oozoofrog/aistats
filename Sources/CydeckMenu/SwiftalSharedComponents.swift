@@ -516,3 +516,100 @@ struct CydeckStageLayout: Equatable, Sendable {
         )
     }
 }
+
+/// The one bezel shared by the Overlay HUD, the Main Panel and the HUD ↔ Panel morph: fill, rim, corner
+/// radius and four interior corner L-brackets. The morph interpolates `hud(...)` (`t = 0`) into `panel(...)`
+/// (`t = 1`), so both handoffs land on exactly the resting bezel of the surface they hand off to.
+enum SwiftalBezelFrame {
+    struct Style: Equatable, Sendable {
+        var rect: Rect2D
+        var cornerRadius: Float
+        var fill: ColorRGBA
+        var rim: ColorRGBA
+        var borderWidth: Float
+        var bracketInset: Float
+        var bracketArm: Float
+        var bracketWidth: Float
+    }
+
+    static let hudBracket = (inset: Float(7.5), arm: Float(5))
+    static let panelBracket = (inset: Float(9), arm: Float(7))
+    static let criticalRim = ColorRGBA(r: 1, g: 0.19, b: 0.32)
+
+    /// Fault / strain-reactive rim shared by both surfaces.
+    static func rimColor(worstFault: ComponentFault, unlocked: Bool = false, agentActive: Bool = false,
+                         options: DisplayOptions) -> ColorRGBA {
+        if options.increaseContrast { return Ink.focus.rgba }
+        if unlocked { return Ink.yellow.rgba }
+        if !options.gutterEffects { return Ink.focus.rgba }
+        switch worstFault {
+        case .critical: return criticalRim
+        case .warning: return Ink.amber.rgba
+        case .none: return Ink.cyan.rgba.opacity(agentActive ? 1 : 0.35)
+        }
+    }
+
+    /// Resting HUD bezel. `bloomScale` reproduces the hover bloom's layer scale for the morph handoff.
+    static func hud(rect: Rect2D, presentation p: OverlayPresentation, theme: Theme, unlocked: Bool = false,
+                    bloomScale: Float = 1) -> Style {
+        let options = theme.options
+        let s = max(1, bloomScale)
+        return Style(rect: rect, cornerRadius: Float(p.style.cornerRadius) * s,
+                     fill: options.gutterEffects ? p.tint.rgba.opacity(0.76) : Ink.ground.rgba,
+                     rim: rimColor(worstFault: p.worstFault, unlocked: unlocked, agentActive: p.agentActive,
+                                   options: options),
+                     borderWidth: Float(theme.boundary) * s, bracketInset: hudBracket.inset * s,
+                     bracketArm: hudBracket.arm * s, bracketWidth: s)
+    }
+
+    /// Resting Main Panel bezel (rounded standalone / bezelless surfaces).
+    static func panel(rect: Rect2D, strain: SystemStrain, theme: Theme) -> Style {
+        Style(rect: rect, cornerRadius: Float(MainPanelWindow.cornerRadius), fill: Ink.ground.rgba,
+              rim: rimColor(worstFault: strain.faults.values.max() ?? .none, options: theme.options),
+              borderWidth: Float(theme.boundary), bracketInset: panelBracket.inset, bracketArm: panelBracket.arm,
+              bracketWidth: 1)
+    }
+
+    static func interpolated(_ a: Style, _ b: Style, _ t: Float) -> Style {
+        let t = SwiftalSharedComponents.clamp01(t)
+        let l = SwiftalSharedComponents.lerp
+        return Style(rect: SwiftalSharedComponents.lerpRect(a.rect, b.rect, t),
+                     cornerRadius: l(a.cornerRadius, b.cornerRadius, t),
+                     fill: SwiftalSharedComponents.lerpColor(a.fill, b.fill, t),
+                     rim: SwiftalSharedComponents.lerpColor(a.rim, b.rim, t),
+                     borderWidth: l(a.borderWidth, b.borderWidth, t), bracketInset: l(a.bracketInset, b.bracketInset, t),
+                     bracketArm: l(a.bracketArm, b.bracketArm, t), bracketWidth: l(a.bracketWidth, b.bracketWidth, t))
+    }
+
+    static func drawFill(_ out: inout PrimitiveEmitter, _ style: Style) {
+        out.emit(RenderPrimitive(frame: style.rect, kind: .roundedRect, fill: style.fill,
+                                 cornerRadius: style.cornerRadius))
+    }
+
+    /// Rim and the four interior corner L-brackets.
+    static func drawRim(_ out: inout PrimitiveEmitter, _ style: Style) {
+        let r = style.rect
+        out.emit(RenderPrimitive(frame: r, kind: .roundedRect, fill: .clear, borderColor: style.rim,
+                                 borderWidth: style.borderWidth, cornerRadius: style.cornerRadius))
+        drawBrackets(&out, style)
+    }
+
+    static func drawBrackets(_ out: inout PrimitiveEmitter, _ style: Style) {
+        let r = style.rect, i = style.bracketInset, arm = style.bracketArm
+        for dx: Float in [-1, 1] {
+            for dy: Float in [-1, 1] {
+                let x = dx > 0 ? r.x + i : r.maxX - i
+                let y = dy > 0 ? r.y + i : r.maxY - i
+                out.trace([CGPoint(x: CGFloat(x + dx * arm), y: CGFloat(y)), CGPoint(x: CGFloat(x), y: CGFloat(y)),
+                           CGPoint(x: CGFloat(x), y: CGFloat(y + dy * arm))], style.rim, style.bracketWidth)
+            }
+        }
+    }
+
+    /// Fill, rim and brackets in one call (the HUD's single-primitive backdrop: fill and rim together).
+    static func draw(_ out: inout PrimitiveEmitter, _ style: Style) {
+        out.emit(RenderPrimitive(frame: style.rect, kind: .roundedRect, fill: style.fill, borderColor: style.rim,
+                                 borderWidth: style.borderWidth, cornerRadius: style.cornerRadius))
+        drawBrackets(&out, style)
+    }
+}

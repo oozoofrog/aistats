@@ -50,6 +50,9 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     var strainScore: Int = 0
     /// Slot selection pulse `0...1`; below 1 a crisp energy dot travels along the selected leader.
     var selectionPulse: Float = 1
+    /// Main Panel 2.5D choreography. When set, die / I/O matrix / port alphas follow its phases and the
+    /// panel draws the leaders and bus traces itself (internal leaders only at rest).
+    var spatial: AnatomyChoreography? = nil
 
     var body: some SwiftalView {
         Canvas { frame, out in
@@ -80,13 +83,16 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         for (index, unit) in layout.fans.enumerated() {
             fan(&out, unit.applying(transform), index: index, scale: scale)
         }
-        if implantBlend < 0.99 {
-            packages(&out, transform: transform, miniature: miniature, scale: scale, alpha: 1 - implantBlend)
+        let dieAlpha = spatial?.dieAlpha ?? 1 - implantBlend
+        if dieAlpha > 0.01 {
+            packages(&out, transform: transform, miniature: miniature, scale: scale, alpha: dieAlpha)
         }
-        if implantBlend > 0.01 && !miniature {
-            implantMatrix(&out, transform: transform, scale: scale, alpha: implantBlend)
+        let matrixAlpha = spatial?.matrixAlpha ?? implantBlend
+        let portAlpha = spatial?.portAlpha ?? implantBlend
+        if max(matrixAlpha, portAlpha) > 0.01 && !miniature {
+            implantMatrix(&out, transform: transform, scale: scale, alpha: matrixAlpha, portAlpha: portAlpha)
         }
-        if showLeaders { leaders(&out, size: size, placement: placement) }
+        if showLeaders && (spatial == nil || implantBlend <= 0) { leaders(&out, size: size, placement: placement) }
         if let phase, !readings.faults.isEmpty, implantBlend < 0.5 {
             faults(&out, phase: phase, size: size, placement: placement, miniature: miniature)
         }
@@ -372,7 +378,13 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     }
 
     /// Concept B Ripperdoc Bay I/O Matrix + glowing 5-port implant LED bar inside the same Mac chassis.
-    private func implantMatrix(_ out: inout PrimitiveEmitter, transform: CGAffineTransform, scale: Float, alpha: Float) {
+    private func implantMatrix(_ out: inout PrimitiveEmitter, transform: CGAffineTransform, scale: Float, alpha: Float,
+                               portAlpha: Float) {
+        if alpha > 0.01 { matrixBox(&out, transform: transform, scale: scale, alpha: alpha) }
+        if portAlpha > 0.01 { portBar(&out, transform: transform, scale: scale, alpha: portAlpha) }
+    }
+
+    private func matrixBox(_ out: inout PrimitiveEmitter, transform: CGAffineTransform, scale: Float, alpha: Float) {
         let matrix = CGRect(x: 0.14, y: 0.52, width: 0.72, height: 0.24).applying(transform)
         out.roundedRect(Rect2D(matrix), fill: Ink.ground.rgba.opacity(0.92 * alpha), cornerRadius: 3 * scale,
                         border: Ink.yellow.rgba.opacity(0.85 * alpha), borderWidth: 1.2 * scale,
@@ -382,18 +394,19 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                    FontSpec(family: "Orbitron-Bold", size: 7.2), Ink.yellow.rgba.opacity(alpha), alignment: .center)
         out.fitted("\(linked) LINKED", Rect2D(matrix.minX + 3, matrix.minY + matrix.height * 0.48, max(8, matrix.width - 6), matrix.height * 0.46),
                    FontSpec(family: "JetBrainsMono-Bold", size: 7.2), Ink.cyan.rgba.opacity(alpha), alignment: .center)
+    }
 
+    /// Bottom I/O bar with one LED per implant slot (lit in the slot's ink while linked).
+    private func portBar(_ out: inout PrimitiveEmitter, transform: CGAffineTransform, scale: Float, alpha: Float) {
         let bar = layout.portBarRect.applying(transform)
         out.roundedRect(Rect2D(bar), fill: Ink.ground.rgba.opacity(0.95 * alpha), cornerRadius: 3 * scale,
                         border: Ink.green.rgba.opacity(0.65 * alpha), borderWidth: 1 * scale)
-        let slotColors: [(ImplantSlotID, Ink)] = [
-            (.dock, .magenta), (.optics, .cyan), (.storage, .yellow), (.link, .green), (.audio, .blue)
-        ]
         let dotR: CGFloat = max(2.2, min(3.4, bar.height * 0.26))
-        for (i, (slot, ink)) in slotColors.enumerated() {
-            let t = (CGFloat(i) + 0.5) / CGFloat(slotColors.count)
-            let cx = bar.minX + t * bar.width
-            let cy = bar.midY
+        for slot in MacAnatomyLayout.ledOrder {
+            let ink = slot.ink
+            let center = layout.ledCenter(slot).applying(transform)
+            let cx = center.x
+            let cy = center.y
             let active = externalDevices?.slot(slot).connected ?? false
             let color = active ? ink.rgba.opacity(alpha) : Ink.track.rgba.opacity(alpha)
             if active && options.gutterEffects {

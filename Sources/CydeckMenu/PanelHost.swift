@@ -81,17 +81,20 @@ struct PanelTransitionTimeline: Equatable, Sendable {
         var to: Float
         var start: Double
         var duration: Double
+        /// Quintic in-out (smootherstep) instead of ease-out cubic: the INTERNAL ↔ IMPLANTS choreography reads
+        /// its phases off the eased value, so it needs a symmetric curve.
+        var quintic = false
 
         func progress(at now: Double) -> Float {
             guard duration > 0 else { return 1 }
             return Float(min(1, max(0, (now - start) / duration)))
         }
 
-        /// Ease-out cubic; exactly `to` once finished.
+        /// Ease-out cubic (or quintic in-out); exactly `to` once finished.
         func value(at now: Double) -> Float {
             let p = progress(at: now)
             guard p < 1 else { return to }
-            let eased = 1 - pow(1 - p, 3)
+            let eased = quintic ? p * p * p * (p * (p * 6 - 15) + 10) : 1 - pow(1 - p, 3)
             return from + (to - from) * eased
         }
     }
@@ -101,7 +104,8 @@ struct PanelTransitionTimeline: Equatable, Sendable {
 
     mutating func start(_ channel: PanelTransitionChannel, from: Float, to: Float, at now: Double,
                         duration: Double? = nil) {
-        tracks[channel] = Track(from: from, to: to, start: now, duration: duration ?? channel.duration)
+        tracks[channel] = Track(from: from, to: to, start: now, duration: duration ?? channel.duration,
+                                quintic: channel == .implantBlend)
     }
 
     func value(_ channel: PanelTransitionChannel, at now: Double) -> Float? { tracks[channel]?.value(at: now) }
@@ -196,6 +200,9 @@ final class PanelHost {
     var currentFanRotors: [GPURotor] { rotors.rotors }
     private(set) var appliedData: PanelData?
     private(set) var appliedFocusRequest: FocusRequest?
+    private var parallaxTracker: PanelParallaxTracker?
+    /// Current hover head shift of the panel's spatial viewports (pt, Y down).
+    private(set) var parallaxOffset: SIMD2<Float> = .zero
 
     init(id: String, model: AppModel, theme: Theme,
          standalone: Bool = false,
@@ -260,6 +267,8 @@ final class PanelHost {
     func setHideSharedElements(_ hidden: Bool) {
         guard hideSharedElements != hidden else { return }
         hideSharedElements = hidden
+        // The morph hands off at zero head shift so both bezels and every stratum land pixel-exact.
+        if hidden { applyParallax(.zero, animated: false) }
         render()
         if let host = swiftalHostView {
             _ = host.engine.buildSceneSync()
@@ -332,6 +341,7 @@ final class PanelHost {
             cancelTransition()
             settleTransitions()
             bootEpoch = nil
+            applyParallax(.zero, animated: false)
         }
         render()
         PanelTrace.event("Display options applied", id)
@@ -429,15 +439,19 @@ final class PanelHost {
         PanelTrace.event("Screen update", id)
     }
 
+    private func makeState(_ data: PanelData) -> SwiftalPanelState {
+        SwiftalPanelState(data: data, theme: theme, size: dimensions, selectedMetric: selection.metric,
+                          anatomyMode: selection.anatomyMode, selectedImplant: selection.selectedImplant,
+                          implantBlend: implantBlend,
+                          resultEpochs: resultEpochs, showMenuBarOptions: selection.showMenuBarOptions,
+                          bootEpoch: bootEpoch, standalone: standalone, bezelless: bezelless,
+                          hideSharedElements: hideSharedElements, gitHubStarState: gitHubStarState,
+                          transitions: transitions)
+    }
+
     private func render() {
         guard let data = appliedData, let streams, let exposure else { return }
-        var state = SwiftalPanelState(data: data, theme: theme, size: dimensions, selectedMetric: selection.metric,
-                                      anatomyMode: selection.anatomyMode, selectedImplant: selection.selectedImplant,
-                                      implantBlend: implantBlend,
-                                      resultEpochs: resultEpochs, showMenuBarOptions: selection.showMenuBarOptions,
-                                      bootEpoch: bootEpoch, standalone: standalone, bezelless: bezelless,
-                                      hideSharedElements: hideSharedElements, gitHubStarState: gitHubStarState,
-                                      transitions: transitions)
+        var state = makeState(data)
         rotors.update(fanCount: MacAnatomyLayout(data.screen.hardware.formFactor).fans.count,
                       readings: state.readings, allowMotion: state.animated)
         state.fanRotors = rotors.rotors
@@ -452,6 +466,8 @@ final class PanelHost {
                     let host = try SwiftalHostView(clearColor: bezelless ? .clear : Ink.ground.rgba,
                                                    context: SwiftalMetalContext.shared()) {
                         ZStack(alignment: .topLeading) {
+                            // Morph bezel fill under the panel (empty when idle, so the panel's identity is stable).
+                            SwiftalMorphBackdrop(state: morph.value)
                             signal.value
                             if let state = morph.value {
                                 SwiftalMorphView(state: state)
@@ -476,6 +492,7 @@ final class PanelHost {
                     }
                     controller.view.addSubview(host)
                     swiftalHostView = host
+                    installParallaxTracking(on: host)
                     root = signal
                     if bezelless { window?.invalidateShadow() }
                     if let offset = pendingScrollOffset {
@@ -541,6 +558,10 @@ final class PanelHost {
         let fromInk = inspectorInk()
         selection.anatomyMode = mode
         CyberSoundPlayer.shared.play(.select)
+        if animated && !theme.options.reduceMotion && isExposed, let data = appliedData, let streams {
+            // Measured once per switch so the shared inspector card glides between natural heights.
+            transitions.inspectorHeights = SwiftalMacAnatomySection.inspectorHeights(state: makeState(data), streams: streams)
+        }
         animate(.implantBlend, from: implantBlend, to: target, animated: animated)
         startInspectorMorph(from: fromInk, animated: animated)
         render()
@@ -672,6 +693,7 @@ final class PanelHost {
             transitions.warningReveal = 1
         case .implantBlend:
             implantBlend = selection.anatomyMode == .implants ? 1 : 0
+            transitions.inspectorHeights = nil
         case .selectionPulse:
             transitions.selectionPulse = 1
             transitions.previousMetric = nil
@@ -831,6 +853,44 @@ final class PanelHost {
         return SIMD4(x0 / w, y0 / h, x1 / w, y1 / h)
     }
 
+    // MARK: - Hover 2.5D optical parallax (camera-only: zero layout passes, zero timers)
+
+    private func installParallaxTracking(on host: SwiftalHostView) {
+        parallaxTracker?.detach()
+        parallaxTracker = PanelParallaxTracker(view: host) { [weak self] point in
+            self?.pointerMoved(point)
+        }
+    }
+
+    /// Pointer at `point` (top-left origin, panel points), or `nil` when it leaves the panel.
+    func pointerMoved(_ point: CGPoint?) {
+        guard let point, isExposed, !hideSharedElements, !theme.options.reduceMotion else {
+            applyParallax(.zero, animated: point == nil && !theme.options.reduceMotion)
+            return
+        }
+        applyParallax(PanelSpatial.parallaxOffset(pointer: point, in: dimensions), animated: false)
+    }
+
+    /// Moves only the cameras of the spatial viewports: the renderer re-projects retained geometry on the GPU.
+    private func applyParallax(_ offset: SIMD2<Float>, animated: Bool) {
+        guard let host = swiftalHostView else {
+            parallaxOffset = .zero
+            return
+        }
+        guard offset != parallaxOffset || animated else { return }
+        parallaxOffset = offset
+        for id in PanelSpatial.parallaxViewports {
+            guard let current = host.camera(forViewport: id) else { continue }
+            let next = current.withParallax(offset)
+            if animated {
+                host.playCameraTransition(CameraTransition(viewportID: id, from: current, to: next,
+                    timeline: GPUTimeline(duration: Float(Motion.parallaxReturn), curve: .easeOut)))
+            } else {
+                host.setCamera3D(next, forViewport: id)
+            }
+        }
+    }
+
     func syncGitHubStarState() {
         guard gitHubStarState != .starring else { return }
         let next: GitHubStarState = starDefaults.bool(forKey: GitHubStarService.starredDefaultsKey) ? .starred : .idle
@@ -943,6 +1003,9 @@ final class PanelHost {
         exposure?.invalidate()
         exposure = nil
         rotors.freeze(at: GPUMotionClock.now())
+        parallaxTracker?.detach()
+        parallaxTracker = nil
+        parallaxOffset = .zero
         if let host = swiftalHostView {
             if pendingScrollOffset == nil, host.scrollOffsetY > 0 { pendingScrollOffset = host.scrollOffsetY }
             swiftalHostView = nil
@@ -971,4 +1034,40 @@ extension SwiftalHostView {
             await releaseResources(.allRecreatable)
         }
     }
+}
+
+/// Tracks the pointer over the panel host for the hover parallax. Owner of an `NSTrackingArea`, so it adds no
+/// timers and never touches layout.
+@MainActor
+final class PanelParallaxTracker: NSResponder {
+    private weak var view: NSView?
+    private var area: NSTrackingArea?
+    private let onMove: (CGPoint?) -> Void
+
+    init(view: NSView, onMove: @escaping (CGPoint?) -> Void) {
+        self.view = view
+        self.onMove = onMove
+        super.init()
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        view.addTrackingArea(area)
+        self.area = area
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func detach() {
+        if let area { view?.removeTrackingArea(area) }
+        area = nil
+    }
+
+    private func report(_ event: NSEvent) {
+        guard let view else { return }
+        let local = view.convert(event.locationInWindow, from: nil)
+        onMove(CGPoint(x: local.x, y: view.isFlipped ? local.y : view.bounds.height - local.y))
+    }
+
+    override func mouseMoved(with event: NSEvent) { report(event) }
+    override func mouseEntered(with event: NSEvent) { report(event) }
+    override func mouseExited(with event: NSEvent) { onMove(nil) }
 }

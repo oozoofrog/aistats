@@ -214,13 +214,14 @@ struct SwiftalProcessModuleView: SwiftalView {
         case .orphan: content = orphanSettings(value)
         }
         let reveal = SwiftalSharedComponents.clamp01(panel.transitions.processTabReveal)
+        // 2.5D elevation: the new tab body rises from `z = -22` (dimmed to 0.55) onto the focal plane while it
+        // fades in. The previous body is already gone, so text never ghosts. Reduce Motion never animates the
+        // reveal. Settled, the plane would be exactly identity, so the body returns to the flat scroll content:
+        // Swiftal 0.8.0 does not clip a `Surface3D` to its enclosing `ScrollView` viewport.
         guard reveal < 1 else { return content }
-        // Horizontal micro-slide from the side the pill arrived from, clipped to the card column.
-        return AnySwiftalView(content
-            .padding(EdgeInsets(leading: 10 * (1 - reveal)))
-            .frame(width: width, alignment: .topLeading)
-            .clipped()
-            .opacity(0.25 + 0.75 * reveal))
+        return AnySwiftalView(Surface3D(id: PanelSpatial.processLayer, transform: PanelSpatial.processTransform(reveal: reveal)) {
+            content
+        })
     }
 
     /// Fade + vertical settle for revealed content. Identity once settled.

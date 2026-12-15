@@ -50,6 +50,8 @@
 "alerts.step" = "←/→ adjusts by %@ %@. Hold Shift for 10×.";
 "alerts.threshold" = "Alert threshold · %@";
 "alerts.toggle" = "Alert at Threshold";
+"anatomy.coreReturn" = "CORE · CLICK TO RETURN";
+"anatomy.coreReturnHelp" = "Return to the internal telemetry view.";
 "anatomy.implants" = "IMPLANTS (%@)";
 "anatomy.internal" = "INTERNAL";
 "anatomy.modeHelp" = "Switch between internal telemetry and connected external implants.";

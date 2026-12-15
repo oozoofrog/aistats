@@ -43,8 +43,12 @@ extension PanelLifecycleTests {
         #expect(timeline.sandevistan(at: 10 + Motion.processTab / 2) > 0.8)
         #expect(timeline.sandevistan(at: 10 + Motion.processTab / 2) <= CRTScreenEffect.sandevistanPeak)
         let durations = PanelTransitionChannel.allCases.map(\.duration)
-        #expect(durations.allSatisfy { (0.18...0.28).contains($0) })
-        let finished = timeline.removeFinished(at: 10 + 0.28)
+        // INTERNAL ↔ IMPLANTS is the one choreographed (fold → recess → bus) transition: 0.42–0.52 s quintic.
+        #expect(PanelTransitionChannel.allCases.filter { $0 != .implantBlend }.map(\.duration).allSatisfy { (0.18...0.28).contains($0) })
+        #expect((0.42...0.52).contains(PanelTransitionChannel.implantBlend.duration))
+        let early = timeline.removeFinished(at: 10 + 0.28)
+        #expect(!early.contains(.implantBlend) && !timeline.isIdle)
+        let finished = early + timeline.removeFinished(at: 10 + (durations.max() ?? 0))
         #expect(Set(finished) == Set(PanelTransitionChannel.allCases) && timeline.isIdle)
         #expect(PanelTransitionTimeline.Track(from: 0, to: 2, start: 0, duration: 0.2).value(at: 0.2) == 2)
     }
