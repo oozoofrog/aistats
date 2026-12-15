@@ -69,10 +69,12 @@ final class PanelHost {
     private let model: AppModel
     private var theme: Theme
     private var dimensions: CGSize
-    static let gitHubRepositoryURL = URL(string: "https://github.com/oozoofrog/cydeck")!
+    static let gitHubRepositoryURL = GitHubStarService.repositoryURL
     private let confirm: (PanelHost, AgentTarget) -> Void
     private let terminate: (PanelHost, OrphanReport.Row) -> Void
     private let openURL: (URL) -> Void
+    private let starRepository: (@escaping @MainActor @Sendable (GitHubStarOutcome) -> Void) -> Void
+    private let starDefaults: UserDefaults
     private let traceClose: (String) -> Void
     private var updates: AnyCancellable?
     private var exposure: Exposure?
@@ -82,6 +84,7 @@ final class PanelHost {
     private var minimizing = false
     private var wantsImmediateSample = false
     private var hideSharedElements = false
+    private(set) var gitHubStarState: GitHubStarState
 
     weak var window: NSWindow?
     private(set) var shown = false
@@ -99,6 +102,8 @@ final class PanelHost {
          crt: CRTController? = nil,
          traceClose: @escaping (String) -> Void = { PanelTrace.event("Close start", $0) },
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
+         starRepository: @escaping (@escaping @MainActor @Sendable (GitHubStarOutcome) -> Void) -> Void = { GitHubStarService.live.star(completion: $0) },
+         starDefaults: UserDefaults = .standard,
          confirm: @escaping (PanelHost, AgentTarget) -> Void,
          terminate: @escaping (PanelHost, OrphanReport.Row) -> Void = { _, _ in }) {
         self.standalone = standalone
@@ -111,6 +116,9 @@ final class PanelHost {
         self.confirm = confirm
         self.terminate = terminate
         self.openURL = openURL
+        self.starRepository = starRepository
+        self.starDefaults = starDefaults
+        self.gitHubStarState = starDefaults.bool(forKey: GitHubStarService.starredDefaultsKey) ? .starred : .idle
         self.traceClose = traceClose
         self.id = id
         dimensions = S.fit(CGSize(width: S.panelWidth, height: S.panelHeight), on: NSScreen.main)
@@ -120,6 +128,9 @@ final class PanelHost {
     }
 
     func open(on screen: NSScreen?, suppressCRTTransition: Bool = false) {
+        if gitHubStarState != .starring {
+            gitHubStarState = starDefaults.bool(forKey: GitHubStarService.starredDefaultsKey) ? .starred : .idle
+        }
         resize(on: screen)
         wantsImmediateSample = true
         guard !shown || crt.isClosing else { return }
@@ -308,7 +319,7 @@ final class PanelHost {
         var state = SwiftalPanelState(data: data, theme: theme, size: dimensions, selectedMetric: selection.metric,
                                       resultEpochs: resultEpochs, showMenuBarOptions: selection.showMenuBarOptions,
                                       bootEpoch: bootEpoch, standalone: standalone, bezelless: bezelless,
-                                      hideSharedElements: hideSharedElements)
+                                      hideSharedElements: hideSharedElements, gitHubStarState: gitHubStarState)
         rotors.update(fanCount: MacAnatomyLayout(data.screen.hardware.formFactor).fans.count,
                       readings: state.readings, allowMotion: state.animated)
         state.fanRotors = rotors.rotors
@@ -390,15 +401,48 @@ final class PanelHost {
             setCRT: { enabled in run { $0.model.setCRTEffectEnabled(enabled) } },
             setSound: { enabled in run { $0.model.setSoundEnabled(enabled) } },
             openLoginItemsSettings: { run { $0.model.openLoginItemsSettings() } },
-            onStarGitHub: { run {
-                CyberSoundPlayer.shared.play(.select)
-                $0.openURL(Self.gitHubRepositoryURL)
-            } },
+            onStarGitHub: { run { $0.triggerGitHubStar() } },
             onClose: onClose,
             onQuit: { run { _ in NSApp.terminate(nil) } },
             onTerminateOrphan: { row in run { $0.terminate($0, row) } },
             onToggleMenuBarOptions: { run { $0.toggleSettings() } },
             onSetLaunchAtLogin: { enabled in run { $0.model.setLaunchAtLogin(enabled) } })
+    }
+
+    func syncGitHubStarState() {
+        guard gitHubStarState != .starring else { return }
+        let next: GitHubStarState = starDefaults.bool(forKey: GitHubStarService.starredDefaultsKey) ? .starred : .idle
+        guard gitHubStarState != next else { return }
+        gitHubStarState = next
+        render()
+    }
+
+    private func triggerGitHubStar() {
+        switch gitHubStarState {
+        case .starred:
+            CyberSoundPlayer.shared.play(.select)
+            openURL(Self.gitHubRepositoryURL)
+        case .starring:
+            return
+        case .idle:
+            gitHubStarState = .starring
+            CyberSoundPlayer.shared.play(.select)
+            render()
+            starRepository { [weak self] outcome in
+                guard let self else { return }
+                switch outcome {
+                case .starredViaAPI:
+                    self.gitHubStarState = .starred
+                    self.starDefaults.set(true, forKey: GitHubStarService.starredDefaultsKey)
+                    CyberSoundPlayer.shared.play(.success)
+                    self.render()
+                case .fallbackToBrowser:
+                    self.gitHubStarState = .idle
+                    self.render()
+                    self.openURL(Self.gitHubRepositoryURL)
+                }
+            }
+        }
     }
 
     private func toggleSettings() {

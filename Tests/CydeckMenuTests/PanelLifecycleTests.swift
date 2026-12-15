@@ -506,9 +506,14 @@ struct PanelLifecycleTests {
         #expect(spy.closeRequests == 3)
 
         // Bezelless menu-bar popup host: rounded/transparent/Esc-closable, no window drag or standalone close button.
+        let starSuite = "cydeck.tests.star.\(UUID().uuidString)"
+        let starDefaults = try #require(UserDefaults(suiteName: starSuite))
+        defer { starDefaults.removePersistentDomain(forName: starSuite) }
         var openedURLs: [URL] = []
         let menuPopup = PanelHost(id: "popover", model: model, theme: Theme(options: .init(reduceMotion: true)),
-                                  bezelless: true, openURL: { openedURLs.append($0) }, confirm: { _, _ in })
+                                  bezelless: true, openURL: { openedURLs.append($0) },
+                                  starRepository: { completion in completion(.fallbackToBrowser) },
+                                  starDefaults: starDefaults, confirm: { _, _ in })
         let menuWindow = MainPanelWindow(contentViewController: menuPopup.controller, size: menuPopup.size)
         menuWindow.isMovableByWindowBackground = false
         let menuSpy = CloseSpy()
@@ -540,5 +545,67 @@ struct PanelLifecycleTests {
         let rightButton = CGRect(x: 1390, y: 875, width: 40, height: 25)
         let rightOrigin = OverlayPanelPlacement.menuBarOrigin(for: size, under: rightButton, visibleFrame: screen)
         #expect(rightOrigin.x == 1440 - 380 - 6 && rightOrigin.y == 875 - 6 - 600)
+    }
+
+    @Test func gitHubStarServiceCallsGhPutEndpointAndFallsBackOnError() {
+        nonisolated(unsafe) var capturedCLI: String?
+        nonisolated(unsafe) var capturedArgs: [String] = []
+        let ok = GitHubStarService(findCLI: { "/opt/homebrew/bin/gh" }, runCLI: { cli, args, _ in
+            capturedCLI = cli
+            capturedArgs = args
+            return 0
+        })
+        #expect(ok.starSync() == .starredViaAPI)
+        #expect(capturedCLI == "/opt/homebrew/bin/gh")
+        #expect(capturedArgs == ["api", "-X", "PUT", "/user/starred/oozoofrog/cydeck"])
+
+        let unauthenticated = GitHubStarService(findCLI: { "/opt/homebrew/bin/gh" }, runCLI: { _, _, _ in 1 })
+        #expect(unauthenticated.starSync() == .fallbackToBrowser)
+
+        let missing = GitHubStarService(findCLI: { nil }, runCLI: { _, _, _ in 0 })
+        #expect(missing.starSync() == .fallbackToBrowser)
+    }
+
+    @Test func gitHubStarButtonStarsViaAPIThenOpensRepoOnSecondClick() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "cydeck.tests.star.api.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let model = AppModel(directory: directory)
+        var openedURLs: [URL] = []
+        var starCalls = 0
+        let panel = PanelHost(id: "window", model: model, theme: Theme(options: .init(reduceMotion: true)),
+                              standalone: true, openURL: { openedURLs.append($0) },
+                              starRepository: { completion in
+                                  starCalls += 1
+                                  Task { @MainActor in completion(.starredViaAPI) }
+                              },
+                              starDefaults: defaults, confirm: { _, _ in })
+        panel.open(on: nil)
+        panel.attachExposedContent()
+        defer { panel.close() }
+
+        let host = try #require(panel.swiftalHostView)
+        await host.engine.waitUntilIdle()
+        #expect(panel.gitHubStarState == .idle)
+
+        host.setFocus(id: PanelFocus.starGitHub.id)
+        #expect(host.engine.activateFocus())
+        try await waitUntil { panel.gitHubStarState == .starred }
+        #expect(starCalls == 1)
+        #expect(openedURLs.isEmpty)
+        #expect(defaults.bool(forKey: GitHubStarService.starredDefaultsKey))
+
+        await host.engine.waitUntilIdle()
+        let starredText = host.engine.latestScene?.textRuns.map(\.text) ?? []
+        #expect(starredText.contains(L10n.text("action.starred")))
+
+        // Clicking again after starring opens the repository page directly.
+        host.setFocus(id: PanelFocus.starGitHub.id)
+        #expect(host.engine.activateFocus())
+        try await waitUntil { openedURLs == [PanelHost.gitHubRepositoryURL] }
+        #expect(starCalls == 1)
     }
 }

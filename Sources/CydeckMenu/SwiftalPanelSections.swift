@@ -240,13 +240,30 @@ extension SwiftalMainPanelView {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
         let status = screen.sample == nil ? L10n.text("metric.loading") : state.data.strain.tier.label
         let title = "Cydeck" + (version.map { " v" + $0 } ?? "") + " · " + status
+        let starTitle: String
+        let starHelp: String
+        let starInk: Theme.Ink
+        switch state.gitHubStarState {
+        case .idle:
+            starTitle = L10n.text("action.star")
+            starHelp = L10n.text("action.starHelp")
+            starInk = .yellow
+        case .starring:
+            starTitle = L10n.text("action.starring")
+            starHelp = L10n.text("action.starHelp")
+            starInk = .cyan
+        case .starred:
+            starTitle = L10n.text("action.starred")
+            starHelp = L10n.text("action.starredHelp")
+            starInk = .green
+        }
         return HStack(spacing: 6) {
             Text(title).font(FontSpec(size: 11)).foregroundColor(Ink.text.rgba)
                 .accessibility(identifier: "panel.status", label: title, role: .staticText)
             Spacer()
-            control(PanelFocus.starGitHub.id, L10n.text("action.star"), 74,
-                    label: L10n.text("action.starLabel"), help: L10n.text("action.starHelp"),
-                    ink: .yellow, action: actions.onStarGitHub)
+            control(PanelFocus.starGitHub.id, starTitle, 84,
+                    label: L10n.text("action.starLabel"), help: starHelp,
+                    ink: starInk, action: actions.onStarGitHub)
             control(PanelFocus.quit.id, L10n.text("action.quit") + "  ⌘Q", 78, label: L10n.text("action.quit"),
                     ink: .danger, action: actions.onQuit)
         }.frame(width: width, height: Float(S.buttonHeight))

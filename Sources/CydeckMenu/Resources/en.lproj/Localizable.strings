@@ -2,8 +2,11 @@
 "action.close" = "Close";
 "action.quit" = "Quit";
 "action.star" = "★ Star";
-"action.starHelp" = "Open the Cydeck GitHub repository to leave a star.";
+"action.starHelp" = "Star Cydeck on GitHub via local gh CLI, or open the repository in your browser.";
 "action.starLabel" = "Star Cydeck on GitHub";
+"action.starred" = "★ Starred";
+"action.starredHelp" = "Starred on GitHub. Click to open the Cydeck repository.";
+"action.starring" = "★ …";
 "agent.active" = "Active sessions: %@";
 "agent.backup" = " · Backup: %@";
 "agent.checkFailed" = "Check failed";

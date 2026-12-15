@@ -2,8 +2,11 @@
 "action.close" = "닫기";
 "action.quit" = "종료";
 "action.star" = "★ 별 주기";
-"action.starHelp" = "Cydeck GitHub 저장소를 열어 별을 남깁니다.";
+"action.starHelp" = "로컬 gh CLI로 GitHub에 바로 별을 남기거나 저장소 페이지를 엽니다.";
 "action.starLabel" = "GitHub에서 별 주기";
+"action.starred" = "★ 별 완료";
+"action.starredHelp" = "GitHub에 별을 남겼습니다. 클릭하면 Cydeck 저장소를 엽니다.";
+"action.starring" = "★ …";
 "agent.active" = "세션 %@개 사용 중";
 "agent.backup" = " · 백업: %@";
 "agent.checkFailed" = "확인 실패";

@@ -459,7 +459,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     @objc private func openGitHubRepository() {
         CyberSoundPlayer.shared.play(.select)
-        NSWorkspace.shared.open(PanelHost.gitHubRepositoryURL)
+        if UserDefaults.standard.bool(forKey: GitHubStarService.starredDefaultsKey) {
+            NSWorkspace.shared.open(PanelHost.gitHubRepositoryURL)
+            return
+        }
+        GitHubStarService.live.star { [weak self] outcome in
+            switch outcome {
+            case .starredViaAPI:
+                UserDefaults.standard.set(true, forKey: GitHubStarService.starredDefaultsKey)
+                CyberSoundPlayer.shared.play(.success)
+                self?.popupHost.syncGitHubStarState()
+                self?.windowHost.syncGitHubStarState()
+            case .fallbackToBrowser:
+                NSWorkspace.shared.open(PanelHost.gitHubRepositoryURL)
+            }
+        }
     }
 
     @objc private func togglePopover() {
