@@ -135,7 +135,10 @@ import Testing
                 .buildSceneSync()
             #expect(scene.meshes3D.isEmpty)
             #expect(Set(scene.viewports3D.map(\.id)) == [PanelSpatial.viewportID, PanelSpatial.stageViewportID])
-            #expect(scene.viewports3D.allSatisfy { $0.depthBuffer == .automatic })
+            #expect(scene.viewports3D.allSatisfy { $0.depthBuffer == .off })
+            // Swiftal 0.9.0 fluid Liquid Glass groups: Z-depth rail (group 1) & INTERNAL/IMPLANTS mode bar (group 2).
+            #expect(scene.primitives.filter { $0.glassGroup == 1 && $0.requiresBackdrop }.count == 3)
+            #expect(scene.primitives.filter { $0.glassGroup == 2 && $0.requiresBackdrop }.count == 2)
             let layers = Set(scene.spatialLayers.map(\.id))
             #expect(layers.isSuperset(of: [PanelSpatial.gridLayer, PanelSpatial.coreLayer]))
             // Z0 is the only mounted stratum: no process plane, no rising stratum plane at rest.
@@ -390,9 +393,9 @@ import Testing
             #expect(style.bracketArm >= 5 && style.bracketWidth >= 1 && style.rim.a > 0.3)
             #expect((style.cornerRadius - lastRadius) * (panel.cornerRadius - hud.cornerRadius) >= -1e-4)
             lastRadius = style.cornerRadius
-            // Backdrop under the panel + veil over it composite to exactly the interpolated fill.
+            // Backdrop `.glassPanel` under the panel + veil over it composite to the interpolated fill opacity.
             let layers = morph.fillLayers(at: t)
-            #expect(abs(1 - (1 - layers.backdrop) * (1 - layers.veil) - style.fill.a) < 1e-4, "t=\(t)")
+            #expect(abs(1 - (1 - layers.backdrop) * (1 - layers.veil) - style.fillOpacity) < 1e-4, "t=\(t)")
         }
         // The morph draws exactly the resting HUD rim and brackets at t = 0 and the panel's at t = 1.
         for (t, style) in [(Float(0), hud), (1, panel)] {
@@ -414,10 +417,15 @@ import Testing
             let p = OverlayPresentation(screen: screen, agentActiveRecently: true, options: .init())
             let state = SwiftalOverlayState(presentation: p, theme: Theme())
             let scene = SwiftalEngine(root: SwiftalOverlayHUDView(state: state) {}, viewport: state.viewport).buildSceneSync()
-            let backdrop = try #require(scene.primitives.first { $0.kind == .roundedRect && $0.borderWidth > 0 })
-            let expected = SwiftalBezelFrame.hud(rect: backdrop.frame, presentation: p, theme: Theme())
-            #expect(backdrop.fill == expected.fill && backdrop.borderColor == expected.rim)
-            #expect(backdrop.cornerRadius == expected.cornerRadius && backdrop.borderWidth == expected.borderWidth)
+            let fill = try #require(scene.primitives.first { $0.kind == .glassPanel })
+            let rim = try #require(scene.primitives.first { $0.kind == .roundedRect && $0.borderWidth > 0 })
+            let expected = SwiftalBezelFrame.hud(rect: fill.frame, presentation: p, theme: Theme())
+            #expect(fill.fill == expected.fill && fill.cornerRadius == expected.cornerRadius)
+            #expect(abs(fill.param0 - expected.specular) < 1e-4 && abs(fill.param1 - expected.fillOpacity) < 1e-4)
+            #expect(abs(fill.param2 - expected.blurRadius) < 1e-4 && abs(fill.param3 - expected.refraction) < 1e-4)
+            #expect(fill.requiresBackdrop)
+            #expect(rim.frame == expected.rect && rim.borderColor == expected.rim)
+            #expect(rim.cornerRadius == expected.cornerRadius && rim.borderWidth == expected.borderWidth)
             #expect(Self.contains(scene.primitives, Self.brackets(expected)), "\(style)")
         }
         // Rim colour rules shared by both surfaces.
@@ -441,7 +449,9 @@ import Testing
             let style = SwiftalBezelFrame.panel(rect: bounds, strain: state.data.strain, theme: state.theme)
             let borders = scene.primitives.filter { $0.kind == .roundedRect && $0.borderWidth > 0 && Self.near($0.frame, bounds) }
             #expect(borders.count == (hidden ? 0 : 1))
-            #expect(!hidden || !scene.primitives.contains { $0.kind == .roundedRect && Self.near($0.frame, bounds) })
+            #expect(!hidden || !scene.primitives.contains {
+                ($0.kind == .roundedRect || $0.kind == .glassPanel) && Self.near($0.frame, bounds)
+            })
             #expect(Self.contains(scene.primitives, Self.brackets(style)) == !hidden)
             if !hidden { #expect(borders.first?.borderColor == SwiftalBezelFrame.criticalRim) }
         }

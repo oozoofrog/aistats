@@ -10,7 +10,7 @@ let package = Package(
         .executable(name: "CydeckMenu", targets: ["CydeckMenu"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/oozoofrog/Swiftal.git", from: "0.8.1"),
+        .package(url: "https://github.com/oozoofrog/Swiftal.git", from: "0.9.0"),
     ],
     targets: [
         .target(name: "CydeckCore"),

@@ -353,7 +353,7 @@ struct SwiftalMainPanelView: SwiftalView {
         // One perspective window over the whole panel: the grid recedes to `z = -36`, the focal UI stays on
         // `z = 0` (pixel-locked under hover parallax), the Mac cutaway lives in the anatomy stage's own viewport.
         // Type-erased layers keep the generic view type shallow enough for worker-thread stacks to demangle.
-        return AnySwiftalView(Viewport3D(id: PanelSpatial.viewportID, camera: PanelSpatial.panelCamera(size), depthBuffer: .automatic) {
+        return AnySwiftalView(Viewport3D(id: PanelSpatial.viewportID, camera: PanelSpatial.panelCamera(size), depthBuffer: .off) {
             ZStack(alignment: .topLeading) {
                 Canvas { frame, out in
                     // During a HUD ↔ Panel morph the morph layer owns the one bezel (fill, rim, brackets).
@@ -458,10 +458,10 @@ struct SwiftalMainPanelView: SwiftalView {
         AnySwiftalView(stratumScroll(PanelStratum.system.scrollRegion) {
             if state.data.screen.sample != nil {
                 SwiftalMacAnatomySection(state: state, actions: actions, streams: streams)
+                scanGlance
             } else {
                 Text(L10n.text("metric.loading")).foregroundColor(Ink.text.rgba)
             }
-            if !state.data.processRows.isEmpty { scanGlance }
         })
     }
 
@@ -731,9 +731,20 @@ struct SwiftalMainPanelView: SwiftalView {
             Canvas { f, out in
                 func local(_ r: Rect2D) -> Rect2D { Rect2D(x: f.x + r.x, y: f.y + r.y, width: r.width, height: r.height) }
                 let segments = layout.segments.map(local)
+                let glassRail = state.theme.options.gutterEffects && !contrast
                 for rect in segments {
-                    out.chamferRect(rect, cut: 4, fill: Ink.track.rgba,
-                                    border: Ink.cyan.rgba.opacity(contrast ? 1 : 0.35), borderWidth: boundary)
+                    if glassRail {
+                        var glass = RenderPrimitive(frame: rect, kind: .glassPanel, fill: Ink.track.rgba,
+                                                    cornerRadius: 4, param0: 0.55, param1: 0.68,
+                                                    param2: 5, param3: 3.5)
+                        glass.glassGroup = 1
+                        out.emit(glass)
+                        out.chamferRect(rect, cut: 4, fill: .clear,
+                                        border: Ink.cyan.rgba.opacity(0.35), borderWidth: boundary)
+                    } else {
+                        out.chamferRect(rect, cut: 4, fill: Ink.track.rgba,
+                                        border: Ink.cyan.rgba.opacity(contrast ? 1 : 0.35), borderWidth: boundary)
+                    }
                 }
                 // The active pill glides between segments while a stratum rises (yellow; cyan while CFG covers it).
                 let lower = Int(pill.rounded(.down)), upper = min(2, lower + 1)
@@ -888,7 +899,14 @@ struct SwiftalMainPanelView: SwiftalView {
                     .font(FontSpec(family: "Orbitron-Bold", size: 8.5, tracking: 0.3)).foregroundColor(Ink.muted.rgba)
                     .frame(width: 60, alignment: .trailing)
             }.frame(width: width, height: 16)
-            rows.map { row in glanceRow(row) }
+            if rows.isEmpty {
+                // Reserve exact Top-3 height while the first process sample arrives so Z0 never jumps after expand.
+                Text(L10n.text("metric.loading"), lineLimit: 1)
+                    .font(FontSpec(size: 11)).foregroundColor(Ink.muted.rgba)
+                    .frame(width: width, height: 72, alignment: .leading)
+            } else {
+                rows.map { row in glanceRow(row) }
+            }
         }
     }
 

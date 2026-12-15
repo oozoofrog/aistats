@@ -455,7 +455,9 @@ struct PanelLifecycleTests {
                 try #require(live.geometryBufferBytes > 0 && live.glyphBufferBytes > 0)
                 // 2.5D panel: depth is memoryless and there are zero `Mesh3D`s, so neither allocates system memory.
                 #expect(scene.meshes3D.isEmpty && live.depthTextureBytes == 0)
-                #expect((live.intermediateTextureBytes > 0) == screen.crtEffectEnabled)
+                // Swiftal 0.9.0 Liquid Glass allocates backdrop/intermediate textures while live (with or without CRT),
+                // and releases 100% of them back to 0 B on `panel.close()`.
+                #expect(live.intermediateTextureBytes > 0)
                 peak = max(peak, live.geometryBufferBytes + live.glyphBufferBytes + live.streamBufferBytes
                     + live.intermediateTextureBytes + live.atlasBytes)
                 panel.close()

@@ -3,7 +3,7 @@
   "name": "io.github.oozoofrog/cydeck",
   "title": "Cydeck",
   "description": "Local macOS hardware monitor and <4 KiB MCP server for CPU, GPU, memory, process trees & orphans.",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "websiteUrl": "https://oozoofrog.dev/cydeck/",
   "repository": {
     "url": "https://github.com/oozoofrog/cydeck",

@@ -76,7 +76,7 @@ enum SwiftalStrainGauge {
                 // Damped fill: track, then the lit part rising from the segment's bottom edge.
                 let amount = SwiftalSharedComponents.clamp01(smooth - Float(i))
                 out.roundedRect(bars[i], fill: Ink.track.rgba,
-                                border: i >= 5 ? Ink.danger.rgba : .clear, borderWidth: 1)
+                                border: i >= 5 ? Ink.danger.rgba : .clear, borderWidth: i >= 5 ? 1 : 0)
                 if amount > 0.001 {
                     var part = bars[i]
                     part.y += part.height * (1 - amount)
@@ -88,7 +88,7 @@ enum SwiftalStrainGauge {
             }
             let isLit = i < lit
             out.roundedRect(bars[i], fill: isLit ? color.rgba : Ink.track.rgba,
-                            border: i >= 5 ? Ink.danger.rgba : .clear, borderWidth: 1,
+                            border: i >= 5 ? Ink.danger.rgba : .clear, borderWidth: i >= 5 ? 1 : 0,
                             glow: isLit && i >= 5 && options.gutterEffects ? 3 : 0)
         }
         if overdrive {
@@ -105,32 +105,66 @@ enum SwiftalStrainGauge {
     static func drawInterpolated(_ out: inout PrimitiveEmitter,
                                  compactOriginX ox: CGFloat, compactOriginY oy: CGFloat,
                                  compactBounds: Rect2D, expandedFrame f: Rect2D,
-                                 strain: SystemStrain, theme: Theme, options: DisplayOptions, t: Float) {
+                                 strain: SystemStrain, theme: Theme, options: DisplayOptions,
+                                 t: Float, startScale: Float = 1, bezel: Rect2D? = nil) {
         let ink = strain.tier.ink.rgba
-        let cardAlpha = SwiftalSharedComponents.smoothstep(0.12, 0.72, t)
-        let frame = SwiftalSharedComponents.lerpRect(compactBounds, f, t)
+        let cardAlpha = SwiftalSharedComponents.smoothstep(0.16, 0.74, t)
+        // Slide LEFT across the cleared top highway first, then drop down the far-left rail (avoids the board).
+        let tx = SwiftalSharedComponents.smoothstep(0.0, 0.50, t)
+        let ty = SwiftalSharedComponents.smoothstep(0.24, 0.88, t)
+        let sizeT = SwiftalSharedComponents.smoothstep(0.18, 0.86, t)
+        let rawX = SwiftalSharedComponents.lerp(compactBounds.x, f.x, tx)
+        let rawY = SwiftalSharedComponents.lerp(compactBounds.y, f.y, ty)
+        let w = SwiftalSharedComponents.lerp(compactBounds.width, f.width, sizeT)
+        let h = SwiftalSharedComponents.lerp(compactBounds.height, f.height, sizeT)
+        var x = rawX, y = rawY
+        if let bezel, bezel.width > w + 16, bezel.height > h + 16 {
+            x = min(bezel.maxX - 8 - w, max(bezel.x + 8, x))
+            y = min(bezel.maxY - 8 - h, max(bezel.y + 8, y))
+        }
+        let clampDX = x - rawX, clampDY = y - rawY
+        let frame = Rect2D(x: x, y: y, width: w, height: h)
         if cardAlpha > 0.01 {
             out.chamferRect(frame, cut: 5, fill: Ink.surface.rgba.opacity(cardAlpha),
                             border: ink.opacity(cardAlpha), borderWidth: Float(theme.boundary))
         }
-        let bracketAlpha = 1 - SwiftalSharedComponents.smoothstep(0, 0.30, t)
+        // Keep the compact `[` bracket riding with `frame` instead of staying behind at `(ox, oy)`.
+        let bracketAlpha = 1 - SwiftalSharedComponents.smoothstep(0, 0.28, t)
         let hudInk: Ink = strain.tier == .cyberpsychosis ? .danger : strain.tier == .elevated ? .amber : .cyan
+        let s = CGFloat(SwiftalSharedComponents.lerp(startScale, 1, SwiftalSharedComponents.smoothstep(0, 0.35, t)))
         if bracketAlpha > 0.01 {
-            out.trace([CGPoint(x: ox + 2, y: oy - 15.5), CGPoint(x: ox + 0.5, y: oy - 15.5),
-                       CGPoint(x: ox + 0.5, y: oy - 6.5), CGPoint(x: ox + 2, y: oy - 6.5)],
+            let bx = CGFloat(frame.x)
+            let by = CGFloat(frame.y) + 0.5 * s
+            out.trace([CGPoint(x: bx + 2 * s, y: by), CGPoint(x: bx + 0.5 * s, y: by),
+                       CGPoint(x: bx + 0.5 * s, y: by + 9 * s), CGPoint(x: bx + 2 * s, y: by + 9 * s)],
                       hudInk.rgba.opacity(bracketAlpha), 1)
         }
-        let startBars = compactBarRects(originX: ox, originY: oy)
+        let rawStartBars = compactBarRects(originX: ox, originY: oy)
+        let startBars: [Rect2D]
+        if abs(startScale - 1) > 0.001 {
+            startBars = rawStartBars.map { r in
+                Rect2D(x: Float(ox) + (r.x - Float(ox)) * startScale,
+                       y: Float(oy) + (r.y - Float(oy)) * startScale,
+                       width: r.width * startScale, height: r.height * startScale)
+            }
+        } else {
+            startBars = rawStartBars
+        }
         let endBars = expandedBarRects(in: f)
         let lit = litSegments(strain.score)
         for i in 0..<7 {
-            let bar = SwiftalSharedComponents.lerpRect(startBars[i], endBars[i], t)
+            let sBar = startBars[i], eBar = endBars[i]
+            let bar = Rect2D(x: SwiftalSharedComponents.lerp(sBar.x, eBar.x, tx) + clampDX,
+                             y: SwiftalSharedComponents.lerp(sBar.y, eBar.y, ty) + clampDY,
+                             width: SwiftalSharedComponents.lerp(sBar.width, eBar.width, sizeT),
+                             height: SwiftalSharedComponents.lerp(sBar.height, eBar.height, sizeT))
             let isLit = i < lit
             let expandedColor: Ink = i >= 5 ? .danger : i == 4 ? .yellow : .cyan
             let color = isLit ? SwiftalSharedComponents.lerpColor(hudInk.rgba, expandedColor.rgba, t) : Ink.track.rgba
+            let dangerBorder = i >= 5 && cardAlpha > 0.05
             out.roundedRect(bar, fill: color,
-                            border: (i >= 5 && cardAlpha > 0.15) ? Ink.danger.rgba.opacity(cardAlpha) : .clear,
-                            borderWidth: i >= 5 ? 1 : 0,
+                            border: dangerBorder ? Ink.danger.rgba.opacity(cardAlpha) : .clear,
+                            borderWidth: dangerBorder ? cardAlpha : 0,
                             glow: isLit && i >= 5 && options.gutterEffects ? 3 * cardAlpha : 0)
         }
         let labelAlpha = SwiftalSharedComponents.smoothstep(0.38, 0.85, t)
@@ -226,16 +260,17 @@ enum SwiftalMetricCell {
                         border: Ink.magenta.rgba.opacity(0.35 * alpha), borderWidth: 1)
     }
 
-    /// Interpolates seamlessly between `drawCompact` (`t = 0`) and `drawExpanded` (`t = 1`).
+    /// Interpolates seamlessly between `drawCompact` (`t = 0`) and `drawExpanded` (`t = 1`) along an explicit
+    /// non-colliding `rect`, using smooth dual-alpha crossfades instead of hard alignment/font switches.
     static func drawInterpolated(_ out: inout PrimitiveEmitter,
-                                 compactLeft left: CGFloat, compactCenterY cy: CGFloat, compactWidth cw: CGFloat,
+                                 rect: Rect2D,
+                                 compactWidth cw: CGFloat,
                                  xray: Bool, cellCount: Int, showUpload: Bool, hudCell: StatusMetricCell,
                                  expandedFrame target: Rect2D, id: MetricID, metric: MetricDisplay,
                                  label: (tag: String, name: String), fault: ComponentFault,
-                                 active: Bool, theme: Theme, options: DisplayOptions, detail: ColorRGBA, t: Float) {
-        let startRect = Rect2D(left, cy - 18, cw, 38)
-        let rect = SwiftalSharedComponents.lerpRect(startRect, target, t)
-        let cardAlpha = SwiftalSharedComponents.smoothstep(0.14, 0.72, t)
+                                 active: Bool, theme: Theme, options: DisplayOptions, detail: ColorRGBA,
+                                 t: Float, startScale: Float = 1) {
+        let cardAlpha = SwiftalSharedComponents.smoothstep(0.18, 0.72, t)
         let hudInk: Ink = hudCell.fault == .critical ? .danger : hudCell.fault == .warning ? .amber : .cyan
         let panelInk = id.ink(metric, fault).rgba
         let ink = SwiftalSharedComponents.lerpColor(hudInk.rgba, panelInk, t)
@@ -248,73 +283,72 @@ enum SwiftalMetricCell {
                             borderWidth: active ? 2 : Float(theme.boundary))
         }
 
-        let endInset: Float = target.width < 90 ? 4 : 7
-        let inset = SwiftalSharedComponents.lerp(0, endInset, t)
-        let w = max(12, rect.width - 2 * inset)
+        // Overlapping crossfade keeps digits legible across every mid-flight frame (no dim trough).
+        let compactAlpha = 1 - SwiftalSharedComponents.smoothstep(0.30, 0.58, t)
+        let expandedAlpha = SwiftalSharedComponents.smoothstep(0.22, 0.52, t)
+        let s = SwiftalSharedComponents.lerp(startScale, 1, SwiftalSharedComponents.smoothstep(0, 0.35, t))
 
-        // Tag glides from centered compact label to leading slot header; localized name fades in.
-        let tagStartBox = Rect2D(left, cy - 18, cw, 11)
-        let symbol = !metric.available ? "⊟ " : fault == .critical ? "ϟ " : fault == .warning ? "⚠ " : ""
-        let expandedTag = (active ? "▸" : "") + label.tag
-        let expandedTagWidth = CoreTextMeasurer.shared.measure(expandedTag, font: .caption).width + 3
-        let tagEndBox = Rect2D(x: target.x + endInset, y: target.y + 6, width: expandedTagWidth, height: 15)
-        let tagBox = SwiftalSharedComponents.lerpRect(tagStartBox, tagEndBox, t)
-        let tagText = t < 0.45 ? (hudCell.metric.tag + (hudCell.fault == .none ? "" : "!")) : expandedTag
-        let tagFont = t < 0.45
-            ? FontSpec(family: "Orbitron-Bold", size: 9, tracking: 0.7)
-            : FontSpec.caption
-        out.text(tagText, frame: tagBox, font: tagFont, color: ink, alignment: t < 0.35 ? .center : .leading)
-
-        let nameAlpha = SwiftalSharedComponents.smoothstep(0.45, 0.88, t)
-        if nameAlpha > 0.01 {
-            out.fitted(label.name,
-                       Rect2D(x: rect.x + inset + expandedTagWidth, y: rect.y + 6,
-                              width: max(8, w - expandedTagWidth), height: 15),
-                       FontSpec(size: rect.width < 90 ? 9 : 10), detail.opacity(nameAlpha), alignment: .trailing)
+        // 1. Compact HUD layer (centered tag, readout, and 5-segment bar — pixel-exact at t = 0).
+        if compactAlpha > 0.01 {
+            let cy = rect.y + rect.height * (18.0 / 38.0)
+            let tagBox = Rect2D(x: rect.x, y: cy - 18 * s, width: rect.width, height: 11 * s)
+            out.text(hudCell.metric.tag + (hudCell.fault == .none ? "" : "!"), frame: tagBox,
+                     font: FontSpec(family: "Orbitron-Bold", size: 9 * s, tracking: 0.7 * s),
+                     color: hudInk.rgba.opacity(compactAlpha), alignment: .center)
+            let upload = hudCell.metric == .network && showUpload
+            let compactValue = hudCell.metric == .network && hudCell.available
+                ? (upload ? "↑" + (hudCell.secondaryText ?? "") : "↓" + hudCell.valueText)
+                : hudCell.available ? hudCell.compactPixelValue : "—"
+            let compactFontSize: Float = (xray && cellCount == 5 ? 12 : 14) * s
+            let compactFit = Float(cw - 2) / (0.6 * Float(max(1, compactValue.count)))
+            let valueSize = min(compactFontSize, compactFit)
+            let valueBox = Rect2D(x: rect.x, y: cy - 6 * s, width: rect.width, height: 19 * s)
+            let compactColor = (hudCell.fault == .none ? Ink.text.rgba : hudInk.rgba).opacity(compactAlpha)
+            out.fitted(compactValue, valueBox,
+                       FontSpec(family: "JetBrainsMono-Bold", size: valueSize, monospaced: true),
+                       compactColor, alignment: .center)
+            let barW = min((xray ? 34 : 40) * s, rect.width - 2)
+            let barBox = Rect2D(x: rect.x + (rect.width - barW) * 0.5, y: cy + 14 * s, width: barW, height: 3 * s)
+            let segments = upload ? hudCell.secondarySegments : hudCell.segments
+            let pitch = (barBox.width + 2 * s) / 5
+            for i in 0..<5 {
+                let seg = Rect2D(x: barBox.x + Float(i) * pitch, y: barBox.y,
+                                 width: max(1, pitch - 2 * s), height: barBox.height)
+                out.roundedRect(seg, fill: (i < (segments ?? 0) ? hudInk.rgba : Ink.track.rgba).opacity(compactAlpha))
+            }
         }
 
-        // Value glides from centered compact readout to expanded slot readout.
-        let upload = hudCell.metric == .network && showUpload
-        let compactValue = hudCell.metric == .network && hudCell.available
-            ? (upload ? "↑" + (hudCell.secondaryText ?? "") : "↓" + hudCell.valueText)
-            : hudCell.available ? hudCell.compactPixelValue : "—"
-        let expandedValue = symbol + (metric.compactReading ?? metric.reading)
-        let compactFontSize: Float = xray && cellCount == 5 ? 12 : 14
-        let compactFit = Float(cw - 2) / (0.6 * Float(max(1, compactValue.count)))
-        let startSize = min(compactFontSize, compactFit)
-        let endSize: Float = id == .network || !metric.available ? 12 : 16
-        let valueBox = SwiftalSharedComponents.lerpRect(
-            Rect2D(left, cy - 6, cw, 19),
-            Rect2D(x: target.x + endInset, y: target.y + 22, width: target.width - 2 * endInset, height: 22),
-            t
-        )
-        let valueColor = SwiftalSharedComponents.lerpColor(hudCell.fault == .none ? Ink.text.rgba : hudInk.rgba, panelInk, t)
-        out.fitted(t < 0.45 ? compactValue : expandedValue, valueBox,
-                   FontSpec(family: "JetBrainsMono-Bold", size: SwiftalSharedComponents.lerp(startSize, endSize, t),
-                            monospaced: true),
-                   valueColor, alignment: t < 0.35 ? .center : .leading)
-
-        // Bar smoothly morphs from the 5 compact segments into the continuous expanded heat bar.
-        let compactBarW = min(xray ? 34 : 40, cw - 2)
-        let compactBarBox = Rect2D(left + (cw - compactBarW) / 2, cy + 14, compactBarW, 3)
-        let expandedBarBox = Rect2D(x: target.x + endInset, y: target.maxY - 10, width: target.width - 2 * endInset, height: 3)
-        let barBox = SwiftalSharedComponents.lerpRect(compactBarBox, expandedBarBox, t)
-        if t < 0.35 {
-            let segments = upload ? hudCell.secondarySegments : hudCell.segments
-            let pitch = (barBox.width + 2) / 5
-            for i in 0..<5 {
-                let seg = Rect2D(x: barBox.x + Float(i) * pitch, y: barBox.y, width: max(1, pitch - 2), height: 3)
-                out.roundedRect(seg, fill: (i < (segments ?? 0) ? ink : Ink.track.rgba))
+        // 2. Expanded Panel slot layer (leading tag, localized name, readout, continuous heat bar — pixel-exact at t = 1).
+        if expandedAlpha > 0.01 {
+            let endInset: Float = target.width < 90 ? 4 : 7
+            let w = max(12, rect.width - 2 * endInset)
+            let symbol = !metric.available ? "⊟ " : fault == .critical ? "ϟ " : fault == .warning ? "⚠ " : ""
+            let expandedTag = (active ? "▸" : "") + label.tag
+            let expandedTagWidth = CoreTextMeasurer.shared.measure(expandedTag, font: .caption).width + 3
+            let tagEndBox = Rect2D(x: rect.x + endInset, y: rect.y + 6, width: min(w, expandedTagWidth), height: 15)
+            out.text(expandedTag, frame: tagEndBox, font: .caption, color: ink.opacity(expandedAlpha), alignment: .leading)
+            if w > expandedTagWidth + 10 {
+                out.fitted(label.name,
+                           Rect2D(x: rect.x + endInset + expandedTagWidth, y: rect.y + 6,
+                                  width: max(8, w - expandedTagWidth), height: 15),
+                           FontSpec(size: rect.width < 90 ? 9 : 10), detail.opacity(expandedAlpha), alignment: .trailing)
             }
-        } else {
-            out.roundedRect(barBox, fill: Ink.track.rgba)
+            let expandedValue = symbol + (metric.compactReading ?? metric.reading)
+            let endSize: Float = id == .network || !metric.available ? 12 : 16
+            let valueBox = Rect2D(x: rect.x + endInset, y: rect.y + 22, width: w, height: 22)
+            out.fitted(expandedValue, valueBox,
+                       FontSpec(family: "JetBrainsMono-Bold", size: endSize, monospaced: true),
+                       panelInk.opacity(expandedAlpha), alignment: .leading)
+            let barBox = Rect2D(x: rect.x + endInset, y: max(valueBox.maxY + 2, rect.maxY - 10), width: w, height: 3)
+            out.roundedRect(barBox, fill: Ink.track.rgba.opacity(expandedAlpha))
             if let fraction = metric.fraction {
                 var filled = barBox
                 filled.width *= Float(MotionMath.clamp(fraction))
-                if filled.width > 0 { out.roundedRect(filled, fill: ink) }
+                if filled.width > 0 { out.roundedRect(filled, fill: panelInk.opacity(expandedAlpha)) }
             } else if metric.available {
                 for i in 0..<3 {
-                    out.roundedRect(Rect2D(x: barBox.x + Float(i * 7), y: barBox.y, width: 5, height: 3), fill: ink)
+                    out.roundedRect(Rect2D(x: barBox.x + Float(i * 7), y: barBox.y, width: 5, height: 3),
+                                    fill: panelInk.opacity(expandedAlpha))
                 }
             }
         }
@@ -536,6 +570,14 @@ enum SwiftalBezelFrame {
         var bracketInset: Float
         var bracketArm: Float
         var bracketWidth: Float
+        /// Swiftal `.glassPanel` diagonal specular highlight intensity (`0` under Increase Contrast / Reduce Transparency).
+        var specular: Float = 0
+        /// Swiftal `.glassPanel` tint opacity multiplier (`param1`, `0...1`).
+        var fillOpacity: Float = 1
+        /// Swiftal 0.9.0 Liquid Glass backdrop blur radius in points (`param2`, `0` when disabled).
+        var blurRadius: Float = 0
+        /// Swiftal 0.9.0 Liquid Glass edge refraction displacement in points (`param3`, `0` when disabled).
+        var refraction: Float = 0
     }
 
     static let hudBracket = (inset: Float(7.5), arm: Float(5))
@@ -554,22 +596,33 @@ enum SwiftalBezelFrame {
         return load == .normal ? Ink.cyan.rgba.opacity(agentActive ? 1 : 0.35) : load.ink
     }
 
-    /// Resting compact HUD bezel (`expansion = 0`).
+    /// Resting compact HUD bezel (`expansion = 0`, Swiftal 0.9.0 Liquid Glass with backdrop blur, refraction & pointer glint).
     static func hud(rect: Rect2D, presentation p: OverlayPresentation, theme: Theme) -> Style {
         let options = theme.options
+        let glass = options.gutterEffects && !options.increaseContrast
         return Style(rect: rect, cornerRadius: Float(p.style.cornerRadius),
-                     fill: options.gutterEffects ? p.tint.rgba.opacity(0.76) : Ink.ground.rgba,
+                     fill: options.gutterEffects ? p.tint.rgba : Ink.ground.rgba,
                      rim: rimColor(load: DeckLoad(p.strain), agentActive: p.agentActive, options: options),
                      borderWidth: Float(theme.boundary), bracketInset: hudBracket.inset,
-                     bracketArm: hudBracket.arm, bracketWidth: 1)
+                     bracketArm: hudBracket.arm, bracketWidth: 1,
+                     specular: glass ? 0.88 : 0,
+                     fillOpacity: options.gutterEffects ? 0.90 : 1,
+                     blurRadius: glass ? 8 : 0,
+                     refraction: glass ? 5 : 0)
     }
 
-    /// Resting Main Panel bezel (`expansion = 1`, rounded deck surface).
+    /// Resting Main Panel bezel (`expansion = 1`, Swiftal 0.9.0 obsidian Liquid Glass surface).
     static func panel(rect: Rect2D, strain: SystemStrain, theme: Theme, alerts: ComponentFault = .none) -> Style {
-        Style(rect: rect, cornerRadius: Float(CydeckDeckPanel.cornerRadius), fill: Ink.ground.rgba,
-              rim: rimColor(load: DeckLoad(strain, alerts: alerts), options: theme.options),
-              borderWidth: Float(theme.boundary), bracketInset: panelBracket.inset, bracketArm: panelBracket.arm,
-              bracketWidth: 1)
+        let options = theme.options
+        let glass = options.gutterEffects && !options.increaseContrast
+        return Style(rect: rect, cornerRadius: Float(CydeckDeckPanel.cornerRadius), fill: Ink.ground.rgba,
+                     rim: rimColor(load: DeckLoad(strain, alerts: alerts), options: options),
+                     borderWidth: Float(theme.boundary), bracketInset: panelBracket.inset, bracketArm: panelBracket.arm,
+                     bracketWidth: 1,
+                     specular: glass ? 0.34 : 0,
+                     fillOpacity: options.gutterEffects ? 0.96 : 1,
+                     blurRadius: glass ? 6 : 0,
+                     refraction: glass ? 3 : 0)
     }
 
     static func interpolated(_ a: Style, _ b: Style, _ t: Float) -> Style {
@@ -580,11 +633,22 @@ enum SwiftalBezelFrame {
                      fill: SwiftalSharedComponents.lerpColor(a.fill, b.fill, t),
                      rim: SwiftalSharedComponents.lerpColor(a.rim, b.rim, t),
                      borderWidth: l(a.borderWidth, b.borderWidth, t), bracketInset: l(a.bracketInset, b.bracketInset, t),
-                     bracketArm: l(a.bracketArm, b.bracketArm, t), bracketWidth: l(a.bracketWidth, b.bracketWidth, t))
+                     bracketArm: l(a.bracketArm, b.bracketArm, t), bracketWidth: l(a.bracketWidth, b.bracketWidth, t),
+                     specular: l(a.specular, b.specular, t), fillOpacity: l(a.fillOpacity, b.fillOpacity, t),
+                     blurRadius: l(a.blurRadius, b.blurRadius, t), refraction: l(a.refraction, b.refraction, t))
     }
 
+    /// Swiftal 0.9.0 Liquid Glass fill + backdrop blur + edge refraction + pointer specular highlight.
     static func drawFill(_ out: inout PrimitiveEmitter, _ style: Style) {
-        out.emit(RenderPrimitive(frame: style.rect, kind: .roundedRect, fill: style.fill,
+        out.emit(RenderPrimitive(frame: style.rect, kind: .glassPanel, fill: style.fill,
+                                 cornerRadius: style.cornerRadius,
+                                 param0: style.specular, param1: style.fillOpacity,
+                                 param2: style.blurRadius, param3: style.refraction))
+    }
+
+    /// Flat veil drawn above fading panel chrome during a flight (no duplicate specular highlight).
+    static func drawVeil(_ out: inout PrimitiveEmitter, _ style: Style, opacity: Float) {
+        out.emit(RenderPrimitive(frame: style.rect, kind: .roundedRect, fill: style.fill.opacity(opacity),
                                  cornerRadius: style.cornerRadius))
     }
 
@@ -643,10 +707,9 @@ enum SwiftalBezelFrame {
         }
     }
 
-    /// Fill, rim and brackets in one call (the HUD's single-primitive backdrop: fill and rim together).
+    /// Pure Swiftal `.glassPanel` fill, rim, and corner L-brackets in one call (matches panel & morph 1:1).
     static func draw(_ out: inout PrimitiveEmitter, _ style: Style) {
-        out.emit(RenderPrimitive(frame: style.rect, kind: .roundedRect, fill: style.fill, borderColor: style.rim,
-                                 borderWidth: style.borderWidth, cornerRadius: style.cornerRadius))
-        drawBrackets(&out, style)
+        drawFill(&out, style)
+        drawRim(&out, style)
     }
 }

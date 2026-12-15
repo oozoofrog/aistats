@@ -383,18 +383,16 @@ struct OverlayHUDTests {
         #expect(!deck.panel.shown && !deck.panel.isExposed && deck.panel.appliedData == nil)
         #expect(window.frame.size == deck.presentation?.estimatedSize(),
                 "\(window.frame) \(String(describing: deck.presentation?.estimatedSize()))")
+        // Pure Swiftal Metal only: no AppKit NSGlassEffectView or NSVisualEffectView sibling under the host view.
+        let subviews = try #require(window.contentView?.subviews)
+        #expect(subviews == [deck.panel.controller.view])
+        #expect(!subviews.contains { $0 is NSVisualEffectView })
         if #available(macOS 26.0, *) {
-            let glass = try #require(deck.glassView as? NSGlassEffectView)
-            // A sibling *under* the one host view (never a wrapper), sized to the compact window.
-            let siblings = try #require(window.contentView?.subviews)
-            #expect(glass.contentView == nil && glass.superview === window.contentView)
-            #expect((siblings.firstIndex(of: glass) ?? .max) < (siblings.firstIndex(of: deck.panel.controller.view) ?? -1))
-            #expect(glass.frame == window.contentView?.bounds && glass.layer?.masksToBounds == true)
-            #expect(glass.cornerRadius == 16 && glass.style == .clear && glass.tintColor?.alphaComponent == 0.56)
-        } else {
-            let blur = try #require(deck.glassView as? NSVisualEffectView)
-            #expect(blur.material == .hudWindow && blur.blendingMode == .behindWindow && blur.state == .active)
+            #expect(!subviews.contains { $0 is NSGlassEffectView })
         }
+        let initialGlass = try #require(metal.engine.buildSceneSync().primitives.first { $0.kind == .glassPanel })
+        #expect(initialGlass.cornerRadius == 16 && initialGlass.param0 > 0 && initialGlass.param1 < 1)
+        #expect(initialGlass.param2 > 0 && initialGlass.param3 > 0 && initialGlass.requiresBackdrop)
         #expect(metal.layer?.masksToBounds == true && metal.layer?.cornerRadius == 16)
         #expect(model.overlayOptions == saved && acquisitions == 0 && gate.ticket() == nil)
 
@@ -403,9 +401,8 @@ struct OverlayHUDTests {
         model.setOverlayOptions(strip)
         #expect(project(model.screen).style == .strip)
         #expect(metal.layer?.cornerRadius == 14 && window.frame.height == 48)
-        if #available(macOS 26.0, *) {
-            #expect((deck.glassView as? NSGlassEffectView)?.cornerRadius == 14)
-        }
+        let stripGlass = try #require(metal.engine.buildSceneSync().primitives.first { $0.kind == .glassPanel })
+        #expect(stripGlass.cornerRadius == 14 && stripGlass.param0 > 0)
         model.setOverlayOptions(saved)
         #expect(gate.ticket() == nil && acquisitions == 0)
 
@@ -427,13 +424,18 @@ struct OverlayHUDTests {
         model.setOverlayOptions(saved)
         let replacement = try #require(deck.hostingView)
         #expect(replacement !== metal && replacement.window === window)
-        #expect(deck.glassView?.isHidden ?? true)
-        #expect(replacement.engine.buildSceneSync().clearColor == Ink.ground.rgba)
+        let opaqueScene = replacement.engine.buildSceneSync()
+        #expect(opaqueScene.clearColor == Ink.ground.rgba)
+        let opaqueGlass = try #require(opaqueScene.primitives.first { $0.kind == .glassPanel })
+        #expect(opaqueGlass.param0 == 0 && opaqueGlass.param1 == 1 && opaqueGlass.param2 == 0 && opaqueGlass.param3 == 0)
+        #expect(!opaqueGlass.requiresBackdrop)
         deck.settings(Theme(options: .init(reduceMotion: true)))
         model.setOverlayOptions(strip)
         #expect(deck.hostingView === replacement)
-        #expect(replacement.engine.buildSceneSync().clearColor == .clear)
-        #expect(deck.glassView?.isHidden == false)
+        let clearScene = replacement.engine.buildSceneSync()
+        #expect(clearScene.clearColor == .clear)
+        let clearGlass = try #require(clearScene.primitives.first { $0.kind == .glassPanel })
+        #expect(clearGlass.cornerRadius == 14 && clearGlass.param0 > 0 && clearGlass.param1 < 1 && clearGlass.requiresBackdrop)
         #expect(gate.ticket() == nil && acquisitions == 0)
     }
 
@@ -621,8 +623,8 @@ struct OverlayHUDTests {
         // The single bezel starts on the HUD rect and ends on the panel bounds (radius HUD → 12).
         #expect(morphState.bezel().rect == hudRect && morphState.bezel().cornerRadius == 16)
         #expect(morphState.bezel(at: 1).rect == morphState.panelBounds && morphState.bezel(at: 1).cornerRadius == 12)
-        // Non-shared chrome stays hidden until 0.45 and is fully in at 0.90.
-        #expect(morphState.chromeAlpha(at: 0.45) == 0 && morphState.chromeAlpha(at: 0.9) == 1)
+        // Non-shared chrome stays hidden until 0.58 (after moving cards clear the mode buttons) and is fully in at 0.94.
+        #expect(morphState.chromeAlpha(at: 0.58) == 0 && morphState.chromeAlpha(at: 0.94) == 1)
         let atStart = try SwiftalSnapshot.render(root: SwiftalMorphView(state: morphState), viewport: targets.panelSize, clearColor: .clear)
         morphState.progress = 0.5
         let atMid = try SwiftalSnapshot.render(root: SwiftalMorphView(state: morphState), viewport: targets.panelSize, clearColor: .clear)
@@ -1132,17 +1134,19 @@ struct OverlayHUDTests {
         deck.advanceBloom(to: CACurrentMediaTime() + 0.2)
         #expect(deck.bloomScale == 1 && window.frame == restFrame && !deck.isBloomAnimating)
 
-        // Hover again to full bloom and expand: flight starts from the swollen HUD rect (zero snap-back).
+        // Hover again to full bloom and expand: `hudRectInPanel` uses the rest HUD rect while `host.layer` carries
+        // the corner-anchored 1.07x scale across the resize boundary (zero 1-frame unscale flash), settling to 1.0x.
         pointer = CGPoint(x: restFrame.midX, y: restFrame.midY)
         deck.handlePointerMoved(pointer)
         deck.advanceBloom(to: CACurrentMediaTime() + 0.5)
-        let swollenFrame = window.frame
+        let swollenScale = deck.bloomScale
         deck.expand()
         #expect(deck.mode == .expanding && deck.panel.deck.isFlying && deck.bloomScale == 1)
-        #expect(abs(CGFloat(deck.panel.deck.hudRectInPanel.width) - swollenFrame.width) < 1)
-        #expect(CATransform3DIsIdentity(host.layer?.transform ?? CATransform3DIdentity))
+        #expect(abs(CGFloat(deck.panel.deck.hudRectInPanel.width) - restFrame.width) < 1)
+        #expect(abs((host.layer?.transform.m11 ?? 0) - swollenScale) < 1e-4)
         deck.completeFlight()
         #expect(deck.mode == .expanded)
+        #expect(CATransform3DIsIdentity(host.layer?.transform ?? CATransform3DIdentity))
 
         // Collapse enters flight immediately at expansion == 1 with isFlying == true.
         deck.collapse()
@@ -1150,5 +1154,25 @@ struct OverlayHUDTests {
         #expect(deck.panel.deck.isFlying)
         deck.completeFlight()
         #expect(deck.mode == .compact && window.frame == restFrame)
+
+        // P0: Metal layer contentsGravity stays corner-pinned (never `.resize`) to eliminate 1-frame resize stretch/squash.
+        #expect(host.metalView.layer?.contentsGravity == .bottomRight)
+        #expect(host.metalView.layer?.masksToBounds == true)
+
+        // P1: Edge-safe clip excludes the footer band on topRight until the bezel covers it, and converges at t = 1.
+        let topRightHUD = Rect2D(x: 52, y: 0, width: 328, height: 88)
+        let topRightMorph = SwiftalMorphState(hud: hudPres, panel: panelData, theme: Theme(), corner: .topRight,
+                                              hudRectInPanel: topRightHUD, targets: targets, fanRotors: [])
+        let midClip = topRightMorph.panelClip(at: 0.75)
+        let footerTop = Float(panelSize.height) - Float(S.sectionGap + S.buttonHeight + S.panelInset)
+        #expect(midClip.maxY <= footerTop + 0.5, "footer must never be horizontally sliced mid-flight")
+        #expect(topRightMorph.panelClip(at: 1) == topRightMorph.panelBounds)
+
+        // P1: Cross-board NET flight arcs cleanly below the schematic midpoint while crossing center.
+        let netStart = Rect2D(x: 320, y: 8, width: 46, height: 38)
+        let netTarget = try #require(targets.metricRects[.network])
+        let netMid = SwiftalMorphView.cardFlightRect(start: netStart, target: netTarget, row: 2,
+                                                     schematic: targets.schematicRect, t: 0.52)
+        #expect(netMid.midY > targets.schematicRect.maxY, "NET must arc cleanly below the schematic board")
     }
 }

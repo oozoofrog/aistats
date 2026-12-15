@@ -89,10 +89,14 @@ struct HUDElementGeometry: Equatable, Sendable {
     let footerRight: CGFloat
     let footerY: CGFloat
     let badgeWidth: CGFloat
+    let telemetryWidth: CGFloat
 
-    static func compute(presentation p: OverlayPresentation, hudRect: Rect2D) -> HUDElementGeometry {
+    /// Computes exact top-down HUD internal rects inside `hudRect`, uniformly scaled by `scale`
+    /// (`1.0` at rest; `1.07` when handing off directly from compact HUD hover bloom so zero pixels jump).
+    static func compute(presentation p: OverlayPresentation, hudRect: Rect2D, scale: Float = 1) -> HUDElementGeometry {
+        let s = CGFloat(max(0.5, scale))
         let xray = p.style == .xray
-        let w = CGFloat(hudRect.width)
+        let w = CGFloat(hudRect.width) / s
         let ox = CGFloat(hudRect.x), oy = CGFloat(hudRect.y)
         let right = w - (xray ? 12 : 17)
         let badgeWidth: CGFloat = p.showsAgentBadge ? p.badgeWidth - (xray ? 10 : 0) : 0
@@ -100,9 +104,9 @@ struct HUDElementGeometry: Equatable, Sendable {
         let y: CGFloat = xray ? 26 : 24
 
         let schematicRect: Rect2D? = xray
-            ? Rect2D(ox + 4, oy + 5, 86, 78)
+            ? Rect2D(ox + 4 * s, oy + 5 * s, 86 * s, 78 * s)
             : nil
-        let gaugeBounds = Rect2D(ox + x, oy + y - 16, 15, 34)
+        let gaugeBounds = Rect2D(ox + x * s, oy + (y - 16) * s, 15 * s, 34 * s)
 
         let start = x + (xray ? 16 : 22)
         let reserved = xray ? 0 : badgeWidth
@@ -111,8 +115,8 @@ struct HUDElementGeometry: Equatable, Sendable {
             let cellW = (right - reserved - start) / CGFloat(p.cells.count)
             for (index, cell) in p.cells.enumerated() {
                 if let id = MetricID(rawValue: cell.metric.rawValue) {
-                    metricSlots[id] = MetricSlot(left: ox + start + CGFloat(index) * cellW,
-                                                 centerY: oy + y, width: cellW)
+                    metricSlots[id] = MetricSlot(left: ox + (start + CGFloat(index) * cellW) * s,
+                                                 centerY: oy + y * s, width: cellW * s)
                 }
             }
         }
@@ -122,13 +126,14 @@ struct HUDElementGeometry: Equatable, Sendable {
         let pillWidth = telemetry.isEmpty ? 0 : min(available, CGFloat(telemetry.count * 6 + 12))
         let footerRight = xray ? (90 + right + pillWidth + badgeWidth) / 2 : right
         let telemetryRect: Rect2D? = pillWidth > 0
-            ? Rect2D(ox + footerRight - badgeWidth - pillWidth, oy + 53, pillWidth, 20)
+            ? Rect2D(ox + (footerRight - badgeWidth - pillWidth) * s, oy + 53 * s, pillWidth * s, 20 * s)
             : nil
 
         return HUDElementGeometry(bounds: hudRect, schematicRect: schematicRect,
-                                  gaugeOriginX: ox + x, gaugeOriginY: oy + y, gaugeBounds: gaugeBounds,
+                                  gaugeOriginX: ox + x * s, gaugeOriginY: oy + y * s, gaugeBounds: gaugeBounds,
                                   metricSlots: metricSlots, telemetryRect: telemetryRect,
-                                  footerRight: ox + footerRight, footerY: oy + (xray ? 63 : 24), badgeWidth: badgeWidth)
+                                  footerRight: ox + footerRight * s, footerY: oy + (xray ? 63 : 24) * s,
+                                  badgeWidth: badgeWidth * s, telemetryWidth: pillWidth * s)
     }
 
     /// Converts AppKit bottom-up screen rects into Swiftal top-down coordinates inside `panelFrame`.
@@ -179,6 +184,8 @@ struct SwiftalMorphState: Sendable {
     var selectedMetric: MetricID = .cpu
     var selectedImplant: ImplantSlotID = .dock
     var implantBlend: Float = 0
+    /// Hover-bloom scale at flight start (`1.0` at rest, `~1.07` on hover-expand handoff).
+    var startScale: Float = 1
     /// The deck's `expansion`: `0.0` = compact HUD layout, `1.0` = expanded Main Panel layout.
     var progress: Float = 0
 
@@ -192,13 +199,14 @@ struct SwiftalMorphState: Sendable {
 
     var geometry: Float { Self.geometry(progress) }
 
-    /// The single bezel of the deck at an expansion: the resting HUD bezel at `0`, the resting Main Panel bezel
-    /// at `1` (rect, radius and colors follow `geometry`).
+    /// The single pure-Swiftal `.glassPanel` bezel of the deck at an expansion: the resting HUD glass bezel at `0`,
+    /// the resting Main Panel obsidian bezel at `1`.
     func bezel(at t: Float? = nil) -> SwiftalBezelFrame.Style {
+        let g = Self.geometry(t ?? progress)
         let hudStyle = SwiftalBezelFrame.hud(rect: hudRectInPanel, presentation: hud, theme: theme)
         let panelStyle = SwiftalBezelFrame.panel(rect: panelBounds, strain: panel.strain, theme: theme,
                                                  alerts: panel.alertSeverity)
-        return SwiftalBezelFrame.interpolated(hudStyle, panelStyle, Self.geometry(t ?? progress))
+        return SwiftalBezelFrame.interpolated(hudStyle, panelStyle, g)
     }
 
     func containerRect() -> (rect: Rect2D, cornerRadius: Float) {
@@ -206,36 +214,51 @@ struct SwiftalMorphState: Sendable {
         return (style.rect, style.cornerRadius)
     }
 
-    /// Rectangular clip of the Main Panel subtree while it fades in: pulls in by the rounded corner wedge during
-    /// travel and eases that inset to `0` by `t = 1` so landing on the settled panel has zero edge jump.
+    /// Rectangular clip of the Main Panel subtree while it fades in:
+    /// - Pulls in by the rounded corner wedge during travel and eases to `0` by `t = 1`.
+    /// - Keeps the header (`y < 94`) and footer (`y > height - 56`) excluded until the bezel fully encloses their
+    ///   button bounds (`r.y <= panelInset` / `r.maxY >= panelH - panelInset`), then `SwiftalMorphView.drawBase`
+    ///   fades them in smoothly so buttons are neither sliced mid-flight nor popped in a single frame.
     func panelClip(at t: Float? = nil) -> Rect2D {
         let g = Self.geometry(t ?? progress)
         let style = bezel(at: t)
         let wedgeFade = 1 - SwiftalSharedComponents.smoothstep(0.82, 1.0, g)
         let d = (0.3 * style.cornerRadius + style.borderWidth) * wedgeFade
         let r = style.rect
-        return Rect2D(x: r.x + d, y: r.y + d, width: max(0, r.width - 2 * d), height: max(0, r.height - 2 * d))
+        var minY = r.y + d
+        var maxY = r.maxY - d
+        let panelH = targets.panelSize.height
+        let inset = Float(S.panelInset)
+        let headerBand = inset + Float(S.headerHeight + S.sectionGap)
+        let footerBand = Float(S.sectionGap + S.buttonHeight) + inset
+        if g < 0.999 {
+            if r.y > inset { minY = max(minY, headerBand) }
+            if r.maxY < panelH - inset { maxY = min(maxY, panelH - footerBand) }
+        }
+        return Rect2D(x: r.x + d, y: minY, width: max(0, r.width - 2 * d), height: max(0, maxY - minY))
     }
 
     /// Opacity of the non-shared Main Panel chrome (header + Z-rail, inspector, SCAN, footer, `z = -36` grid):
-    /// `0` until `0.45`, `1` from `0.90`, always behind the single bezel veil.
+    /// waits until moving cards have cleared the `INTERNAL/IMPLANTS` button band (`[0.58, 0.94]`).
     func chromeAlpha(at t: Float? = nil) -> Float {
-        SwiftalSharedComponents.smoothstep(0.45, 0.90, t ?? progress)
+        SwiftalSharedComponents.smoothstep(0.58, 0.94, t ?? progress)
     }
 
-    /// Opacity of the veil (the bezel fill drawn again above the panel's non-shared content) and of the backdrop
-    /// under the panel. Together they composite to exactly the interpolated bezel fill.
+    /// Opacity of the `.glassPanel` top veil (drawn above fading panel chrome, carrying the specular highlight so
+    /// the top rim never dims at `t = 0`) and of the flat under-chrome backdrop.
+    /// Together they composite to exactly the interpolated bezel fill opacity (`style.fill.a * style.fillOpacity`).
     func fillLayers(at t: Float? = nil) -> (backdrop: Float, veil: Float) {
         let t = SwiftalSharedComponents.clamp01(t ?? progress)
-        let a = bezel(at: t).fill.a
-        let veil = a * (1 - SwiftalSharedComponents.smoothstep(0.45, 0.88, t))
+        let style = bezel(at: t)
+        let a = style.fill.a * style.fillOpacity
+        let veil = a * (1 - SwiftalSharedComponents.smoothstep(0.54, 0.92, t))
         guard a < 1, veil < 1 else { return (1, veil) }
         return (max(0, 1 - (1 - a) / (1 - veil)), veil)
     }
 }
 
-/// Bezel fill and the panel's background grid under the masked Main Panel during a morph. Always present in
-/// the host's `ZStack` (empty when idle) so the panel keeps its structural identity.
+/// Flat under-chrome fill and fading `z = -36` grid beneath the masked Main Panel during a morph.
+/// The `.glassPanel` specular highlight rides on top in `SwiftalMorphView.drawBase` so it matches resting HUD 1:1.
 struct SwiftalMorphBackdrop: SwiftalView {
     let state: SwiftalMorphState?
 
@@ -245,11 +268,9 @@ struct SwiftalMorphBackdrop: SwiftalView {
             let style = state.bezel()
             let layers = state.fillLayers()
             if layers.backdrop > 0.001 {
-                var fill = style
-                fill.fill = style.fill.opacity(layers.backdrop / max(1e-3, style.fill.a))
-                SwiftalBezelFrame.drawFill(&out, fill)
+                SwiftalBezelFrame.drawVeil(&out, style, opacity: layers.backdrop / max(1e-3, style.fill.a))
             }
-            let gridAlpha = SwiftalSharedComponents.smoothstep(0.45, 0.95, state.progress)
+            let gridAlpha = SwiftalSharedComponents.smoothstep(0.54, 0.96, state.progress) * PanelSpatial.gridBrightness
             guard gridAlpha > 0.01 else { return }
             SwiftalMainPanelView.drawGrid(&out, frame: style.rect, theme: state.theme, animated: !state.theme.options.reduceMotion,
                                           pinnedPhase: nil, rounded: true, alpha: gridAlpha)
@@ -282,21 +303,47 @@ struct SwiftalMorphView: SwiftalView {
 
     private func drawBase(_ out: inout PrimitiveEmitter) {
         let t = state.geometry
-        let hudGeo = HUDElementGeometry.compute(presentation: state.hud, hudRect: state.hudRectInPanel)
+        let hudGeo = HUDElementGeometry.compute(presentation: state.hud, hudRect: state.hudRectInPanel, scale: state.startScale)
         let options = state.theme.options
         let detail = (options.increaseContrast ? Ink.text : Ink.muted).rgba
 
-        // 1. The single bezel: veil over the panel's non-shared content, rim and corner L-brackets.
+        // 1. The single pure-Swiftal `.glassPanel` bezel: carries the top specular highlight + fading veil above
+        //    panel chrome (pixel-identical to resting HUD at `t = 0`), then smooth header/footer band reveals, rim,
+        //    and corner L-brackets.
         let style = state.bezel()
         let veil = state.fillLayers().veil
-        if veil > 0.001 {
-            var cover = style
-            cover.fill = style.fill.opacity(veil / max(1e-3, style.fill.a))
-            SwiftalBezelFrame.drawFill(&out, cover)
+        if veil > 0.001 || style.specular > 0.001 {
+            var glass = style
+            glass.fillOpacity = veil / max(1e-3, style.fill.a)
+            SwiftalBezelFrame.drawFill(&out, glass)
+        }
+        // Smooth edge band reveals once the bezel encloses the header/footer buttons (no 1-frame pop-in).
+        let panelH = state.targets.panelSize.height
+        let inset = Float(S.panelInset)
+        let r = style.rect
+        if r.maxY >= panelH - inset && r.maxY < panelH - 0.5 {
+            let footerBand = Float(S.sectionGap + S.buttonHeight) + inset
+            let reveal = SwiftalSharedComponents.smoothstep(panelH - inset, panelH - 0.5, r.maxY)
+            let cover = (1 - reveal) * state.chromeAlpha()
+            if cover > 0.01 {
+                out.roundedRect(Rect2D(x: r.x + 2, y: panelH - footerBand, width: max(0, r.width - 4),
+                                       height: max(0, r.maxY - (panelH - footerBand) - 1)),
+                                fill: style.fill.opacity(cover * style.fillOpacity), cornerRadius: 0)
+            }
+        }
+        if r.y <= inset && r.y > 0.5 {
+            let headerBand = inset + Float(S.headerHeight + S.sectionGap)
+            let reveal = 1 - SwiftalSharedComponents.smoothstep(0.5, inset, r.y)
+            let cover = (1 - reveal) * state.chromeAlpha()
+            if cover > 0.01 {
+                out.roundedRect(Rect2D(x: r.x + 2, y: r.y + 1, width: max(0, r.width - 4),
+                                       height: max(0, headerBand - r.y - 1)),
+                                fill: style.fill.opacity(cover * style.fillOpacity), cornerRadius: 0)
+            }
         }
         SwiftalBezelFrame.drawRim(&out, style)
 
-        // 2. Non-shared slots fade in at their `Z0` positions underneath every moving part.
+        // 2. Non-shared slots (e.g. PWR/BAT) fade in in lockstep with the panel chrome.
         drawMetrics(&out, hudGeo: hudGeo, options: options, detail: detail, t: t, shared: false)
 
         // 3. Shared Component #1: Mac X-Ray schematic + continuously spinning GPU fans.
@@ -305,11 +352,12 @@ struct SwiftalMorphView: SwiftalView {
 
     private func drawMovingCards(_ out: inout PrimitiveEmitter) {
         let t = state.geometry
-        let hudGeo = HUDElementGeometry.compute(presentation: state.hud, hudRect: state.hudRectInPanel)
+        let hudGeo = HUDElementGeometry.compute(presentation: state.hud, hudRect: state.hudRectInPanel, scale: state.startScale)
         let options = state.theme.options
         let detail = (options.increaseContrast ? Ink.text : Ink.muted).rgba
 
-        // 4. Shared Component #2: 7-segment strain gauge (identical code as HUD & Main Panel).
+        // 4. Shared Component #2: 7-segment strain gauge leads slightly so it clears the fan before the schematic grows.
+        let gaugeT = SwiftalSharedComponents.smoothstep(0.0, 0.78, t)
         SwiftalStrainGauge.drawInterpolated(&out,
                                             compactOriginX: hudGeo.gaugeOriginX,
                                             compactOriginY: hudGeo.gaugeOriginY,
@@ -318,23 +366,24 @@ struct SwiftalMorphView: SwiftalView {
                                             strain: state.panel.strain,
                                             theme: state.theme,
                                             options: options,
-                                            t: t)
+                                            t: gaugeT,
+                                            startScale: state.startScale,
+                                            bezel: state.bezel().rect)
 
-        // 5. Shared Component #3: Individual metric cells (identical code as HUD & Main Panel), on top: their
-        // opaque cards slide over the schematic instead of mixing text with it.
+        // 5. Shared Component #3: Individual metric cells on staged non-colliding paths.
         drawMetrics(&out, hudGeo: hudGeo, options: options, detail: detail, t: t, shared: true)
 
-        // 6. Compact telemetry pill and agent badge fade out as the panel's inspector reveals beneath.
+        // 6. Compact telemetry pill & agent badge fade out swiftly (`[0, 0.20]`) to clear the lower runway.
         drawTelemetryPill(&out, hudGeo: hudGeo, t: state.progress)
         drawAgentBadge(&out, hudGeo: hudGeo, t: state.progress)
     }
 
     private func drawAgentBadge(_ out: inout PrimitiveEmitter, hudGeo: HUDElementGeometry, t: Float) {
-        let alpha = 1 - SwiftalSharedComponents.smoothstep(0, 0.30, t)
+        let alpha = 1 - SwiftalSharedComponents.smoothstep(0, 0.14, t)
         guard alpha > 0.01, state.hud.showsAgentBadge else { return }
         SwiftalOverlayHUDView.agentBadge(&out, presentation: state.hud, end: hudGeo.footerRight, centerY: hudGeo.footerY,
                                          badgeWidth: hudGeo.badgeWidth, xray: state.hud.style == .xray,
-                                         options: state.theme.options, alpha: alpha)
+                                         options: state.theme.options, alpha: alpha, scale: state.startScale)
     }
 
     private func drawSchematic(_ out: inout PrimitiveEmitter, hudGeo: HUDElementGeometry, t: Float) {
@@ -343,8 +392,21 @@ struct SwiftalMorphView: SwiftalView {
                                                    width: max(48, hudGeo.bounds.height - 16),
                                                    height: max(48, hudGeo.bounds.height - 16))
         if hudGeo.schematicRect == nil && t < 0.06 { return }
-        let rect = SwiftalSharedComponents.lerpRect(start, target, t)
-        let scale = SwiftalSharedComponents.lerp(hudGeo.schematicRect == nil ? 0.45 : 0.5, 1.0, t)
+        // Drop the schematic vertically FIRST into the expanding lower space, opening a clean top highway for
+        // the strain gauge, CPU, and GPU to glide left without crossing over the fan or board.
+        let sy = SwiftalSharedComponents.smoothstep(0.02, 0.56, t)
+        let sx = SwiftalSharedComponents.smoothstep(0.18, 0.82, t)
+        let sizeT = SwiftalSharedComponents.smoothstep(0.10, 0.84, t)
+        let bezelRect = state.bezel().rect
+        let w = SwiftalSharedComponents.lerp(start.width, target.width, sizeT)
+        let h = SwiftalSharedComponents.lerp(start.height, target.height, sizeT)
+        let rawX = SwiftalSharedComponents.lerp(start.x, target.x, sx)
+        let rawY = SwiftalSharedComponents.lerp(start.y, target.y, sy)
+        let minY = bezelRect.y
+        let maxY = max(minY, bezelRect.maxY - h)
+        let rect = Rect2D(x: rawX, y: min(maxY, max(minY, rawY)), width: w, height: h)
+        let startSchematicScale = (hudGeo.schematicRect == nil ? 0.45 : 0.5) * state.startScale
+        let scale = SwiftalSharedComponents.lerp(startSchematicScale, 1.0, sizeT)
         let layout = MacAnatomyLayout(state.panel.screen.hardware.formFactor)
         let readings = CutawayReadings(state.panel.screen, strain: state.panel.strain,
                                        options: state.theme.options, metrics: state.panel.metrics)
@@ -359,9 +421,64 @@ struct SwiftalMorphView: SwiftalView {
                                         selectedImplant: effectiveImplantBlend >= 0.5 ? state.selectedImplant : nil,
                                         externalDevices: state.panel.screen.externalDevices,
                                         ice: state.panel.screen.iceShield)
+        let leaderAlpha = SwiftalSharedComponents.smoothstep(0.78, 0.98, t)
         scene.draw(&out, in: CGRect(x: CGFloat(rect.x), y: CGFloat(rect.y),
                                     width: CGFloat(rect.width), height: CGFloat(rect.height)),
-                   scale: scale, showLeaders: t > 0.72, miniatureFillAlpha: 1 - t)
+                   scale: scale, leaderAlpha: leaderAlpha, miniatureFillAlpha: 1 - sizeT)
+    }
+
+    /// Staged non-colliding trajectory for one shared metric cell:
+    /// - Left-column cards (`CPU`, `GPU`): glide LEFT early across the cleared top highway above the descending
+    ///   schematic, then drop cleanly down the left column (never crossing the fan, board, or mode buttons).
+    /// - Right-column cards (`MEM`, `DISK`): stay in the right rail and drop cleanly into rows 0 & 1.
+    /// - Cross-board Row 2 (`NET`): drops down the right rail first, then sweeps cleanly beneath the schematic
+    ///   into bottom-left `row 2`.
+    /// Every flying card is strictly clamped inside `bezel` so no card can ever protrude beyond the glass rim.
+    static func cardFlightRect(start: Rect2D, target: Rect2D, row: Int, schematic: Rect2D,
+                               bezel: Rect2D? = nil, t: Float) -> Rect2D {
+        let u = SwiftalSharedComponents.clamp01(t)
+        let leftColumn = target.midX < schematic.midX
+        let crossesCenter = (start.midX > schematic.midX && target.midX < schematic.midX)
+            || (start.midX < schematic.midX && target.midX > schematic.midX)
+        let tx: Float
+        let ty: Float
+        var arcY: Float = 0
+        if row == 2 && crossesCenter {
+            ty = SwiftalSharedComponents.smoothstep(0.04, 0.52, u)
+            tx = SwiftalSharedComponents.smoothstep(0.40, 0.90, u)
+            let arcPhase = SwiftalSharedComponents.clamp01((u - 0.24) / 0.66)
+            let clearance = max(0, schematic.maxY + 14 - target.midY)
+            arcY = clearance * sin(.pi * arcPhase)
+        } else if leftColumn && row == 0 {
+            // CPU stays in the upper highway while gliding left, then settles into row 0 above GPU.
+            tx = SwiftalSharedComponents.smoothstep(0.02, 0.48, u)
+            ty = SwiftalSharedComponents.smoothstep(0.30, 0.74, u)
+        } else if leftColumn && row == 1 {
+            // GPU drops below CPU first so their digits never overlap, then settles into left row 1.
+            ty = SwiftalSharedComponents.smoothstep(0.02, 0.48, u)
+            tx = SwiftalSharedComponents.smoothstep(0.18, 0.74, u)
+        } else if row == 0 {
+            // MEM glides to the outer right lane while high, clearing DISK below.
+            tx = SwiftalSharedComponents.smoothstep(0.02, 0.46, u)
+            ty = SwiftalSharedComponents.smoothstep(0.30, 0.78, u)
+        } else {
+            // DISK drops straight down from its inner HUD lane first, then opens into right row 1 below MEM.
+            ty = SwiftalSharedComponents.smoothstep(0.02, 0.48, u)
+            tx = SwiftalSharedComponents.smoothstep(0.24, 0.78, u)
+        }
+        let sizeT = SwiftalSharedComponents.smoothstep(0.38, 0.90, u)
+        let w = SwiftalSharedComponents.lerp(start.width, target.width, sizeT)
+        let h = SwiftalSharedComponents.lerp(start.height, target.height, sizeT)
+        let cx = SwiftalSharedComponents.lerp(start.midX, target.midX, tx)
+        let cy = SwiftalSharedComponents.lerp(start.midY, target.midY, ty) + arcY
+        var x = cx - w * 0.5
+        var y = cy - h * 0.5
+        if let bezel, bezel.width > w + 16, bezel.height > h + 16 {
+            let pad: Float = 8
+            x = min(bezel.maxX - pad - w, max(bezel.x + pad, x))
+            y = min(bezel.maxY - pad - h, max(bezel.y + pad, y))
+        }
+        return Rect2D(x: x, y: y, width: w, height: h)
     }
 
     private func drawMetrics(_ out: inout PrimitiveEmitter, hudGeo: HUDElementGeometry,
@@ -372,9 +489,10 @@ struct SwiftalMorphView: SwiftalView {
             }
         )
         let xray = state.hud.style == .xray
-        // Non-shared slots are panel chrome: they share its `[0.45, 0.90]` fade.
+        // Non-shared slots share the panel chrome fade so PWR/BAT never appears ahead of the header.
         let nonSharedAlpha = state.chromeAlpha()
         let effectiveImplantBlend = state.implantBlend * SwiftalSharedComponents.smoothstep(0.30, 0.96, t)
+        let s = CGFloat(state.startScale)
 
         for id in MetricID.allCases {
             guard let target = state.targets.metricRects[id],
@@ -388,13 +506,12 @@ struct SwiftalMorphView: SwiftalView {
 
             if let slot = hudGeo.metricSlots[id], let hudCell = cellByID[id] {
                 guard shared else { continue }
-                // Lower `Z0` rows trail slightly, so cells that sit side by side in the HUD separate vertically
-                // before they converge on a column.
                 let row = state.targets.metricRects.values.filter { abs($0.x - target.x) < 1 && $0.y < target.y - 1 }.count
-                let t = row == 0 ? t : pow(t, 1 + 0.12 * Float(row))
+                let startRect = Rect2D(slot.left, slot.centerY - 18 * s, slot.width, 38 * s)
+                let rect = Self.cardFlightRect(start: startRect, target: target, row: row,
+                                               schematic: state.targets.schematicRect,
+                                               bezel: state.bezel().rect, t: t)
                 if effectiveImplantBlend > 0.01 && t > 0.65 {
-                    let startRect = Rect2D(slot.left, slot.centerY - 18, slot.width, 38)
-                    let rect = SwiftalSharedComponents.lerpRect(startRect, target, t)
                     SwiftalImplantCell.drawBlended(&out, frame: rect, id: id, metric: display, label: label,
                                                    fault: fault, metricActive: active,
                                                    implant: implant, implantActive: implantActive,
@@ -402,14 +519,16 @@ struct SwiftalMorphView: SwiftalView {
                                                    detail: detail, blend: effectiveImplantBlend)
                 } else {
                     SwiftalMetricCell.drawInterpolated(&out,
-                                                       compactLeft: slot.left, compactCenterY: slot.centerY, compactWidth: slot.width,
+                                                       rect: rect,
+                                                       compactWidth: slot.width,
                                                        xray: xray, cellCount: state.hud.cells.count, showUpload: state.hud.showUpload,
                                                        hudCell: hudCell, expandedFrame: target, id: id, metric: display,
                                                        label: label, fault: fault, active: active,
-                                                       theme: state.theme, options: options, detail: detail, t: t)
+                                                       theme: state.theme, options: options, detail: detail,
+                                                       t: t, startScale: state.startScale)
                 }
             } else if !shared, nonSharedAlpha > 0.01 {
-                let grow = SwiftalSharedComponents.lerp(0.88, 1.0, nonSharedAlpha)
+                let grow = SwiftalSharedComponents.lerp(0.92, 1.0, nonSharedAlpha)
                 let w = target.width * grow, h = target.height * grow
                 let rect = Rect2D(x: target.x + (target.width - w) * 0.5,
                                   y: target.y + (target.height - h) * 0.5,
@@ -430,13 +549,12 @@ struct SwiftalMorphView: SwiftalView {
     }
 
     private func drawTelemetryPill(_ out: inout PrimitiveEmitter, hudGeo: HUDElementGeometry, t: Float) {
-        let alpha = 1 - SwiftalSharedComponents.smoothstep(0, 0.32, t)
-        guard alpha > 0.01, let pill = hudGeo.telemetryRect, !state.hud.telemetry.isEmpty else { return }
-        out.roundedRect(pill, fill: Ink.ground.rgba.opacity(0.82 * alpha), cornerRadius: 5,
-                        border: Ink.cyan.rgba.opacity(0.45 * alpha), borderWidth: 1)
-        out.text(state.hud.telemetry, frame: pill,
-                 font: FontSpec(family: "JetBrainsMono-Bold", size: 9.5, monospaced: true),
-                 color: Ink.text.rgba.opacity(alpha), alignment: .center)
+        let alpha = 1 - SwiftalSharedComponents.smoothstep(0, 0.14, t)
+        guard alpha > 0.01, hudGeo.telemetryWidth > 0, !state.hud.telemetry.isEmpty else { return }
+        SwiftalOverlayHUDView.telemetryPill(&out, presentation: state.hud, telemetry: state.hud.telemetry,
+                                            width: hudGeo.telemetryWidth, end: hudGeo.footerRight,
+                                            centerY: hudGeo.footerY, badgeWidth: hudGeo.badgeWidth,
+                                            options: state.theme.options, alpha: alpha, scale: state.startScale)
     }
 }
 
@@ -450,6 +568,8 @@ struct SwiftalDeckLayer: Equatable, Sendable {
     /// HUD rect in top-down panel coordinates while the deck flies (`0 < expansion < 1`).
     var hudRectInPanel = Rect2D(x: 0, y: 0, width: 0, height: 0)
     var corner = OverlayCorner.bottomRight
+    /// Hover-bloom scale carried into an expand flight (`1.0` at rest or collapse).
+    var startScale: Float = 1
     /// Live `Z0 SYS` shared-element destinations, extracted once per flight.
     var targets: MorphTargets?
 
@@ -483,6 +603,7 @@ struct SwiftalDeckView: SwiftalView {
                                  fanRotors: state.fanRotors.isEmpty ? hud.fanRotors : state.fanRotors,
                                  selectedMetric: state.selectedMetric, selectedImplant: state.selectedImplant,
                                  implantBlend: state.implantBlend,
+                                 startScale: layer.startScale,
                                  progress: SwiftalSharedComponents.clamp01(layer.expansion))
     }
 

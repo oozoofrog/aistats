@@ -57,9 +57,20 @@ struct SwiftalMacAnatomySection: SwiftalView {
             Canvas { f, out in
                 let left = Rect2D(x: f.x, y: f.y, width: half, height: 24)
                 let right = Rect2D(x: f.x + half + 6, y: f.y, width: half, height: 24)
+                let glassMode = options.gutterEffects && !contrast
                 for (rect, ink) in [(left, Ink.cyan), (right, Ink.magenta)] {
-                    out.chamferRect(rect, cut: 5, fill: Ink.surface.rgba,
-                                    border: ink.rgba.opacity(contrast ? 1 : 0.45), borderWidth: boundary)
+                    if glassMode {
+                        var glass = RenderPrimitive(frame: rect, kind: .glassPanel, fill: Ink.surface.rgba,
+                                                    cornerRadius: 5, param0: 0.55, param1: 0.68,
+                                                    param2: 5, param3: 3.5)
+                        glass.glassGroup = 2
+                        out.emit(glass)
+                        out.chamferRect(rect, cut: 5, fill: .clear,
+                                        border: ink.rgba.opacity(0.45), borderWidth: boundary)
+                    } else {
+                        out.chamferRect(rect, cut: 5, fill: Ink.surface.rgba,
+                                        border: ink.rgba.opacity(contrast ? 1 : 0.45), borderWidth: boundary)
+                    }
                 }
                 let pill = SwiftalSharedComponents.lerpRect(left, right, blend)
                 let pillInk = SwiftalSharedComponents.lerpColor(Ink.cyan.rgba, Ink.magenta.rgba, blend)
@@ -232,7 +243,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
                     .frame(width: size.width, height: size.height)
             } else {
                 Viewport3D(id: PanelSpatial.stageViewportID, camera: PanelSpatial.nestedCamera(size, distance: distance),
-                           depthBuffer: .automatic) {
+                           depthBuffer: .off) {
                     Surface3D(id: PanelSpatial.coreLayer, transform: geo.coreTransform(phases, distance: distance)) { coreContent }
                 }
                 .frame(width: size.width, height: size.height)
@@ -439,6 +450,13 @@ struct SwiftalMacAnatomySection: SwiftalView {
             Self.trace(&out, [p, p + d * 3.5], tick, 0.75)
         }
         let box = Self.reticleBox(geo: geo, aperture: r)
+        if options.gutterEffects && !contrast && a > 0.05 {
+            let pill = Rect2D(x: box.x - 4, y: box.y - 1.5, width: box.width + 8, height: box.height + 3)
+            out.emit(RenderPrimitive(frame: pill, kind: .glassPanel, fill: Ink.ground.rgba,
+                                     borderColor: ink.opacity(0.45), borderWidth: 0.75,
+                                     cornerRadius: 5, param0: 0.72 * a, param1: 0.44 * a,
+                                     param2: 6, param3: 4))
+        }
         let title = L10n.text("anatomy.coreReturn")
         out.emit(TextRun(text: title, frame: box, font: Self.reticleFont(title, width: box.width),
                          color: detail.opacity(a), alignment: .center, lineLimit: 1))
@@ -628,7 +646,13 @@ struct SwiftalMacAnatomySection: SwiftalView {
                     .frame(width: inner, height: Float(S.slotHeight))
             }
             if id == .cpu || id == .gpu { chart(id) }
-            if let trace = traceLeader(id) { traceChip(trace) }
+            if let trace = traceLeader(id) {
+                traceChip(trace)
+            } else if id.originMetric != nil {
+                // Reserve the trace chip's exact height while the first process tree sample arrives after a cold
+                // HUD expand, so the SCAN section below never jumps down 27 pt (54 px) after landing.
+                Canvas { _, _ in }.frame(width: inner, height: 22)
+            }
         }
         return InspectorParts(body: AnySwiftalView(body), ink: Ink.cyan.rgba, label: ax)
     }

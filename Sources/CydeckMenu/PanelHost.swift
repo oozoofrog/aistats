@@ -301,6 +301,8 @@ final class PanelHost {
                 }
             }
             render()
+        } else if next.isFlying {
+            updateEffect()
         }
     }
 
@@ -448,11 +450,19 @@ final class PanelHost {
         let overdrive = data.strain.tier == .cyberpsychosis
         let tear = implantBlend < 0.5 ? Self.schematicTearRect(scene: host.engine.latestScene, size: dimensions,
                                                                scrollOffset: host.scrollOffsetY) : .zero
-        host.setScreenEffect(enabled ? .panel(options: options, launching: transition == .powerOn,
-                                              overdrive: overdrive && transition != .powerOff,
-                                              strain: transition == .powerOff ? nil : data.strain,
-                                              tearRect: tear, sandevistan: transitions.sandevistan,
-                                              ice: data.screen.iceShield) : .off)
+        var effect: CRTScreenEffect = enabled ? .panel(options: options, launching: transition == .powerOn,
+                                                       overdrive: overdrive && transition != .powerOff,
+                                                       strain: transition == .powerOff ? nil : data.strain,
+                                                       tearRect: tear, sandevistan: transitions.sandevistan,
+                                                       ice: data.screen.iceShield) : .off
+        // Blend CRT barrel curvature smoothly from 0 (flat compact HUD) to panel curvature during flight so the
+        // top edge never snaps into a curve away from the Liquid Glass backdrop on frame 0.
+        if deck.isFlying && enabled {
+            let t = SwiftalSharedComponents.clamp01(deck.expansion)
+            effect.curvature *= t
+            effect.vignette *= t
+        }
+        host.setScreenEffect(effect)
         host.animationSuspended = options.reduceMotion
         let fast = transition != nil || !data.strain.faults.isEmpty || overdrive || transitionTask != nil
         host.frameRatePolicy = deck.isFlying ? .capped(120) : options.reduceMotion ? .onDemand : fast ? .capped(60)

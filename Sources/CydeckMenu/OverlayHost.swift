@@ -122,7 +122,6 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private let model: AppModel
     private var theme: Theme
     private let container = NSView()
-    private(set) var glassView: NSView?
     private(set) var mode: Mode = .hidden
     private(set) var origin: Origin = .hud
     private(set) var expansion: Float = 0
@@ -181,6 +180,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let to: Float
         let start: CFTimeInterval
         let duration: CFTimeInterval
+        let bloomScale: CGFloat
+        let corner: OverlayCorner
         let completion: @MainActor () -> Void
     }
 
@@ -437,6 +438,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private func position(_ size: CGSize, animated: Bool) {
         guard let frame = compactFrame(for: size) else { return }
         placement = model.overlayOptions
+        syncDrawableGravity(on: panel.swiftalHostView, corner: model.overlayOptions.corner)
         let previous = window.frame
         let canAnimate = animated && isCompactVisible && allowsMotion && previous.size != frame.size
         finishFrameAnimation()
@@ -547,70 +549,32 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let opaque = !theme.options.gutterEffects
         host.updateClearColor(opaque ? Ink.ground.rgba : .clear)
         host.layer?.cornerRadius = next.style.cornerRadius
-        installGlass(opaque ? nil : next)
+        syncDrawableGravity(on: host, corner: model.overlayOptions.corner)
         window.setAccessibilityLabel(L10n.text("hud.label"))
+    }
+
+    /// Pins `CAMetalLayer.contentsGravity` to the anchored HUD corner (never `.resize`) so the 1-frame window
+    /// resize boundary on `expand` and `landCompact` keeps the previous drawable at 1:1 unscaled pixel size
+    /// instead of stretching vertically to 760 pt or squashing into a 20 px strip.
+    private func syncDrawableGravity(on host: SwiftalHostView?, corner: OverlayCorner) {
+        guard let layer = host?.metalView.layer else { return }
+        layer.contentsGravity = corner.contentsGravity
+        layer.masksToBounds = true
     }
 
     private func configurePanelSurface(_ host: SwiftalHostView?) {
         host?.updateClearColor(.clear)
         host?.layer?.cornerRadius = CydeckDeckPanel.cornerRadius
-        glassView?.isHidden = true
         window.setAccessibilityLabel(L10n.text("menu.popover"))
     }
 
-    /// Liquid Glass (or a HUD blur) behind the compact HUD: a sibling under the one host view, never a wrapper.
-    private func installGlass(_ next: OverlayPresentation?) {
-        guard let next else {
-            glassView?.isHidden = true
-            return
-        }
-        let glass: NSView
-        if let glassView {
-            glass = glassView
-        } else {
-            if #available(macOS 26.0, *) {
-                let view = NSGlassEffectView(frame: container.bounds)
-                view.style = .clear
-                glass = view
-            } else {
-                let view = NSVisualEffectView(frame: container.bounds)
-                view.material = .hudWindow
-                view.blendingMode = .behindWindow
-                view.state = .active
-                glass = view
-            }
-            glass.wantsLayer = true
-            glass.layer?.masksToBounds = true
-            container.addSubview(glass, positioned: .below, relativeTo: panel.controller.view)
-            glassView = glass
-        }
-        glass.frame = container.bounds
-        glass.autoresizingMask = [.width, .height]
-        glass.alphaValue = 1
-        glass.isHidden = false
-        let radius = next.style.cornerRadius
-        glass.layer?.cornerRadius = radius
-        if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
-            glass.cornerRadius = radius
-            let rgb = next.tint
-            let tint = NSColor(srgbRed: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 0.56)
-            if glass.tintColor != tint { glass.tintColor = tint }
-        }
-    }
-
-    /// During the flight the glass stays on the HUD rect and crossfades smoothly with the single bezel.
-    private func updateGlassForFlight(_ rect: Rect2D?) {
-        guard let glass = glassView, !glass.isHidden else { return }
-        guard let rect else {
-            glass.isHidden = true
-            return
-        }
-        let height = container.bounds.height
-        glass.autoresizingMask = []
-        glass.frame = CGRect(x: CGFloat(rect.x), y: height - CGFloat(rect.y + rect.height),
-                             width: CGFloat(rect.width), height: CGFloat(rect.height))
-        let alpha = 1 - SwiftalSharedComponents.smoothstep(0, 0.35, expansion)
-        glass.alphaValue = CGFloat(alpha)
+    /// Keeps the Metal host layer corner radius aligned 1:1 with the single pure-Swiftal `.glassPanel` bezel
+    /// on every flight frame (`hudRadius → panelRadius`), with zero AppKit glass sibling views.
+    private func syncHostCornerRadius(for layer: SwiftalDeckLayer) {
+        let g = SwiftalMorphState.geometry(layer.expansion)
+        let hudRadius = Float((layer.hud?.presentation.style ?? model.overlayOptions.style).cornerRadius)
+        let panelRadius = Float(CydeckDeckPanel.cornerRadius)
+        panel.swiftalHostView?.layer?.cornerRadius = CGFloat(SwiftalSharedComponents.lerp(hudRadius, panelRadius, g))
     }
 
     private func setWindowFrame(_ frame: CGRect) {
@@ -702,50 +666,60 @@ final class DeckHost: NSObject, NSWindowDelegate {
         cancelAutoCollapse()
         stopCompactMotion()
         model.setOverlayVisible(false)
-        let currentHudFrame = window.frame
-        let restHudFrame = bloomRestFrame ?? currentHudFrame
+        let restHudFrame = bloomRestFrame ?? window.frame
+        let flightBloomScale = max(1, bloomScale)
         let corner = model.overlayOptions.corner
         panel.resize(on: screen)
         let panelFrame = OverlayPanelPlacement.morphFrame(for: panel.size, over: restHudFrame, corner: corner,
                                                           visibleFrame: screen.visibleFrame)
-        // Hand off seamlessly from the current hover-bloomed rect (clamped inside `panelFrame`).
-        let clampedW = min(currentHudFrame.width, panelFrame.width)
-        let clampedH = min(currentHudFrame.height, panelFrame.height)
-        let startHudFrame = CGRect(
-            x: max(panelFrame.minX, min(currentHudFrame.minX, panelFrame.maxX - clampedW)),
-            y: max(panelFrame.minY, min(currentHudFrame.minY, panelFrame.maxY - clampedH)),
-            width: clampedW, height: clampedH
-        )
         origin = .hud
         mode = .expanding
         expandedFrame = panelFrame
         // The deck always lands on `Z0 SYS` at its top (CFG closed), so the flight meets live Z0 nodes 1:1.
         panel.prepareForHUDExpand()
         panel.open(on: screen, suppressCRTTransition: true)
-        let rect = HUDElementGeometry.hudRectInPanel(hudFrame: startHudFrame, panelFrame: panelFrame)
+        let rect = HUDElementGeometry.hudRectInPanel(hudFrame: restHudFrame, panelFrame: panelFrame)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        syncDrawableGravity(on: host, corner: corner)
         clearBloomStateWithoutReposition(on: host)
         hudFocus.update(pointer: nil, on: host, options: theme.options,
                         panelHeight: Float(restHudFrame.height), compactHUD: true, animatedExit: false)
-        // Pin glass to the HUD rect BEFORE resizing the window so it never flashes at full panel size.
-        if let glass = glassView, !glass.isHidden {
-            glass.autoresizingMask = []
-            glass.frame = CGRect(x: CGFloat(rect.x), y: panelFrame.height - CGFloat(rect.y + rect.height),
-                                 width: CGFloat(rect.width), height: CGFloat(rect.height))
-            glass.alphaValue = 1
-        }
-        host.layer?.cornerRadius = CydeckDeckPanel.cornerRadius
+        // Keep the host corner radius aligned with the pure-Swiftal `.glassPanel` bezel from frame 0.
+        host.layer?.cornerRadius = hud.style.cornerRadius
         host.engine.withBatchedUpdates {
+            // Reconcile panel state and extract morph targets BEFORE resizing the window so the background
+            // MetalFrameDriver cannot race during a multi-ms layout while `drawableSize` is already 760×1520.
+            panel.reconcile()
+            let canFly = !theme.options.reduceMotion && panel.isExposed
+            let flightLayer: SwiftalDeckLayer?
+            if canFly {
+                // Build flight HUD presentation from the panel's exact live snapshot so CPU/GPU/NET values never jump.
+                let syncedHUD: OverlayPresentation
+                if var snapshot = panel.appliedData?.screen {
+                    snapshot.revision = 0
+                    syncedHUD = OverlayPresentation(screen: snapshot, agentActiveRecently: model.agentActiveRecently,
+                                                    options: theme.options)
+                } else {
+                    syncedHUD = hud
+                }
+                let targets = panel.extractMorphTargets()
+                flightLayer = SwiftalDeckLayer(expansion: 0, hud: makeState(syncedHUD, width: restHudFrame.width),
+                                               hudRectInPanel: rect, corner: corner,
+                                               startScale: 1, targets: targets)
+            } else {
+                flightLayer = nil
+            }
+            // Guard `MetalFrameDriver` during the window resize (`viewport == .zero` skips drawing the stale
+            // compact scene onto the newly resized panel drawable — prevents the 1-frame vertical stretch).
+            host.metalView.renderer.submit(scene: RenderScene(viewport: .zero, scale: 1))
             setWindowFrame(panelFrame)
             host.frame = panel.controller.view.bounds
-            panel.reconcile()
-            guard !theme.options.reduceMotion, panel.isExposed else { return }
-            window.hasShadow = false
-            let targets = panel.extractMorphTargets()
-            panel.setDeck(SwiftalDeckLayer(expansion: 0, hud: makeState(hud, width: startHudFrame.width),
-                                           hudRectInPanel: rect, corner: corner, targets: targets))
+            if let flightLayer {
+                window.hasShadow = false
+                panel.setDeck(flightLayer)
+            }
         }
         guard panel.deck.isFlying else {
             CATransaction.commit()
@@ -753,10 +727,16 @@ final class DeckHost: NSObject, NSWindowDelegate {
             return
         }
         _ = host.engine.buildSceneSync()
-        updateGlassForFlight(rect)
+        if let metalLayer = host.metalView.layer as? CAMetalLayer {
+            host.metalView.renderer.render(to: metalLayer)
+        }
+        // Keep the corner-anchored 1.07× bloom scale across the resize boundary so BOTH the outgoing compact
+        // drawable and incoming panel flight drawable match pixel-for-pixel (0 px 1-frame unscale snap).
+        applyCornerScale(flightBloomScale, corner: corner, on: host)
+        syncHostCornerRadius(for: panel.deck)
         CATransaction.commit()
         let gen = generation
-        startFlight(from: 0, to: 1, duration: Motion.deckExpand) { [weak self] in
+        startFlight(from: 0, to: 1, duration: Motion.deckExpand, bloomScale: flightBloomScale, corner: corner) { [weak self] in
             guard let self, self.generation == gen else { return }
             self.settleExpanded()
         }
@@ -843,20 +823,13 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let targets = panel.extractMorphTargets()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        syncDrawableGravity(on: host, corner: corner)
         window.hasShadow = false
-        if theme.options.gutterEffects {
-            installGlass(next)
-            if let glass = glassView {
-                glass.autoresizingMask = []
-                glass.frame = CGRect(x: CGFloat(rect.x), y: deckFrame.height - CGFloat(rect.y + rect.height),
-                                     width: CGFloat(rect.width), height: CGFloat(rect.height))
-                glass.alphaValue = 0
-                glass.isHidden = false
-            }
-        }
+        let collapseLayer = SwiftalDeckLayer(expansion: 1, hud: makeState(next, width: target.width),
+                                             hudRectInPanel: rect, corner: corner, targets: targets)
+        syncHostCornerRadius(for: collapseLayer)
         host.engine.withBatchedUpdates {
-            panel.setDeck(SwiftalDeckLayer(expansion: 1, hud: makeState(next, width: target.width),
-                                           hudRectInPanel: rect, corner: corner, targets: targets))
+            panel.setDeck(collapseLayer)
         }
         _ = host.engine.buildSceneSync()
         CATransaction.commit()
@@ -873,8 +846,12 @@ final class DeckHost: NSObject, NSWindowDelegate {
             finishHide()
             return
         }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        syncDrawableGravity(on: host, corner: model.overlayOptions.corner)
         host.engine.withBatchedUpdates {
             panel.endExposureKeepingSurface()
+            host.metalView.renderer.submit(scene: RenderScene(viewport: .zero, scale: 1))
             setWindowFrame(frame)
             mode = .compact
             origin = .hud
@@ -884,7 +861,11 @@ final class DeckHost: NSObject, NSWindowDelegate {
             panel.setDeck(compactLayer(next, width: frame.width))
         }
         _ = host.engine.buildSceneSync()
+        if let metalLayer = host.metalView.layer as? CAMetalLayer {
+            host.metalView.renderer.render(to: metalLayer)
+        }
         configureCompactSurface(host, next)
+        CATransaction.commit()
         window.hasShadow = true
         window.invalidateShadow()
         window.orderFrontRegardless()
@@ -952,21 +933,21 @@ final class DeckHost: NSObject, NSWindowDelegate {
         panel.setDeck(SwiftalDeckLayer())
         presentation = nil
         placement = nil
-        glassView?.removeFromSuperview()
-        glassView = nil
         model.setOverlayVisible(false)
     }
 
     // MARK: - Flight
 
     private func startFlight(from: Float, to: Float, duration: CFTimeInterval,
+                             bloomScale: CGFloat = 1, corner: OverlayCorner = .bottomRight,
                              completion: @escaping @MainActor () -> Void) {
         stopFlight()
         if let host = panel.swiftalHostView {
             host.animationSuspended = false
             host.frameRatePolicy = .capped(Int(Motion.oneShotFPS))
         }
-        flight = Flight(from: from, to: to, start: CACurrentMediaTime(), duration: duration, completion: completion)
+        flight = Flight(from: from, to: to, start: CACurrentMediaTime(), duration: duration,
+                        bloomScale: bloomScale, corner: corner, completion: completion)
         let link = window.displayLink(target: self, selector: #selector(stepFlight(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
@@ -993,10 +974,15 @@ final class DeckHost: NSObject, NSWindowDelegate {
         if let host = panel.swiftalHostView {
             host.engine.withBatchedUpdates { panel.setDeck(layer) }
             _ = host.engine.buildSceneSync()
+            if flight.bloomScale > 1.0005 {
+                let settle = CGFloat(SwiftalSharedComponents.smoothstep(0, 0.24, value))
+                let s = flight.bloomScale + (1 - flight.bloomScale) * settle
+                applyCornerScale(s, corner: flight.corner, on: host)
+            }
         } else {
             panel.setDeck(layer)
         }
-        updateGlassForFlight(layer.hudRectInPanel)
+        syncHostCornerRadius(for: layer)
         CATransaction.commit()
         if raw >= 1 { completeFlight() }
     }
@@ -1011,7 +997,27 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private func stopFlight() {
         link?.invalidate()
         link = nil
+        if let f = flight, f.bloomScale > 1.0005 {
+            panel.swiftalHostView?.layer?.transform = CATransform3DIdentity
+        }
         flight = nil
+    }
+
+    /// Scales `host.layer` uniformly around the HUD's anchored window corner (AppKit bottom-left coordinates).
+    private func applyCornerScale(_ scale: CGFloat, corner: OverlayCorner, on host: SwiftalHostView) {
+        guard let layer = host.layer else { return }
+        if abs(scale - 1) < 0.0005 {
+            layer.transform = CATransform3DIdentity
+            return
+        }
+        let w = layer.bounds.width, h = layer.bounds.height
+        let px: CGFloat = (corner == .topRight || corner == .bottomRight) ? w : 0
+        let py: CGFloat = (corner == .topLeft || corner == .topRight) ? h : 0
+        let ax = w * layer.anchorPoint.x
+        let ay = h * layer.anchorPoint.y
+        var transform = CATransform3DMakeTranslation((px - ax) * (1 - scale), (py - ay) * (1 - scale), 0)
+        transform = CATransform3DScale(transform, scale, scale, 1)
+        layer.transform = transform
     }
 
     // MARK: - Frame animation (compact)
@@ -1343,4 +1349,16 @@ final class DeckHost: NSObject, NSWindowDelegate {
 
 private extension NSScreen {
     var overlayID: UInt32? { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 }
+}
+
+private extension OverlayCorner {
+    /// Core Animation `contentsGravity` pinning the unscaled Metal drawable to this HUD corner on macOS.
+    var contentsGravity: CALayerContentsGravity {
+        switch self {
+        case .topLeft: .topLeft
+        case .topRight: .topRight
+        case .bottomLeft: .bottomLeft
+        case .bottomRight: .bottomRight
+        }
+    }
 }

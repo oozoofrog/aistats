@@ -65,20 +65,24 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
     func draw(_ out: inout PrimitiveEmitter, size: CGSize, miniature: Bool = false) {
         let placement = miniature ? CGAffineTransform(translationX: 4, y: 5).scaledBy(x: 0.5, y: 0.5) : .identity
         let scale: Float = miniature ? 0.5 : 1
-        draw(&out, size: size, placement: placement, scale: scale, showLeaders: !miniature,
+        draw(&out, size: size, placement: placement, scale: scale, leaderAlpha: miniature ? 0 : 1,
              miniature: miniature, miniatureFillAlpha: miniature ? 1 : 0)
     }
 
     /// Renders the schematic mapped smoothly into an arbitrary target rectangle during HUD ↔ Panel morphing.
+    /// Dividing `rect.size` by `scale` preserves the exact resting HUD virtual coordinate system (`172×156 @ 0.5×`
+    /// = `65 pt` board) at `t = 0` and lands bit-for-bit on the panel schematic (`1.0×`) at `t = 1`.
     func draw(_ out: inout PrimitiveEmitter, in rect: CGRect, scale: Float,
-              showLeaders: Bool, miniatureFillAlpha: Float) {
-        let placement = CGAffineTransform(translationX: rect.minX, y: rect.minY)
-        draw(&out, size: rect.size, placement: placement, scale: scale, showLeaders: showLeaders,
+              leaderAlpha: Float, miniatureFillAlpha: Float) {
+        let s = CGFloat(max(0.25, scale))
+        let virtualSize = CGSize(width: rect.width / s, height: rect.height / s)
+        let placement = CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: s, y: s)
+        draw(&out, size: virtualSize, placement: placement, scale: scale, leaderAlpha: leaderAlpha,
              miniature: miniatureFillAlpha > 0.5, miniatureFillAlpha: miniatureFillAlpha)
     }
 
     private func draw(_ out: inout PrimitiveEmitter, size: CGSize, placement: CGAffineTransform,
-                      scale: Float, showLeaders: Bool, miniature: Bool, miniatureFillAlpha: Float) {
+                      scale: Float, leaderAlpha: Float, miniature: Bool, miniatureFillAlpha: Float) {
         let transform = layout.transform(in: size).concatenating(placement)
         let board = layout.board(in: size).applying(placement)
         chassis(&out, board: board, transform: transform, miniatureFillAlpha: miniatureFillAlpha, scale: scale)
@@ -94,7 +98,9 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         if max(matrixAlpha, portAlpha) > 0.01 && !miniature {
             implantMatrix(&out, transform: transform, scale: scale, alpha: matrixAlpha, portAlpha: portAlpha)
         }
-        if showLeaders && (spatial == nil || implantBlend <= 0) { leaders(&out, size: size, placement: placement) }
+        if leaderAlpha > 0.01 && (spatial == nil || implantBlend <= 0) {
+            leaders(&out, size: size, placement: placement, alpha: leaderAlpha)
+        }
         if let phase, !readings.faults.isEmpty, ice != .seal || options.increaseContrast,
            spatial != nil || implantBlend < 0.5 {
             faults(&out, phase: phase, size: size, placement: placement, miniature: miniature)
@@ -439,8 +445,10 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         }
     }
 
-    private func leaders(_ out: inout PrimitiveEmitter, size: CGSize, placement: CGAffineTransform = .identity) {
+    private func leaders(_ out: inout PrimitiveEmitter, size: CGSize, placement: CGAffineTransform = .identity,
+                         alpha: Float = 1) {
         let blend = SwiftalSharedComponents.clamp01(implantBlend)
+        let a = SwiftalSharedComponents.clamp01(alpha)
         for id in MetricID.left + MetricID.right {
             guard let metric = readings.components[id] else { continue }
             let implantSlot = ImplantSlotID.forMetric(id)
@@ -453,21 +461,21 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
             let internalColor = id.ink(metric, fault).rgba
             let implantConnected = externalDevices?.slot(implantSlot).connected ?? false
             let implantColor = (implantConnected ? implantSlot.ink : .track).rgba
-            let ink = blend > 0.001
+            let ink = (blend > 0.001
                 ? SwiftalSharedComponents.lerpColor(internalColor, implantColor, blend)
-                : internalColor
+                : internalColor).opacity(a)
             let isSelected = blend < 0.5 ? (selection == id) : (selectedImplant == implantSlot)
-            out.trace(mapped, Ink.ground.rgba, 3)
+            out.trace(mapped, Ink.ground.rgba.opacity(a), 3)
             out.trace(mapped, ink, isSelected ? 2 : 1,
-                      glow: isSelected && options.gutterEffects ? 2 : 0)
+                      glow: isSelected && options.gutterEffects ? 2 * a : 0)
             if let end = mapped.last {
-                out.circle(Rect2D(end.x - 2.5, end.y - 2.5, 5, 5), fill: Ink.ground.rgba)
+                out.circle(Rect2D(end.x - 2.5, end.y - 2.5, 5, 5), fill: Ink.ground.rgba.opacity(a))
                 out.circle(Rect2D(end.x - 1.5, end.y - 1.5, 3, 3), fill: ink)
             }
             if isSelected, selectionPulse < 1, let dot = Self.point(along: mapped, at: CGFloat(max(0, selectionPulse))) {
                 // Crisp energy pulse from the slot card toward the die; fades as it lands.
-                let alpha = 1 - 0.6 * max(0, selectionPulse)
-                out.circle(Rect2D(dot.x - 2.2, dot.y - 2.2, 4.4, 4.4), fill: Ink.text.rgba.opacity(alpha))
+                let pulseAlpha = (1 - 0.6 * max(0, selectionPulse)) * a
+                out.circle(Rect2D(dot.x - 2.2, dot.y - 2.2, 4.4, 4.4), fill: Ink.text.rgba.opacity(pulseAlpha))
                 if options.gutterEffects {
                     out.roundedRect(Rect2D(dot.x - 3, dot.y - 3, 6, 6), fill: ink.opacity(0.35 * alpha),
                                     cornerRadius: 3, glow: 4 * alpha)

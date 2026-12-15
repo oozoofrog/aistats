@@ -67,7 +67,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
         let cellWidth = p.cells.isEmpty ? 0 : (right - reserved - start) / CGFloat(p.cells.count)
         let cellTop = Float(max(2, y - 19))
         let cellHeight: Float = 38
-        return Viewport3D(id: ProximityFocus.hudViewportID, camera: ProximityFocus.hudCamera(size), depthBuffer: .automatic) {
+        return Viewport3D(id: ProximityFocus.hudViewportID, camera: ProximityFocus.hudCamera(size), depthBuffer: .off) {
             ZStack(alignment: .topLeading) {
                 Canvas(size: size) { _, out in
                     backdrop(&out)
@@ -198,42 +198,61 @@ struct SwiftalOverlayHUDView: SwiftalView {
     }
 
     private func footer(_ out: inout PrimitiveEmitter, telemetry: String, width w: CGFloat, end footerRight: CGFloat) {
-        let y = footerY
-        let end = footerRight
         if w > 0 {
-            let pill = Rect2D(end - badgeWidth - w, y - 10, w, 20)
-            let heat = p.cutaway.thermalHeat
-            let pillBorder: ColorRGBA
-            let pillGlow: Float
-            if heat > 0.25 && !options.increaseContrast {
-                let heatRGB = CutawayReadings.thermalColor(for: heat)
-                pillBorder = Ink.muted.rgb.toward(heatRGB, by: heat).rgba.opacity(Float(0.45 + heat * 0.45))
-                pillGlow = options.gutterEffects ? Float(heat * 3.5) : 0
-            } else {
-                pillBorder = Ink.muted.rgba.opacity(0.35)
-                pillGlow = 0
-            }
-            out.roundedRect(pill, fill: Ink.ground.rgba.opacity(0.58), cornerRadius: 10,
-                            border: pillBorder, borderWidth: 1, glow: pillGlow)
-            let size = min(10, Float(w - 12) / (0.6 * Float(telemetry.count)))
-            out.label(telemetry, pill, FontSpec(family: "JetBrainsMono-Bold", size: size), Ink.text.rgba)
+            Self.telemetryPill(&out, presentation: p, telemetry: telemetry, width: w, end: footerRight,
+                               centerY: footerY, badgeWidth: badgeWidth, options: options, alpha: 1)
         }
         if p.showsAgentBadge {
-            SwiftalOverlayHUDView.agentBadge(&out, presentation: p, end: end, centerY: y, badgeWidth: badgeWidth,
-                                             xray: xray, options: options, alpha: 1)
+            Self.agentBadge(&out, presentation: p, end: footerRight, centerY: footerY, badgeWidth: badgeWidth,
+                            xray: xray, options: options, alpha: 1)
         }
+    }
+
+    /// Rounded thermal telemetry pill shared verbatim by the resting HUD (`alpha = 1`) and the deck morph.
+    static func telemetryPill(_ out: inout PrimitiveEmitter, presentation p: OverlayPresentation, telemetry: String,
+                              width w: CGFloat, end footerRight: CGFloat, centerY y: CGFloat, badgeWidth: CGFloat,
+                              options: DisplayOptions, alpha: Float, scale: Float = 1) {
+        guard w > 0, !telemetry.isEmpty, alpha > 0.01 else { return }
+        let s = CGFloat(max(0.5, scale))
+        let h = 20 * s
+        let pill = Rect2D(footerRight - badgeWidth - w, y - h * 0.5, w, h)
+        let heat = p.cutaway.thermalHeat
+        let pillBorder: ColorRGBA
+        let pillGlow: Float
+        if heat > 0.25 && !options.increaseContrast {
+            let heatRGB = CutawayReadings.thermalColor(for: heat)
+            pillBorder = Ink.muted.rgb.toward(heatRGB, by: heat).rgba.opacity(Float(0.45 + heat * 0.45) * alpha)
+            pillGlow = options.gutterEffects ? Float(heat * 3.5) * alpha : 0
+        } else {
+            pillBorder = Ink.muted.rgba.opacity(0.35 * alpha)
+            pillGlow = 0
+        }
+        if options.gutterEffects && !options.increaseContrast {
+            out.emit(RenderPrimitive(frame: pill, kind: .glassPanel, fill: Ink.ground.rgba,
+                                     borderColor: pillBorder, borderWidth: 1,
+                                     cornerRadius: Float(10 * s), glowRadius: pillGlow,
+                                     param0: 0.70 * alpha, param1: 0.58 * alpha,
+                                     param2: Float(5 * s), param3: Float(3.5 * s)))
+        } else {
+            out.roundedRect(pill, fill: Ink.ground.rgba.opacity(0.58 * alpha), cornerRadius: Float(10 * s),
+                            border: pillBorder, borderWidth: 1, glow: pillGlow)
+        }
+        let size = min(Float(10 * s), Float(w - 12 * s) / (0.6 * Float(telemetry.count)))
+        out.label(telemetry, pill, FontSpec(family: "JetBrainsMono-Bold", size: size), Ink.text.rgba.opacity(alpha))
     }
 
     /// Agent diamond + count, shared with the deck morph (which fades it out as the panel arrives).
     static func agentBadge(_ out: inout PrimitiveEmitter, presentation p: OverlayPresentation, end: CGFloat,
-                           centerY y: CGFloat, badgeWidth: CGFloat, xray: Bool, options: DisplayOptions, alpha: Float) {
+                           centerY y: CGFloat, badgeWidth: CGFloat, xray: Bool, options: DisplayOptions,
+                           alpha: Float, scale: Float = 1) {
+        let s = CGFloat(max(0.5, scale))
         let color = Ink.cyan.rgba.opacity((p.agentActive || options.increaseContrast ? 1 : 0.7) * alpha)
-        if !xray { out.roundedRect(Rect2D(end - badgeWidth + 4, y - 12, 1, 24), fill: color.opacity(0.45)) }
-        let digits = CGFloat(String(p.agentCount).count * 9)
-        let x = end - digits - 11
-        out.trace([CGPoint(x: x, y: y - 6), CGPoint(x: x + 6, y: y), CGPoint(x: x, y: y + 6),
-                   CGPoint(x: x - 6, y: y), CGPoint(x: x, y: y - 6)], color, 1.5, glow: p.agentActive ? 3 * alpha : 0)
-        out.label(String(p.agentCount), Rect2D(end - digits, y - 10, digits, 20),
-                  FontSpec(family: "JetBrainsMono-Bold", size: 14), color)
+        if !xray { out.roundedRect(Rect2D(end - badgeWidth + 4 * s, y - 12 * s, 1, 24 * s), fill: color.opacity(0.45)) }
+        let digits = CGFloat(String(p.agentCount).count * 9) * s
+        let x = end - digits - 11 * s
+        out.trace([CGPoint(x: x, y: y - 6 * s), CGPoint(x: x + 6 * s, y: y), CGPoint(x: x, y: y + 6 * s),
+                   CGPoint(x: x - 6 * s, y: y), CGPoint(x: x, y: y - 6 * s)], color, 1.5, glow: p.agentActive ? 3 * alpha : 0)
+        out.label(String(p.agentCount), Rect2D(end - digits, y - 10 * s, digits, 20 * s),
+                  FontSpec(family: "JetBrainsMono-Bold", size: Float(14 * s)), color)
     }
 }

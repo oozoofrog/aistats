@@ -1,10 +1,10 @@
 import AppKit
 import CydeckCore
-import SwiftUI
+import Swiftal
 
 /// What one Confirmation Dialog shows (ADR 0007, generalized by ADR 0009).
-struct DialogContent: Equatable {
-    struct Detail: Equatable { let label: String; let value: String }
+struct DialogContent: Equatable, Sendable {
+    struct Detail: Equatable, Sendable { let label: String; let value: String }
     let title: String
     let message: String
     let details: [Detail]
@@ -46,17 +46,22 @@ struct ReplacementConsent: Consent {
     @MainActor func confirm(_ model: AppModel) { model.perform(.replace(fingerprint: fingerprint), target) }
 }
 
+/// Pure-Swiftal Metal confirmation dialog (`SwiftalHostView` + `SwiftalMetalContext.shared()`), retiring its
+/// surface to 0 retained GPU bytes on close.
 @MainActor
 final class ConfirmationDialog: NSObject, NSWindowDelegate {
     let content: DialogContent
     private let panel: CancelOnReturnPanel
-    private let appearance: Appearance
+    private let themeSignal: Signal<Theme>
+    private let size: CGSize
+    private var hostView: SwiftalHostView?
     private var active = false
 
     init(_ content: DialogContent, theme: Theme, screen: NSScreen?) {
         self.content = content
-        appearance = Appearance(theme)
+        self.themeSignal = Signal(theme)
         let size = S.fit(CGSize(width: S.dialogWidth, height: S.dialogHeight), on: screen)
+        self.size = size
         panel = CancelOnReturnPanel(contentRect: CGRect(origin: .zero, size: size),
                                     styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
@@ -64,11 +69,27 @@ final class ConfirmationDialog: NSObject, NSWindowDelegate {
         panel.isReleasedWhenClosed = false
         panel.title = "Cydeck"
         panel.setAccessibilityLabel(content.title)
-        panel.contentViewController = NSHostingController(rootView: DialogView(
-            content: content, appearance: appearance, size: size,
-            cancel: { [weak self] in self?.finish(.cancel) },
-            confirm: { [weak self] in self?.finish(.OK) }
-        ))
+        panel.backgroundColor = NSColor(srgbRed: 9.0 / 255, green: 10.0 / 255, blue: 21.0 / 255, alpha: 1)
+
+        let signal = themeSignal
+        let cancel: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor [weak self] in self?.finish(.cancel) }
+        }
+        let confirm: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor [weak self] in self?.finish(.OK) }
+        }
+        if let context = try? SwiftalMetalContext.shared(),
+           let host = try? SwiftalHostView(clearColor: Ink.ground.rgba, context: context, content: {
+               SwiftalDialogView(content: content, theme: signal.value, size: size, cancel: cancel, confirm: confirm)
+           }) {
+            host.frame = CGRect(origin: .zero, size: size)
+            host.autoresizingMask = [.width, .height]
+            host.allowsKeyboardFocus = true
+            host.onEscape = { [weak self] in self?.finish(.cancel) }
+            host.setFocus(id: "dialog.cancel")
+            panel.contentView = host
+            hostView = host
+        }
         panel.cancel = { [weak self] in self?.finish(.cancel) }
         if let visible = screen?.visibleFrame {
             panel.setFrameOrigin(NSPoint(x: visible.midX - panel.frame.width / 2, y: visible.midY - panel.frame.height / 2))
@@ -78,16 +99,23 @@ final class ConfirmationDialog: NSObject, NSWindowDelegate {
     }
 
     func settings(_ theme: Theme) {
-        appearance.theme = theme
+        themeSignal.value = theme
         PanelTrace.event("Display options applied", "dialog")
     }
 
     func run() -> Bool {
         active = true
         panel.makeKeyAndOrderFront(nil)
+        if let host = hostView {
+            panel.makeFirstResponder(host.metalView)
+            host.setFocus(id: "dialog.cancel")
+        }
         let result = NSApp.runModal(for: panel)
         active = false
         panel.orderOut(nil)
+        hostView?.retire()
+        hostView = nil
+        panel.contentView = nil
         return result == .OK
     }
 
@@ -117,63 +145,87 @@ final class ConfirmationDialog: NSObject, NSWindowDelegate {
         override func cancelOperation(_ sender: Any?) { cancel?() }
     }
 
-    private final class Appearance: ObservableObject {
-        @Published var theme: Theme
-        init(_ theme: Theme) { self.theme = theme }
-    }
-
-    private struct DialogView: View {
-        enum Focus: Hashable { case cancel, confirm }
+    private struct SwiftalDialogView: SwiftalView {
         let content: DialogContent
-        @ObservedObject var appearance: Appearance
+        let theme: Theme
         let size: CGSize
-        let cancel: () -> Void
-        let confirm: () -> Void
-        @FocusState private var focus: Focus?
+        let cancel: @Sendable () -> Void
+        let confirm: @Sendable () -> Void
 
-        var body: some View {
-            VStack(alignment: .leading, spacing: S.sectionGap) {
-                StaticArtwork(artwork: .hazard, decoration: nil).frame(height: S.hazardHeight)
-                Text(content.title)
-                    .font(Theme.TypeRole.dialog.font)
-                    .accessibilityAddTraits(.isHeader)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(content.message)
-                    .fixedSize(horizontal: false, vertical: true)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: S.rowGap) {
-                        ForEach(content.details.indices, id: \.self) { i in
-                            Text(content.details[i].label) + Text(content.details[i].value).font(Theme.TypeRole.data.font)
+        var body: some SwiftalView {
+            let w = Float(size.width), h = Float(size.height)
+            let inset = Float(S.dialogInset)
+            let inner = max(120, w - 2 * inset)
+            let detailColor = (theme.options.increaseContrast ? Ink.text : Ink.muted).rgba
+            let boundary = Float(theme.boundary)
+            return ZStack(alignment: .topLeading) {
+                Canvas { frame, out in
+                    let glass = theme.options.gutterEffects && !theme.options.increaseContrast
+                    out.emit(RenderPrimitive(frame: frame, kind: .glassPanel, fill: Ink.ground.rgba,
+                                             cornerRadius: 0,
+                                             param0: glass ? 0.42 : 0, param1: glass ? 0.94 : 1,
+                                             param2: glass ? 8 : 0, param3: glass ? 4 : 0))
+                    out.chamferRect(frame, cut: Float(S.dialogChamfer), fill: .clear,
+                                    border: Ink.amber.rgba, borderWidth: boundary)
+                }
+                .frame(width: w, height: h)
+                VStack(alignment: .leading, spacing: Float(S.sectionGap)) {
+                    Canvas { frame, out in
+                        let hazard = GPUEffectDescriptor(kind: .stripes, parameters: SIMD4(6, 3, 0, 0), speed: 0)
+                        out.effect(hazard, in: frame, color: Ink.amber.rgba)
+                    }
+                    .frame(width: inner, height: Float(S.hazardHeight))
+                    Text(content.title)
+                        .font(FontSpec(family: "Orbitron-Bold", size: 14, tracking: 0.4))
+                        .foregroundColor(Ink.text.rgba)
+                        .frame(width: inner, alignment: .leading)
+                        .accessibility(identifier: "dialog.title", label: content.title, role: .header)
+                    Text(content.message)
+                        .font(FontSpec(size: 12))
+                        .foregroundColor(Ink.text.rgba)
+                        .frame(width: inner, alignment: .leading)
+                    Swiftal.ScrollView(.vertical, id: "dialog.details") {
+                        VStack(alignment: .leading, spacing: Float(S.rowGap)) {
+                            for item in content.details {
+                                Text(item.label + item.value)
+                                    .font(FontSpec(size: 11, monospacedDigits: true))
+                                    .foregroundColor(Ink.cyan.rgba)
+                                    .frame(width: inner - 8, alignment: .leading)
+                            }
                         }
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(width: inner, height: max(48, h - 220))
+                    Text(content.note)
+                        .font(FontSpec(size: 11))
+                        .foregroundColor(detailColor)
+                        .frame(width: inner, alignment: .leading)
+                    HStack(spacing: Float(S.xxs)) {
+                        Spacer()
+                        dialogButton("dialog.cancel", L10n.text("action.cancel"), ink: .cyan,
+                                     width: 92, boundary: boundary, action: cancel)
+                        dialogButton("dialog.confirm", content.destructiveLabel, ink: .danger,
+                                     width: 120, boundary: boundary, action: confirm)
+                    }
+                    .frame(width: inner, height: Float(S.buttonHeight))
                 }
-                Text(content.note)
-                    .foregroundStyle(appearance.theme.detail)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: S.xxs) {
-                    Spacer()
-                    Button(L10n.text("action.cancel"), action: cancel)
-                        .buttonStyle(PanelButtonStyle(focused: focus == .cancel))
-                        .focusEffectDisabled()
-                        .focused($focus, equals: .cancel)
-                    Button(content.destructiveLabel, action: confirm)
-                        .buttonStyle(PanelButtonStyle(kind: .destructive, focused: focus == .confirm))
-                        .focusEffectDisabled()
-                        .focused($focus, equals: .confirm)
-                }
+                .padding(inset)
+                .frame(width: w, height: h, alignment: .topLeading)
             }
-            .font(Theme.TypeRole.body.font)
-            .foregroundStyle(Ink.text.color)
-            .padding(S.dialogInset)
-            .frame(width: size.width, height: size.height)
-            .background { CardSurface(cut: S.dialogChamfer, outline: .amber, opacity: 1) }
-            .background(Ink.ground.color)
-            .environment(\.panelTheme, appearance.theme)
-            .defaultFocus($focus, .cancel)
-            .onAppear { focus = .cancel }
+            .frame(width: w, height: h)
+        }
+
+        private func dialogButton(_ id: String, _ title: String, ink: Ink, width: Float, boundary: Float,
+                                  action: @escaping @Sendable () -> Void) -> AnySwiftalView {
+            AnySwiftalView(Canvas { frame, out in
+                out.fitted(title, Rect2D(x: frame.x + 4, y: frame.y + 5, width: width - 8, height: 16),
+                           FontSpec(size: 11, weight: .semibold), ink.rgba, alignment: .center)
+            }
+            .frame(width: width, height: Float(S.buttonHeight))
+            .background(Ink.surface.rgba)
+            .chamfer(5, border: ink.rgba, borderWidth: boundary)
+            .focusable(id: id, action: action)
+            .cursor(.pointingHand)
+            .accessibility(identifier: id, label: title, role: .button))
         }
     }
 }
