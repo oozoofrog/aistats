@@ -303,7 +303,8 @@ struct SwiftalProcessModuleView: SwiftalView {
             .chamfer(4, border: panel.focusedID == id ? Ink.focus.rgba : ink.rgba,
                      borderWidth: panel.focusedID == id ? 2 : role == .button ? boundary : 0)
             .focusable(id: id, action: action, onAdjust: adjust)
-            .accessibility(identifier: id, label: label, help: help, role: role, isSelected: selected, isEnabled: enabled))
+            .accessibility(identifier: id, label: label, help: help, role: role, isSelected: selected, isEnabled: enabled)
+            .proximityFocus(id: id, ink: ink.rgba, cut: 4, options: panel.theme.options))
     }
 
     private func line(_ text: String, _ w: Float, _ color: Ink, bold: Bool = false) -> AnySwiftalView {
@@ -366,7 +367,8 @@ struct SwiftalProcessModuleView: SwiftalView {
                 next.reveal(row.pid, token: row.startToken, in: screen.tree)
                 controller.update(focus: next.selected.map { "process.tree." + $0 } ?? "process.tab.trace") { $0 = next }
             })
-            .accessibility(identifier: id, label: row.accessibilityLabel, help: L10n.text("scan.hint")))
+            .accessibility(identifier: id, label: row.accessibilityLabel, help: L10n.text("scan.hint"))
+            .proximityFocus(id: id, ink: ProcessHeat.ink(row.fault, calm: .cyan).rgba, cut: 6, options: panel.theme.options))
     }
 
     // MARK: TRACE
@@ -514,7 +516,8 @@ struct SwiftalProcessModuleView: SwiftalView {
             }.frame(width: max(24, width - leadingUsed), height: 24, alignment: .leading)
                 .focusable(id: id, action: { controller.activate(item, tree: tree) })
                 .accessibility(identifier: id, label: name, isSelected: selected)
-        }.background(Ink.cyan.rgba.opacity(selected ? 0.18 : 0)))
+        }.background(Ink.cyan.rgba.opacity(selected ? 0.18 : 0))
+            .proximityFocus(id: id, ink: ProcessHeat.ink(fault, calm: .cyan).rgba, cut: 3, options: panel.theme.options))
     }
 
     private func inspector(_ origin: ProcessOrigin, scale: ProcessScale, fault: ComponentFault) -> AnySwiftalView {
@@ -559,7 +562,8 @@ struct SwiftalProcessModuleView: SwiftalView {
         .focusable(id: id, action: { jump(target) })
         .cursor(.pointingHand)
         .accessibility(identifier: id, label: L10n.text("origin.agentJump", target.displayName),
-                       help: L10n.text("rail.help"), role: .button))
+                       help: L10n.text("rail.help"), role: .button)
+        .proximityFocus(id: id, ink: Ink.green.rgba, cut: 4, options: panel.theme.options))
     }
 
     private func inspectorMetric(_ node: ProcessTree.Node, _ metric: OriginMetric, _ scale: ProcessScale,

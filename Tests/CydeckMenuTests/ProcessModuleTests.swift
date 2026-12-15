@@ -199,8 +199,18 @@ struct ProcessHarness {
         let scene = try #require(host.engine.latestScene)
         let node = try #require(scene.accessibilityNodes.first { $0.identifier == id })
         // Scroll content is centered first; pinned stratum chrome (sort, tabs) never scrolls.
-        if let region = scene.primaryScrollRegion, UInt32(region.groupId) == node.scrollGroup {
-            host.setScrollOffsetY(node.frame.midY - scene.scrollViewport.midY)
+        if let region = scene.primaryScrollRegion {
+            var group = UInt16(node.scrollGroup)
+            let parents = Dictionary(scene.spatialLayers.map { ($0.groupId, $0.parentGroup) }, uniquingKeysWith: { a, _ in a })
+            var inScroll = false
+            for _ in 0..<16 {
+                if group == region.groupId { inScroll = true; break }
+                guard let parent = parents[group], parent != 0 else { break }
+                group = parent
+            }
+            if inScroll {
+                host.setScrollOffsetY(node.frame.midY - scene.scrollViewport.midY)
+            }
         }
         let rect = host.engine.viewRect(for: node.frame, group: node.scrollGroup)
         let tap = try #require(host.metalView.onPointerTap)

@@ -29,6 +29,21 @@ enum OverlayStyle: String, CaseIterable, Codable, Equatable, Sendable {
     var cornerRadius: CGFloat { self == .xray ? 16 : 14 }
 }
 
+/// How the single unified deck switches between compact HUD and expanded Main Panel.
+enum DeckSurfaceLock: String, CaseIterable, Codable, Equatable, Sendable {
+    case auto
+    case hud
+    case panel
+
+    var title: String {
+        switch self {
+        case .auto: L10n.text("lock.auto")
+        case .hud: L10n.text("lock.hud")
+        case .panel: L10n.text("lock.panel")
+        }
+    }
+}
+
 struct OverlayHUDOptions: Codable, Equatable, Sendable {
     var isEnabled = false
     var corner: OverlayCorner = .bottomRight
@@ -36,6 +51,7 @@ struct OverlayHUDOptions: Codable, Equatable, Sendable {
     var offsetY: Double = 0
     var displayID: UInt32?
     var style: OverlayStyle = .xray
+    var surfaceLock: DeckSurfaceLock = .auto
     static let defaultsKey = "overlayHUDOptions"
 
     static func load(from defaults: UserDefaults = .standard) -> Self {
@@ -51,7 +67,7 @@ struct OverlayHUDOptions: Codable, Equatable, Sendable {
     var preset: OverlayCorner? { offsetX == 0 && offsetY == 0 ? corner : nil }
 
     func pinned(to corner: OverlayCorner) -> Self {
-        Self(isEnabled: isEnabled, corner: corner, displayID: displayID, style: style)
+        Self(isEnabled: isEnabled, corner: corner, displayID: displayID, style: style, surfaceLock: surfaceLock)
     }
 }
 
@@ -65,6 +81,7 @@ extension OverlayHUDOptions {
         offsetY = try c.decode(Double.self, forKey: .offsetY)
         displayID = try c.decodeIfPresent(UInt32.self, forKey: .displayID)
         style = try c.decodeIfPresent(OverlayStyle.self, forKey: .style) ?? .xray
+        surfaceLock = try c.decodeIfPresent(DeckSurfaceLock.self, forKey: .surfaceLock) ?? .auto
     }
 }
 

@@ -138,6 +138,34 @@ struct HUDElementGeometry: Equatable, Sendable {
                width: Float(hudFrame.width),
                height: Float(hudFrame.height))
     }
+
+    /// Screen frame of the compact HUD enlarged by `scale` (`≥ 1`), anchored on its saved `corner`
+    /// so hovering swells inward toward the panel destination without shifting the screen edge.
+    static func bloomedScreenFrame(_ hudFrame: CGRect, corner: OverlayCorner, scale: CGFloat,
+                                   visibleFrame: CGRect) -> CGRect {
+        let s = max(1, scale)
+        let nw = min(visibleFrame.width, hudFrame.width * s)
+        let nh = min(visibleFrame.height, hudFrame.height * s)
+        let nx: CGFloat
+        let ny: CGFloat
+        switch corner {
+        case .bottomRight:
+            nx = hudFrame.maxX - nw
+            ny = hudFrame.minY
+        case .topRight:
+            nx = hudFrame.maxX - nw
+            ny = hudFrame.maxY - nh
+        case .bottomLeft:
+            nx = hudFrame.minX
+            ny = hudFrame.minY
+        case .topLeft:
+            nx = hudFrame.minX
+            ny = hudFrame.maxY - nh
+        }
+        let x = max(visibleFrame.minX, min(nx, visibleFrame.maxX - nw))
+        let y = max(visibleFrame.minY, min(ny, visibleFrame.maxY - nh))
+        return CGRect(x: x, y: y, width: nw, height: nh)
+    }
 }
 
 struct SwiftalMorphState: Sendable {
@@ -156,13 +184,10 @@ struct SwiftalMorphState: Sendable {
 
     var panelBounds: Rect2D { Rect2D(x: 0, y: 0, width: targets.panelSize.width, height: targets.panelSize.height) }
 
-    /// Flight geometry (bezel rect and shared-element positions) for an expansion: a cubic ease-out, so the bezel
-    /// and the shared components have nearly landed (`0.83` at `0.45`, `0.98` at `0.75`) while the non-shared
-    /// chrome fades in over `[0.45, 0.90]`. Moving parts therefore never cross visible chrome text, and the bezel
-    /// clip never cuts fading chrome.
+    /// Flight geometry progress (`expansion` is already eased once by `DeckHost.advanceFlight`; keep geometry
+    /// linear in `expansion` so expand and collapse follow one continuous curve instead of double-easing).
     static func geometry(_ expansion: Float) -> Float {
-        let t = SwiftalSharedComponents.clamp01(expansion)
-        return 1 - (1 - t) * (1 - t) * (1 - t)
+        SwiftalSharedComponents.clamp01(expansion)
     }
 
     var geometry: Float { Self.geometry(progress) }
@@ -181,11 +206,13 @@ struct SwiftalMorphState: Sendable {
         return (style.rect, style.cornerRadius)
     }
 
-    /// Rectangular clip of the Main Panel subtree while it fades in: the bezel rect pulled in far enough that a
-    /// clip corner never pokes past the rounded rim (`0.3 r` covers the `r (√2 − 1)` corner wedge).
+    /// Rectangular clip of the Main Panel subtree while it fades in: pulls in by the rounded corner wedge during
+    /// travel and eases that inset to `0` by `t = 1` so landing on the settled panel has zero edge jump.
     func panelClip(at t: Float? = nil) -> Rect2D {
+        let g = Self.geometry(t ?? progress)
         let style = bezel(at: t)
-        let d = 0.3 * style.cornerRadius + style.borderWidth
+        let wedgeFade = 1 - SwiftalSharedComponents.smoothstep(0.82, 1.0, g)
+        let d = (0.3 * style.cornerRadius + style.borderWidth) * wedgeFade
         let r = style.rect
         return Rect2D(x: r.x + d, y: r.y + d, width: max(0, r.width - 2 * d), height: max(0, r.height - 2 * d))
     }
@@ -224,7 +251,7 @@ struct SwiftalMorphBackdrop: SwiftalView {
             }
             let gridAlpha = SwiftalSharedComponents.smoothstep(0.45, 0.95, state.progress)
             guard gridAlpha > 0.01 else { return }
-            SwiftalMainPanelView.drawGrid(&out, frame: state.panelBounds, theme: state.theme, animated: !state.theme.options.reduceMotion,
+            SwiftalMainPanelView.drawGrid(&out, frame: style.rect, theme: state.theme, animated: !state.theme.options.reduceMotion,
                                           pinnedPhase: nil, rounded: true, alpha: gridAlpha)
         }
     }
@@ -428,9 +455,9 @@ struct SwiftalDeckLayer: Equatable, Sendable {
 
     /// Settled compact HUD: the window is the exact `hudFrame` and the view is the HUD alone.
     var isCompact: Bool { expansion <= 0 && hud != nil && targets == nil }
-    /// In flight (`targets` set, both endpoints included): the window is the panel frame and one bezel plus the
-    /// shared components interpolate between their HUD and `Z0` positions.
-    var isFlying: Bool { expansion < 1 && hud != nil && targets != nil }
+    /// In flight (`targets` set, both endpoints `0` and `1` included): the window is the panel frame and one bezel
+    /// plus the shared components interpolate between their HUD and `Z0` positions.
+    var isFlying: Bool { hud != nil && targets != nil }
 }
 
 /// The ONE view of the deck. One bezel and one set of shared components render the whole `expansion ∈ [0, 1]`
@@ -470,8 +497,9 @@ struct SwiftalDeckView: SwiftalView {
         guard let panel else { return AnySwiftalView(Canvas { _, _ in }) }
         let width = Float(panel.state.size.width), height = Float(panel.state.size.height)
         let morph = Self.morph(layer, panel: panel.state)
-        let clip = morph?.panelClip() ?? Rect2D(x: 0, y: 0, width: width, height: height)
         let alpha = morph?.chromeAlpha() ?? 1
+        let full = Rect2D(x: 0, y: 0, width: width, height: height)
+        let clip = alpha > 0.001 ? (morph?.panelClip() ?? full) : full
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             // Bezel fill and the fading `z = -36` grid under the chrome (empty at rest).
             SwiftalMorphBackdrop(state: morph)

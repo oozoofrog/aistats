@@ -194,6 +194,9 @@ final class PanelHost {
     private var parallaxTracker: PanelParallaxTracker?
     /// Current hover head shift of the panel's spatial viewports (pt, Y down).
     private(set) var parallaxOffset: SIMD2<Float> = .zero
+    /// GPU proximity-focus & Kiroshi reticle driver (zero layout passes on pointer motion).
+    private let proximityFocus = ProximityFocusController()
+    var hoveredFocusKey: String? { proximityFocus.hoveredFocusKey }
 
     init(id: String, model: AppModel, theme: Theme,
          standalone: Bool = false,
@@ -288,7 +291,15 @@ final class PanelHost {
         deck = next
         if deckSignal.peek() != next { deckSignal.value = next }
         if next.isFlying != flying || next.isCompact != compact {
-            if next.isFlying { applyParallax(.zero, animated: false) }
+            if next.isFlying {
+                applyParallax(.zero, animated: false)
+                if let host = swiftalHostView {
+                    proximityFocus.update(pointer: nil, on: host, options: theme.options,
+                                          panelHeight: Float(dimensions.height), animatedExit: false)
+                } else {
+                    proximityFocus.resetState()
+                }
+            }
             render()
         }
     }
@@ -323,6 +334,7 @@ final class PanelHost {
         guard let host = swiftalHostView else { return }
         parallaxTracker?.detach()
         parallaxTracker = nil
+        proximityFocus.resetState()
         swiftalHostView = nil
         host.retire()
         root = nil
@@ -547,8 +559,14 @@ final class PanelHost {
         }
         processes.attach(to: host) { [weak self] in self?.appliedData?.screen.tree }
         host.onScrollChange = { [weak self] _ in
-            // The CRT tear follows the schematic as the panel scrolls (input-driven, never a timer).
-            Task { @MainActor [weak self] in self?.updateEffect() }
+            // The CRT tear and proximity focus follow the scrolled layout (input-driven, never a timer).
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.updateEffect()
+                if let pointer = self.proximityFocus.lastPointer {
+                    self.pointerMoved(CGPoint(x: CGFloat(pointer.x), y: CGFloat(pointer.y)))
+                }
+            }
         }
         controller.view.addSubview(host)
         swiftalHostView = host
@@ -934,7 +952,16 @@ final class PanelHost {
 
     /// Pointer at `point` (top-left origin, panel points), or `nil` when it leaves the panel.
     func pointerMoved(_ point: CGPoint?) {
-        guard let point, isExposed, !hidesShared, !deck.isCompact, deck.expansion >= 1, !theme.options.reduceMotion else {
+        let active = isExposed && !hidesShared && !deck.isCompact && deck.expansion >= 1
+        if let host = swiftalHostView {
+            let target = (active ? point : nil).map { Point2D(x: Float($0.x), y: Float($0.y)) }
+            proximityFocus.update(pointer: target, on: host, options: theme.options,
+                                  panelHeight: Float(dimensions.height), compactHUD: false,
+                                  animatedExit: point == nil && !theme.options.reduceMotion)
+        } else if point == nil {
+            proximityFocus.resetState()
+        }
+        guard let point, active, !theme.options.reduceMotion else {
             applyParallax(.zero, animated: point == nil && !theme.options.reduceMotion)
             return
         }
@@ -971,6 +998,10 @@ final class PanelHost {
             for id in PanelSpatial.parallaxViewports {
                 guard let camera = host.camera(forViewport: id), camera.parallaxOffset != self.parallaxOffset else { continue }
                 host.setCamera3D(camera.withParallax(self.parallaxOffset), forViewport: id)
+            }
+            if let pointer = self.proximityFocus.lastPointer {
+                self.proximityFocus.resetState()
+                self.pointerMoved(CGPoint(x: CGFloat(pointer.x), y: CGFloat(pointer.y)))
             }
         }
     }

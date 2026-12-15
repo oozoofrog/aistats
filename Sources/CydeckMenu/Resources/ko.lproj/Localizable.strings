@@ -323,3 +323,11 @@
 "ice.standard" = "표준";
 "ice.raw" = "직결";
 "rail.strain" = "부하 %@";
+"settings.surfaceLock" = "화면 타입 고정";
+"settings.surfaceLockHelp" = "자동은 호버 시 확장하고 이탈 후 HUD로 복귀합니다. HUD는 호버 확장을 막고, 패널은 열린 상태를 유지합니다.";
+"lock.auto" = "자동";
+"lock.hud" = "HUD";
+"lock.panel" = "패널";
+"action.pin" = "패널 고정";
+"action.unpin" = "패널 고정 해제";
+"action.pinHelp" = "자동으로 HUD로 줄어들지 않고 메인 패널을 고정합니다";

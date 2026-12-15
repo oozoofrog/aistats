@@ -10,7 +10,7 @@ import Testing
 @MainActor
 @Suite(.serialized) struct StrataNavigationTests {
     /// Fixed chrome that every stratum shares (header, Z-depth rail, footer). Warnings add no banner.
-    private static let chrome = ["stratum.", "panel.settings", "panel.back", "panel.close", "panel.header",
+    private static let chrome = ["stratum.", "panel.settings", "panel.back", "panel.pin", "panel.close", "panel.header",
                                  "panel.githubStar", "panel.quit"]
 
     private enum Body: CaseIterable, CustomStringConvertible {
@@ -735,7 +735,7 @@ extension StrataNavigationTests {
             calm.sample = try PanelFixtures.screen().sample
             let calmZ1 = scene(deckState(calm, .processes, width: width))
             // (The footer status text is sized to its own words, "Normal" vs "Overload", and is not compared.)
-            let fixed: Set<String> = ["panel.header", "panel.settings", "panel.close", "panel.githubStar", "panel.quit"]
+            let fixed: Set<String> = ["panel.header", "panel.settings", "panel.pin", "panel.close", "panel.githubStar", "panel.quit"]
             func frames(_ scene: RenderScene) -> [String: Rect2D] {
                 Dictionary(scene.accessibilityNodes.compactMap { node in
                     node.identifier.flatMap { $0.hasPrefix("stratum.") || $0.hasPrefix("process.") || fixed.contains($0)

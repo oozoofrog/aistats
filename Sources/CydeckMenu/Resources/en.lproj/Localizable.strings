@@ -323,3 +323,11 @@
 "ice.standard" = "STD";
 "ice.raw" = "RAW";
 "rail.strain" = "Strain %@";
+"settings.surfaceLock" = "Surface Lock";
+"settings.surfaceLockHelp" = "Auto expands on hover and returns to HUD after leaving. HUD blocks hover expansion. Panel stays open.";
+"lock.auto" = "Auto";
+"lock.hud" = "HUD";
+"lock.panel" = "Panel";
+"action.pin" = "Pin panel";
+"action.unpin" = "Unpin panel";
+"action.pinHelp" = "Keep the Main Panel open instead of returning to the HUD";

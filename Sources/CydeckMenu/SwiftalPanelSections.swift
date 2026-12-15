@@ -39,7 +39,8 @@ extension SwiftalMainPanelView {
             .chamfer(5, border: color.rgba, borderWidth: Float(state.theme.boundary))
             .focusable(id: id, action: enabled ? action : nil).cursor(.pointingHand)
             .accessibility(identifier: id, label: label ?? title, value: value, help: help, role: role,
-                           isSelected: selected, isEnabled: enabled))
+                           isSelected: selected, isEnabled: enabled)
+            .proximityFocus(id: id, ink: color.rgba, cut: 5, options: state.theme.options))
     }
 
     private func heading(_ tag: String, _ key: String) -> some SwiftalView {
@@ -110,6 +111,7 @@ extension SwiftalMainPanelView {
                     }
                 }
             }
+            .proximityFocus(id: id, ink: (row.message == nil ? Ink.cyan : result).rgba, cut: 7, options: state.theme.options)
     }
 
     /// Live CPU share of an agent's sessions in the process tree (`tree.total(pids)`). Nil while it has none.
@@ -150,6 +152,7 @@ extension SwiftalMainPanelView {
         .cursor(.pointingHand)
         .accessibility(identifier: id, label: L10n.text("agent.traceLabel", target.displayName, value, share.sessions),
                        help: L10n.text("rail.help"), role: .button)
+        .proximityFocus(id: id, ink: Ink.cyan.rgba, cut: 4, options: state.theme.options)
     }
 
     @Swiftal.ViewBuilder private func agentActions(_ target: AgentTarget, _ row: AppModel.AgentRow) -> some SwiftalView {
@@ -285,6 +288,7 @@ extension SwiftalMainPanelView {
                         }
                     }
                 }
+                surfaceLockRow(overlay)
                 // English corner names need more than a quarter of a narrow panel.
                 let columns = state.language == .en ? 2 : 4
                 let corners = OverlayCorner.allCases
@@ -298,6 +302,28 @@ extension SwiftalMainPanelView {
                                 actions.setOverlayOptions(overlay.pinned(to: corner))
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    private func surfaceLockRow(_ overlay: OverlayHUDOptions) -> some SwiftalView {
+        let title = L10n.text("settings.surfaceLock")
+        let help = L10n.text("settings.surfaceLockHelp")
+        let segW = (width - 8) / 3
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(title, lineLimit: 1).font(FontSpec(size: 11, weight: .bold)).foregroundColor(Ink.cyan.rgba)
+                .frame(width: width, height: 14, alignment: .leading)
+                .accessibility(identifier: "settings.surfaceLock", label: title, help: help, role: .header)
+            HStack(spacing: 4) {
+                for lock in DeckSurfaceLock.allCases {
+                    control("cydeck.surfaceLock." + lock.rawValue, lock.title, segW,
+                            label: title + ", " + lock.title, help: help,
+                            checked: lock == overlay.surfaceLock, choice: true) {
+                        var next = overlay
+                        next.surfaceLock = lock
+                        actions.setOverlayOptions(next)
                     }
                 }
             }

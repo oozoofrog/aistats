@@ -463,4 +463,137 @@ import Testing
         #expect(scene.textRuns.contains { $0.text.hasPrefix("G ") })
         #expect(scene.textRuns.contains { $0.text.hasPrefix("M ") })
     }
+
+    // MARK: Optical proximity focus & Kiroshi targeting
+
+    @Test func proximityFocusMathRespectsRestrainedInstrumentTuningAndAccessibility() {
+        let rect = Rect2D(x: 100, y: 100, width: 100, height: 60)
+        #expect(ProximityFocus.rectDistance(from: Point2D(x: 150, y: 130), to: rect) == 0)
+        #expect(abs(ProximityFocus.rectDistance(from: Point2D(x: 230, y: 130), to: rect) - 30) < 1e-4)
+        #expect(ProximityFocus.weight(distance: 0, radius: 120) == 1)
+        #expect(abs(ProximityFocus.weight(distance: 60, radius: 120) - 0.5) < 1e-4)
+        #expect(ProximityFocus.weight(distance: 120, radius: 120) == 0)
+        #expect(ProximityFocus.weight(distance: 200, radius: 120) == 0)
+
+        let eye = PanelSpatial.distance(panelHeight: Float(S.panelHeight))
+        let direct = ProximityFocus.transform(weight: 1, active: true, options: .init(), eyeDistance: eye,
+                                              maxScale: ProximityFocus.panelMaxScale, maxLiftZ: ProximityFocus.panelMaxLiftZ)
+        #expect(abs(direct.translation.z - ProximityFocus.panelMaxLiftZ) < 1e-4)
+        let persp = eye / (eye - direct.translation.z)
+        #expect(abs(direct.scale.x * persp - ProximityFocus.panelMaxScale) < 1e-3)
+        #expect(direct.depthBrightness == 1)
+
+        let mid = ProximityFocus.transform(weight: 0.5, active: true, options: .init(), eyeDistance: eye,
+                                           maxScale: ProximityFocus.panelMaxScale, maxLiftZ: ProximityFocus.panelMaxLiftZ)
+        #expect(mid.translation.z > 0 && mid.translation.z < ProximityFocus.panelMaxLiftZ)
+        #expect(mid.depthBrightness > ProximityFocus.ambientDim && mid.depthBrightness < 1)
+
+        let far = ProximityFocus.transform(weight: 0, active: true, options: .init(), eyeDistance: eye,
+                                           maxScale: ProximityFocus.panelMaxScale, maxLiftZ: ProximityFocus.panelMaxLiftZ)
+        #expect(far.translation.z == 0 && far.scale.x == 1 && abs(far.depthBrightness - ProximityFocus.ambientDim) < 1e-4)
+
+        let contrastFar = ProximityFocus.transform(weight: 0, active: true, options: .init(increaseContrast: true),
+                                                   eyeDistance: eye, maxScale: ProximityFocus.panelMaxScale,
+                                                   maxLiftZ: ProximityFocus.panelMaxLiftZ)
+        #expect(contrastFar.depthBrightness == 1, "Increase Contrast must never dim text")
+
+        let reduced = ProximityFocus.transform(weight: 1, active: true, options: .init(reduceMotion: true),
+                                               eyeDistance: eye, maxScale: ProximityFocus.panelMaxScale,
+                                               maxLiftZ: ProximityFocus.panelMaxLiftZ)
+        #expect(reduced == .identity, "Reduce Motion must suppress Z-lift and scale")
+    }
+
+    @Test func mainPanelHoverFocusesNearestCardWithKiroshiReticleAndDiePreviewAtZeroLayout() async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = AppModel(directory: directory)
+        let panel = PanelHost(id: "proximity", model: model, theme: Theme(), confirm: { _, _ in })
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
+        panel.open(on: nil)
+        panel.crt.snapOpen()
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        defer { panel.close() }
+        let host = try #require(panel.swiftalHostView)
+        host.frame.size = panel.size
+        await host.engine.waitUntilIdle()
+        let scene = try #require(host.engine.latestScene)
+        let gpu = try #require(scene.accessibilityNodes.first { $0.identifier == "metric.gpu" })
+        let battery = try #require(scene.accessibilityNodes.first { $0.identifier == "metric.battery" })
+        #expect(panel.selectedMetric == .cpu)
+
+        let passesBefore = host.engine.layoutPassCount
+        panel.pointerMoved(CGPoint(x: CGFloat(gpu.frame.midX), y: CGFloat(gpu.frame.midY)))
+        #expect(panel.hoveredFocusKey == "metric.gpu")
+        #expect(panel.selectedMetric == .cpu, "hover previews the die without mutating the Inspector selection")
+
+        let gpuFocus = try #require(host.spatialTransform(forLayer: ProximityFocus.focusLayerID("metric.gpu")))
+        let batteryFocus = try #require(host.spatialTransform(forLayer: ProximityFocus.focusLayerID("metric.battery")))
+        #expect(abs(gpuFocus.translation.z - ProximityFocus.panelMaxLiftZ) < 1e-3 && gpuFocus.depthBrightness == 1)
+        #expect(abs(batteryFocus.depthBrightness - ProximityFocus.ambientDim) < 1e-3 && batteryFocus.translation.z == 0)
+
+        #expect(host.spatialTransform(forLayer: ProximityFocus.reticleLayerID("metric.gpu"))?.opacity == 1)
+        #expect(host.spatialTransform(forLayer: ProximityFocus.reticleLayerID("metric.cpu"))?.opacity == 0)
+        #expect(host.spatialTransform(forLayer: ProximityFocus.previewMetricLayerID(.gpu))?.opacity == 1)
+        #expect(host.spatialTransform(forLayer: ProximityFocus.previewMetricLayerID(.cpu))?.opacity == 0)
+
+        // Sweeping to another card switches reticle & die preview with zero layout passes.
+        panel.pointerMoved(CGPoint(x: CGFloat(battery.frame.midX), y: CGFloat(battery.frame.midY)))
+        #expect(panel.hoveredFocusKey == "metric.battery")
+        #expect(host.spatialTransform(forLayer: ProximityFocus.reticleLayerID("metric.battery"))?.opacity == 1)
+        #expect(host.spatialTransform(forLayer: ProximityFocus.reticleLayerID("metric.gpu"))?.opacity == 0)
+        #expect(host.spatialTransform(forLayer: ProximityFocus.previewMetricLayerID(.battery))?.opacity == 1)
+        #expect(host.spatialTransform(forLayer: ProximityFocus.previewMetricLayerID(.gpu))?.opacity == 0)
+        #expect(host.engine.layoutPassCount == passesBefore, "proximity focus must cost zero layout passes")
+
+        // Pointer exit clears reticle and glides every layer back to rest.
+        panel.pointerMoved(nil)
+        #expect(panel.hoveredFocusKey == nil)
+        try await eventually {
+            host.spatialTransform(forLayer: ProximityFocus.focusLayerID("metric.battery")) == .identity
+                && (host.spatialTransform(forLayer: ProximityFocus.reticleLayerID("metric.battery"))?.opacity ?? 0) < 0.01
+                && (host.spatialTransform(forLayer: ProximityFocus.previewMetricLayerID(.battery))?.opacity ?? 0) < 0.01
+        }
+        #expect(host.engine.layoutPassCount == passesBefore)
+    }
+
+    @Test func compactHUDHoverFocusesIndividualCellsWithoutLayout() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let dir = try directory()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        defaults.set(false, forKey: CyberSoundPlayer.defaultsKey)
+        OverlayHUDOptions(isEnabled: true, style: .xray, surfaceLock: .hud).save(to: defaults)
+        let sample = try #require(try PanelFixtures.screen().sample)
+        let model = AppModel(directory: dir, defaults: defaults,
+                             lanes: .init(fast: { sample }, processes: { _ in .init() }),
+                             activityLease: ActivityLease(acquire: { NSObject() }, release: { _ in }))
+        try await eventually { model.screen.sample != nil }
+        let window = CydeckDeckPanel()
+        let deck = DeckHost(model: model, theme: Theme(), window: window)
+        deck.restore()
+        defer { deck.hide(); window.orderOut(nil) }
+        let host = try #require(deck.hostingView)
+        await host.engine.waitUntilIdle()
+        let scene = try #require(host.engine.latestScene)
+        let cellLayer = try #require(scene.spatialLayers.first { $0.id.hasPrefix("focus.hud.cell.") })
+        let cellKey = String(cellLayer.id.dropFirst("focus.".count))
+        let metricRaw = String(cellKey.dropFirst("hud.cell.".count))
+        let passesBefore = host.engine.layoutPassCount
+
+        let wf = window.frame
+        let screenPoint = CGPoint(x: wf.minX + CGFloat(cellLayer.frame.midX),
+                                  y: wf.maxY - CGFloat(cellLayer.frame.midY))
+        deck.handlePointerMoved(screenPoint)
+        #expect(deck.hoveredHUDFocusKey == cellKey)
+        let focus = try #require(host.spatialTransform(forLayer: cellLayer.id))
+        #expect(abs(focus.translation.z - ProximityFocus.hudMaxLiftZ) < 1e-3 && focus.depthBrightness == 1)
+        #expect(host.spatialTransform(forLayer: ProximityFocus.reticleLayerID(cellKey))?.opacity == 1)
+        if let id = MetricID(rawValue: metricRaw) {
+            #expect(host.spatialTransform(forLayer: ProximityFocus.previewMetricLayerID(id))?.opacity == 1)
+        }
+        #expect(host.engine.layoutPassCount == passesBefore, "compact HUD proximity focus must cost zero layout passes")
+    }
 }

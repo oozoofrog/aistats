@@ -87,17 +87,21 @@ struct OverlayHUDTests {
         let initial = OverlayHUDOptions.load(from: defaults)
         #expect(!initial.isEnabled)
         #expect(initial.style == .xray)
+        #expect(initial.surfaceLock == .auto)
         let legacy = #"{"isEnabled":true,"corner":"topLeft","offsetX":31.5,"offsetY":82,"displayID":42}"#
         defaults.set(Data(legacy.utf8), forKey: OverlayHUDOptions.defaultsKey)
         let restored = OverlayHUDOptions.load(from: defaults)
         #expect(restored == OverlayHUDOptions(isEnabled: true, corner: .topLeft, offsetX: 31.5, offsetY: 82, displayID: 42))
+        #expect(restored.surfaceLock == .auto)
         #expect(initial.corner == .bottomRight)
         #expect(initial.offsetX == 0 && initial.offsetY == 0)
         #expect(initial.displayID == nil)
 
         var saved = restored
         saved.style = .strip
+        saved.surfaceLock = .panel
         #expect(saved.pinned(to: .bottomLeft).style == .strip)
+        #expect(saved.pinned(to: .bottomLeft).surfaceLock == .panel)
         saved.save(to: defaults)
         #expect(OverlayHUDOptions.load(from: defaults) == saved)
         defaults.set(Data("broken".utf8), forKey: OverlayHUDOptions.defaultsKey)
@@ -915,5 +919,236 @@ struct OverlayHUDTests {
         #expect(abs(angleBefore - angleAfter) < 1e-4, "rebasing RPM keeps fan phase continuous")
         bank.freeze(at: 13.0)
         #expect(!bank.isSpinning)
+    }
+
+    @MainActor @Test func hoverExpandAndAutoCollapseRespectSurfaceLock() async throws {
+        let fixture = try DeckFixture(options: OverlayHUDOptions(isEnabled: true, style: .xray, surfaceLock: .auto))
+        defer { fixture.tearDown() }
+        let window = TestHUDPanel()
+        let deck = DeckHost(model: fixture.model, theme: Theme(options: .init(reduceMotion: true)), window: window)
+        var pointer = CGPoint(x: -5000, y: -5000)
+        var buttons = 0
+        deck.currentPointer = { pointer }
+        deck.pointerButtons = { buttons }
+        deck.hoverExpandDelay = .milliseconds(45)
+        deck.autoCollapseDelay = .milliseconds(55)
+        deck.restore()
+        defer { deck.hide(); window.orderOut(nil) }
+        #expect(deck.mode == .compact)
+
+        let hudCenter = CGPoint(x: window.frame.midX, y: window.frame.midY)
+        let outside = CGPoint(x: window.frame.minX - 600, y: window.frame.minY - 600)
+
+        // 1. Leaving before hoverExpandDelay cancels hover-expand.
+        pointer = hudCenter
+        deck.handlePointerMoved(pointer)
+        #expect(deck.isHoverExpandPending)
+        pointer = outside
+        deck.handlePointerMoved(pointer)
+        #expect(!deck.isHoverExpandPending)
+        try await Task.sleep(for: .milliseconds(70))
+        #expect(deck.mode == .compact)
+
+        // 2. Pressing a mouse button over the HUD does not hover-expand.
+        buttons = 1
+        pointer = hudCenter
+        deck.handlePointerMoved(pointer)
+        #expect(!deck.isHoverExpandPending)
+        buttons = 0
+
+        // 3. Steady hover in `.auto` expands the unified deck.
+        deck.handlePointerMoved(pointer)
+        #expect(deck.isHoverExpandPending)
+        try await waitUntil { deck.mode == .expanded }
+        #expect(!deck.isAutoCollapsePending)
+
+        // 4. Moving outside starts auto-collapse; re-entering cancels it.
+        pointer = outside
+        deck.handlePointerMoved(pointer)
+        #expect(deck.isAutoCollapsePending)
+        pointer = CGPoint(x: window.frame.midX, y: window.frame.midY)
+        deck.handlePointerMoved(pointer)
+        #expect(!deck.isAutoCollapsePending)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(deck.mode == .expanded)
+
+        // 5. Open CFG sheet suppresses auto-collapse even when pointer leaves.
+        deck.panel.toggleSettings()
+        #expect(deck.panel.isSettingsSheetOpen)
+        pointer = outside
+        deck.handlePointerMoved(pointer)
+        #expect(!deck.isAutoCollapsePending)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(deck.mode == .expanded)
+        deck.panel.toggleSettings()
+        #expect(!deck.panel.isSettingsSheetOpen)
+
+        // 6. Moving outside with CFG closed auto-collapses back to the compact HUD.
+        deck.handlePointerMoved(pointer)
+        #expect(deck.isAutoCollapsePending)
+        try await waitUntil { deck.mode == .compact }
+
+        // 7. Manual collapse requires pointer exit before hover can re-expand.
+        pointer = CGPoint(x: window.frame.midX, y: window.frame.midY)
+        deck.expand()
+        #expect(deck.mode == .expanded)
+        deck.collapse(manual: true)
+        #expect(deck.mode == .compact)
+        deck.handlePointerMoved(pointer)
+        #expect(!deck.isHoverExpandPending)
+        try await Task.sleep(for: .milliseconds(70))
+        #expect(deck.mode == .compact)
+        pointer = outside
+        deck.handlePointerMoved(pointer)
+        pointer = CGPoint(x: window.frame.midX, y: window.frame.midY)
+        deck.handlePointerMoved(pointer)
+        try await waitUntil { deck.mode == .expanded }
+
+        // 8. `.panel` lock pins the deck open (no auto-collapse on pointer leave).
+        var opts = fixture.model.overlayOptions
+        opts.surfaceLock = .panel
+        fixture.model.setOverlayOptions(opts)
+        pointer = outside
+        deck.handlePointerMoved(pointer)
+        #expect(!deck.isAutoCollapsePending)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(deck.mode == .expanded)
+
+        // 9. `.hud` lock blocks hover-expand, but manual expand still auto-collapses when pointer leaves.
+        deck.collapse(manual: true)
+        #expect(deck.mode == .compact)
+        opts.surfaceLock = .hud
+        fixture.model.setOverlayOptions(opts)
+        pointer = outside
+        deck.handlePointerMoved(pointer)
+        pointer = CGPoint(x: window.frame.midX, y: window.frame.midY)
+        deck.handlePointerMoved(pointer)
+        #expect(!deck.isHoverExpandPending)
+        try await Task.sleep(for: .milliseconds(70))
+        #expect(deck.mode == .compact)
+        deck.expand()
+        #expect(deck.mode == .expanded)
+        pointer = outside
+        deck.handlePointerMoved(pointer)
+        try await waitUntil { deck.mode == .compact }
+
+        // 10. Switching from `.hud` to `.panel` expands immediately.
+        opts.surfaceLock = .panel
+        fixture.model.setOverlayOptions(opts)
+        #expect(deck.mode == .expanded)
+    }
+
+    @MainActor @Test func panelLockRestoresExpandedAndQuickPinTogglesSurfaceLock() async throws {
+        let fixture = try DeckFixture(options: OverlayHUDOptions(isEnabled: true, style: .xray, surfaceLock: .panel))
+        defer { fixture.tearDown() }
+        let window = TestHUDPanel()
+        let deck = DeckHost(model: fixture.model, theme: Theme(options: .init(reduceMotion: true)), window: window)
+        deck.restore()
+        defer { deck.hide(); window.orderOut(nil) }
+        #expect(deck.mode == .expanded && deck.expansion == 1)
+
+        // Live header quick-pin button toggles `.panel` -> `.auto` -> `.panel`.
+        let host = try #require(deck.hostingView)
+        func pressPin() async throws {
+            await host.engine.waitUntilIdle()
+            let children = try #require(host.metalView.accessibilityChildren() as? [NSAccessibilityElement])
+            let element = try #require(children.first { $0.accessibilityIdentifier() == "panel.pin" })
+            try #require(element.accessibilityPerformPress())
+        }
+        let pinnedScene = host.engine.buildSceneSync()
+        let pinNode = try #require(pinnedScene.accessibilityNodes.first { $0.identifier == "panel.pin" })
+        #expect(pinNode.isSelected)
+        try await pressPin()
+        try await waitUntil { fixture.model.overlayOptions.surfaceLock == .auto }
+        await host.engine.waitUntilIdle()
+        let unpinnedScene = host.engine.buildSceneSync()
+        let unpinnedNode = try #require(unpinnedScene.accessibilityNodes.first { $0.identifier == "panel.pin" })
+        #expect(!unpinnedNode.isSelected)
+        try await pressPin()
+        try await waitUntil { fixture.model.overlayOptions.surfaceLock == .panel }
+
+        // When HUD is disabled, `panel.pin` is hidden.
+        var disabled = try PanelFixtures.screen()
+        disabled.overlayOptions.isEnabled = false
+        let actions = SwiftalPanelActions(onClose: {})
+        let noHudState = SwiftalPanelState(data: PanelData(disabled), size: CGSize(width: S.panelWidth, height: S.panelHeight),
+                                           standalone: true)
+        let noHudScene = SwiftalEngine(root: SwiftalMainPanelView(state: noHudState, actions: actions, streams: .init(disabled)),
+                                       viewport: .init(width: Float(S.panelWidth), height: Float(S.panelHeight))).buildSceneSync()
+        #expect(!noHudScene.accessibilityNodes.contains { $0.identifier == "panel.pin" })
+    }
+
+    @MainActor @Test func hoverBloomSwellsWithoutLayoutAndHandsOffSmoothlyWithoutDoubleEasing() async throws {
+        // 1. Single easing & zero-jump landing clip & collapse frame-0 isFlying.
+        let sampleScreen = try PanelFixtures.screen()
+        let panelData = PanelData(sampleScreen)
+        let panelSize = CGSize(width: S.panelWidth, height: S.panelHeight)
+        let targets = MorphTargets.extract(from: nil, panelSize: panelSize)
+        let hudPres = project(sampleScreen)
+        let hudRect = Rect2D(x: 130, y: 672, width: 250, height: 88)
+        let morph = SwiftalMorphState(hud: hudPres, panel: panelData, theme: Theme(), corner: .bottomRight,
+                                      hudRectInPanel: hudRect, targets: targets, fanRotors: [])
+        #expect(SwiftalMorphState.geometry(0.5) == 0.5, "geometry must stay linear in expansion (no double easing)")
+        #expect(morph.panelClip(at: 1) == morph.panelBounds, "panel clip must converge to exact panel bounds at landing")
+        let collapseStart = SwiftalDeckLayer(expansion: 1, hud: SwiftalOverlayState(presentation: hudPres, theme: Theme()),
+                                             hudRectInPanel: hudRect, corner: .bottomRight, targets: targets)
+        #expect(collapseStart.isFlying, "collapse frame 0 (expansion == 1) must enter flight immediately")
+
+        // 2. Live hover-bloom swells anchored on the corner with zero Swiftal layout passes, springs back on exit,
+        //    and hands off from the swollen rect directly into the unified bezel flight.
+        let fixture = try DeckFixture(options: OverlayHUDOptions(isEnabled: true, style: .xray, surfaceLock: .auto))
+        defer { fixture.tearDown() }
+        try await waitUntil { fixture.model.screen.sample != nil }
+        let window = TestHUDPanel()
+        let deck = DeckHost(model: fixture.model, theme: Theme(), window: window)
+        var pointer = CGPoint(x: -5000, y: -5000)
+        deck.currentPointer = { pointer }
+        deck.pointerButtons = { 0 }
+        deck.hoverExpandDelay = .milliseconds(500)
+        deck.restore()
+        defer { deck.hide(); window.orderOut(nil) }
+        let host = try #require(deck.hostingView)
+        await host.engine.waitUntilIdle()
+        let restFrame = window.frame
+        let layoutBefore = host.engine.layoutPassCount
+
+        pointer = CGPoint(x: restFrame.midX, y: restFrame.midY)
+        deck.handlePointerMoved(pointer)
+        #expect(deck.isHoverExpandPending && deck.isBloomAnimating)
+        let bloomStart = CACurrentMediaTime()
+        for dt in [0.1, 0.25, 0.4, 0.5] {
+            deck.advanceBloom(to: bloomStart + dt)
+        }
+        await host.engine.waitUntilIdle()
+        #expect(abs(deck.bloomScale - DeckHost.maxBloomScale) < 1e-4)
+        #expect(window.frame.width > restFrame.width + 10)
+        #expect(abs(window.frame.maxX - restFrame.maxX) < 1 && abs(window.frame.minY - restFrame.minY) < 1)
+        #expect(host.engine.layoutPassCount == layoutBefore, "hover bloom must cost zero layout passes")
+
+        // Leaving early cancels dwell and animates bloom smoothly back to 1.0x.
+        pointer = CGPoint(x: restFrame.minX - 400, y: restFrame.minY - 400)
+        deck.handlePointerMoved(pointer)
+        #expect(!deck.isHoverExpandPending && deck.isBloomAnimating)
+        deck.advanceBloom(to: CACurrentMediaTime() + 0.2)
+        #expect(deck.bloomScale == 1 && window.frame == restFrame && !deck.isBloomAnimating)
+
+        // Hover again to full bloom and expand: flight starts from the swollen HUD rect (zero snap-back).
+        pointer = CGPoint(x: restFrame.midX, y: restFrame.midY)
+        deck.handlePointerMoved(pointer)
+        deck.advanceBloom(to: CACurrentMediaTime() + 0.5)
+        let swollenFrame = window.frame
+        deck.expand()
+        #expect(deck.mode == .expanding && deck.panel.deck.isFlying && deck.bloomScale == 1)
+        #expect(abs(CGFloat(deck.panel.deck.hudRectInPanel.width) - swollenFrame.width) < 1)
+        #expect(CATransform3DIsIdentity(host.layer?.transform ?? CATransform3DIdentity))
+        deck.completeFlight()
+        #expect(deck.mode == .expanded)
+
+        // Collapse enters flight immediately at expansion == 1 with isFlying == true.
+        deck.collapse()
+        try await waitUntil { deck.isFlightRunning }
+        #expect(deck.panel.deck.isFlying)
+        deck.completeFlight()
+        #expect(deck.mode == .compact && window.frame == restFrame)
     }
 }

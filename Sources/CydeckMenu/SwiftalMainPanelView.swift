@@ -564,7 +564,10 @@ struct SwiftalMainPanelView: SwiftalView {
         let title = state.showSettingsSheet ? L10n.text("settings.menu") : state.stratum.title
         let elapsed = bootTime?.value ?? state.pinnedBoot ?? Motion.decode
         let wordmark = String(Self.wordmark.enumerated().map { MotionMath.decode($0.element, letter: $0.offset + 1, elapsed: elapsed) })
-        let closeReserve: Float = state.standalone && actions.onClose != nil ? 30 : 0
+        let overlay = state.data.screen.overlayOptions
+        let showClose = state.standalone && actions.onClose != nil
+        let showPin = showClose && overlay.isEnabled
+        let closeReserve: Float = showPin ? 58 : showClose ? 30 : 0
         let height = Float(S.headerHeight)
         return ZStack(alignment: .topLeading) {
             Canvas { frame, out in
@@ -583,6 +586,38 @@ struct SwiftalMainPanelView: SwiftalView {
             .accessibility(identifier: "panel.header", label: "CYDECK, \(badge), \(state.stratum.depth) \(title)", role: .header)
             depthRail
                 .padding(EdgeInsets(top: height - Float(S.railHeight)))
+            if showPin {
+                let pinned = overlay.surfaceLock == .panel
+                let pinLabel = L10n.text(pinned ? "action.unpin" : "action.pin")
+                let pinAction: @Sendable () -> Void = {
+                    var next = overlay
+                    next.surfaceLock = pinned ? .auto : .panel
+                    actions.setOverlayOptions(next)
+                }
+                Canvas { frame, out in
+                    let fill = pinned ? Ink.cyan.rgba : Ink.ground.rgba
+                    let fg = pinned ? Ink.ground.rgba : Ink.yellow.rgba
+                    out.chamferRect(frame, cut: 4, fill: fill,
+                                    border: pinned ? Ink.ground.rgba : Ink.ground.rgba, borderWidth: 0)
+                    let cx = frame.x + frame.width * 0.5, cy = frame.y + frame.height * 0.5
+                    // Minimal geometric pushpin: top cap, stem, vertical needle.
+                    out.line(from: Point2D(x: cx - 4, y: cy - 4.5), to: Point2D(x: cx + 4, y: cy - 4.5),
+                             color: fg, width: 1.8, glow: 0)
+                    out.roundedRect(Rect2D(x: cx - 3, y: cy - 4.5, width: 6, height: 5), fill: .clear,
+                                    cornerRadius: 0.5, border: fg, borderWidth: 1.4)
+                    out.line(from: Point2D(x: cx - 5, y: cy + 0.8), to: Point2D(x: cx + 5, y: cy + 0.8),
+                             color: fg, width: 1.6, glow: 0)
+                    out.line(from: Point2D(x: cx, y: cy + 0.8), to: Point2D(x: cx, y: cy + 5.5),
+                             color: fg, width: 1.6, glow: 0)
+                }
+                .frame(width: 24, height: 24)
+                .focusable(id: "panel.pin", action: pinAction)
+                .cursor(.pointingHand)
+                .accessibility(identifier: "panel.pin", label: pinLabel, help: L10n.text("action.pinHelp"),
+                               role: .button, isSelected: pinned)
+                .proximityFocus(id: "panel.pin", ink: (pinned ? Ink.cyan : Ink.yellow).rgba, cut: 4, options: state.theme.options)
+                .padding(EdgeInsets(top: 9, leading: state.contentWidth - 61))
+            }
             if state.standalone, let onClose = actions.onClose {
                 Canvas { frame, out in
                     out.chamferRect(frame, cut: 4, fill: Ink.ground.rgba)
@@ -596,6 +631,7 @@ struct SwiftalMainPanelView: SwiftalView {
                 .focusable(id: "panel.close", action: onClose)
                 .cursor(.pointingHand)
                 .accessibility(identifier: "panel.close", label: L10n.text("action.close"), role: .button)
+                .proximityFocus(id: "panel.close", ink: Ink.yellow.rgba, cut: 4, options: state.theme.options)
                 .padding(EdgeInsets(top: 9, leading: state.contentWidth - 33))
             }
         }
@@ -786,6 +822,8 @@ struct SwiftalMainPanelView: SwiftalView {
             .focusable(id: id, action: action)
             .cursor(.pointingHand)
             .accessibility(identifier: id, label: label, help: help, role: role, isSelected: selected)
+            .proximityFocus(id: id, ink: (id == PanelFocus.menuBarToggle.id || id == "panel.back" ? Ink.yellow : Ink.cyan).rgba,
+                            cut: 4, options: state.theme.options)
             .padding(EdgeInsets(leading: rect.x)))
     }
 
@@ -881,5 +919,6 @@ struct SwiftalMainPanelView: SwiftalView {
         .focusable(id: id, action: { actions.onTraceProcess(pid, token, nil) })
         .cursor(.pointingHand)
         .accessibility(identifier: id, label: tag + row.accessibilityLabel, help: L10n.text("glance.hint"), role: .button)
+        .proximityFocus(id: id, ink: ProcessHeat.ink(row.fault, calm: .cyan).rgba, cut: 4, options: state.theme.options)
     }
 }

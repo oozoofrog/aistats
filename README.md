@@ -7,7 +7,7 @@ Free · MIT License · `macOS 14+` · Apple Silicon & Intel Universal · 100% lo
 [For humans](#for-humans) | [For coding agents](#for-coding-agents) | [Performance](#performance) | [Build from source](#build-from-source)
 
 <p align="center">
-  <img src="docs/assets/cydeck-demo.gif" alt="Cydeck v1.4.0 demo at 2x Retina: CRT ignition and launch glitch, Mac mini Internal telemetry, Ripperdoc Implants Bay with I/O Matrix, MacBook Pro and Mac Studio cutaways, 3-tier Cyberpsychosis VFX with forked plasma arcs, perimeter embers, and EMP shockwave, GPU-scrolled Process module, and CRT beam collapse" width="380">
+  <img src="docs/assets/cydeck-demo.gif" alt="Cydeck v1.5.0 demo at 2x Retina: CRT ignition and launch glitch, Mac mini Internal telemetry, Ripperdoc Implants Bay with I/O Matrix, MacBook Pro and Mac Studio cutaways, 3-tier Cyberpsychosis VFX with forked plasma arcs, perimeter embers, and EMP shockwave, GPU-scrolled Process module, and CRT beam collapse" width="380">
   <br>
   <sub>Rendered with Swiftal 0.6.1 Metal (2× Retina <code>760×1520</code>, 30 fps): CRT ignition → <code>INTERNAL</code> ↔ <code>IMPLANTS (6)</code> → multi-Mac cutaways → 3-tier Cyberpsychosis overload cascade → GPU-scrolled Process &amp; Orphan module → CRT collapse. <a href="docs/assets/cydeck-demo.mp4">Watch the 2× Retina MP4 with Lo-Fi Synth SFX</a></sub>
 </p>
@@ -23,7 +23,7 @@ brew install --cask oozoofrog/tap/cydeck && open -a Cydeck
 
 | Get it | Link |
 |---|---|
-| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.4.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.4.0/Cydeck-1.4.0-universal.dmg) |
+| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.5.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.5.0/Cydeck-1.5.0-universal.dmg) |
 | Landing page | [oozoofrog.dev/cydeck](https://oozoofrog.dev/cydeck/) |
 | Swiftal, the open-source background-layout Metal UI DSL that draws the HUD and charts | [github.com/oozoofrog/Swiftal](https://github.com/oozoofrog/Swiftal) |
 

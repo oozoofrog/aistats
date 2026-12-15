@@ -59,22 +59,128 @@ struct SwiftalOverlayHUDView: SwiftalView {
         let pillWidth = telemetry.isEmpty ? 0 : min(available, CGFloat(telemetry.count * 6 + 12))
         let footerRight = xray ? (90 + right + pillWidth + badgeWidth) / 2 : right
         let summary = ([L10n.text("hud.label")] + p.cells.map(\.spoken)).joined(separator: ", ")
-        return Canvas(size: state.viewport) { _, out in
-            backdrop(&out)
-            if xray {
-                SwiftalMacSchematic(layout: MacAnatomyLayout(p.formFactor), readings: p.cutaway,
+        let size = state.viewport
+        let x: CGFloat = xray ? 90 : 17
+        let y: CGFloat = xray ? 26 : 24
+        let start = x + (xray ? 16 : 22)
+        let reserved = xray ? 0 : badgeWidth
+        let cellWidth = p.cells.isEmpty ? 0 : (right - reserved - start) / CGFloat(p.cells.count)
+        let cellTop = Float(max(2, y - 19))
+        let cellHeight: Float = 38
+        return Viewport3D(id: ProximityFocus.hudViewportID, camera: ProximityFocus.hudCamera(size), depthBuffer: .automatic) {
+            ZStack(alignment: .topLeading) {
+                Canvas(size: size) { _, out in
+                    backdrop(&out)
+                }
+                if xray {
+                    xrayCutawayLayer
+                }
+                gaugeLayer(originX: x, originY: y)
+                if p.cells.isEmpty {
+                    Canvas(size: size) { _, out in
+                        out.label("CYDECK  ···", Rect2D(start, y - 8, right - badgeWidth - start, 16),
+                                  FontSpec(family: "Orbitron-Bold", size: 11), Ink.cyan.rgba)
+                    }
+                } else {
+                    for (index, cell) in p.cells.enumerated() {
+                        let left = start + CGFloat(index) * cellWidth
+                        hudCellLayer(cell, left: Float(left), top: cellTop, width: Float(cellWidth),
+                                     height: cellHeight, centerY: Float(y))
+                    }
+                }
+                if pillWidth > 0 || p.showsAgentBadge {
+                    footerLayer(telemetry: telemetry, width: pillWidth, end: footerRight)
+                }
+            }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+        }
+        .frame(width: size.width, height: size.height)
+        .onTap(onOpenPanel)
+        .accessibility(identifier: Self.accessibilityID, label: summary, help: L10n.text("hud.help"), role: .button)
+        .clipped()
+    }
+
+    private var xrayCutawayLayer: AnySwiftalView {
+        let layout = MacAnatomyLayout(p.formFactor)
+        let miniSize = CGSize(width: 172, height: 156)
+        let scale: Float = 0.5
+        let transform = layout.transform(in: miniSize)
+        return AnySwiftalView(ZStack(alignment: .topLeading) {
+            Canvas { _, out in
+                SwiftalMacSchematic(layout: layout, readings: p.cutaway,
                                     selection: nil, options: options,
                                     phase: state.sparkPhaseOverride ?? p.sparkPhase,
                                     fanRotors: state.fanRotors, proceduralSparks: state.proceduralSparks,
                                     strainTier: p.strain.tier, strainScore: p.strain.score, ice: p.ice)
-                    .draw(&out, size: CGSize(width: 172, height: 156), miniature: true)
+                    .draw(&out, size: miniSize, miniature: true)
             }
-            metrics(&out)
-            footer(&out, telemetry: telemetry, width: pillWidth, end: footerRight)
+            .frame(width: 90, height: 84)
+            // Culled-at-rest die previews that light up when hovering a compact HUD metric cell.
+            for cell in p.cells {
+                if let id = MetricID(rawValue: cell.metric.rawValue),
+                   let units = layout.components[id], !units.isEmpty {
+                    let ink = (cell.fault == .critical ? Theme.Ink.danger : cell.fault == .warning ? Theme.Ink.amber : Theme.Ink.cyan).rgba
+                    let glow: Float = (!options.increaseContrast && options.gutterEffects) ? 2.5 : 0
+                    Surface3D(id: ProximityFocus.previewMetricLayerID(id),
+                              transform: Transform3D(opacity: 0, interactive: false)) {
+                        Canvas { _, out in
+                            for unit in units {
+                                let r = unit.applying(transform)
+                                let box = Rect2D(x: 4 + Float(r.minX) * scale - 1.5,
+                                                 y: 5 + Float(r.minY) * scale - 1.5,
+                                                 width: Float(r.width) * scale + 3,
+                                                 height: Float(r.height) * scale + 3)
+                                out.roundedRect(box, fill: ink.opacity(0.22), cornerRadius: 1.5,
+                                                border: ink, borderWidth: 1.4, glow: glow)
+                            }
+                        }
+                        .frame(width: 90, height: 84)
+                    }
+                }
+            }
         }
-        .onTap(onOpenPanel)
-        .accessibility(identifier: Self.accessibilityID, label: summary, help: L10n.text("hud.help"), role: .button)
-        .clipped()
+        .frame(width: 90, height: 84)
+        .proximityFocus(id: "hud.schematic", ink: Ink.cyan.rgba, cut: 6, options: options))
+    }
+
+    private func gaugeLayer(originX x: CGFloat, originY y: CGFloat) -> AnySwiftalView {
+        let left = Float(x - 2), top = Float(y - 16)
+        let w: Float = 18, h: Float = 34
+        return AnySwiftalView(Canvas { _, out in
+            SwiftalStrainGauge.drawCompact(&out, strain: p.strain, originX: x, originY: y)
+        }
+        .frame(width: w, height: h)
+        .proximityFocus(id: "hud.gauge", ink: Ink.yellow.rgba, cut: 3, options: options, reticle: false)
+        .padding(EdgeInsets(top: top, leading: left)))
+    }
+
+    private func hudCellLayer(_ cell: StatusMetricCell, left: Float, top: Float, width w: Float,
+                              height h: Float, centerY cy: Float) -> AnySwiftalView {
+        let ink: ColorRGBA = switch cell.fault {
+        case .critical: SwiftalBezelFrame.criticalRim
+        case .warning: Ink.amber.rgba
+        case .none: Ink.cyan.rgba
+        }
+        return AnySwiftalView(Canvas { _, out in
+            SwiftalMetricCell.drawCompact(&out, cell: cell, left: CGFloat(left), centerY: CGFloat(cy),
+                                          width: CGFloat(w), xray: xray, cellCount: p.cells.count,
+                                          showUpload: p.showUpload)
+        }
+        .frame(width: w, height: h)
+        .proximityFocus(id: "hud.cell." + cell.metric.rawValue, ink: ink, cut: 4, options: options)
+        .padding(EdgeInsets(top: top, leading: left)))
+    }
+
+    private func footerLayer(telemetry: String, width w: CGFloat, end footerRight: CGFloat) -> AnySwiftalView {
+        let totalW = w + badgeWidth
+        let left = Float(footerRight - totalW)
+        let top = Float(footerY - 12)
+        return AnySwiftalView(Canvas { _, out in
+            footer(&out, telemetry: telemetry, width: w, end: footerRight)
+        }
+        .frame(width: max(12, Float(totalW)), height: 24)
+        .proximityFocus(id: "hud.footer", ink: Ink.cyan.rgba, cut: 4, options: options, reticle: false)
+        .padding(EdgeInsets(top: top, leading: left)))
     }
 
     private func backdrop(_ out: inout PrimitiveEmitter) {
@@ -88,25 +194,6 @@ struct SwiftalOverlayHUDView: SwiftalView {
         if p.ice != .seal, (!xray || p.strain.faults.isEmpty), let phase = state.sparkPhaseOverride ?? p.sparkPhase {
             SwiftalMacSchematic.sparks(&out, CGRect(x: 0, y: 0, width: 52, height: 3), max(.warning, p.worstFault), phase, 7,
                    CGAffineTransform(translationX: width / 2 - 26, y: 2).scaledBy(x: 1, y: 0.45), options: options, procedural: state.proceduralSparks)
-        }
-    }
-
-    private func metrics(_ out: inout PrimitiveEmitter) {
-        let x: CGFloat = xray ? 90 : 17
-        let y: CGFloat = xray ? 26 : 24
-        SwiftalStrainGauge.drawCompact(&out, strain: p.strain, originX: x, originY: y)
-        let start = x + (xray ? 16 : 22)
-        if p.cells.isEmpty {
-            out.label("CYDECK  ···", Rect2D(start, y - 8, right - badgeWidth - start, 16),
-                      FontSpec(family: "Orbitron-Bold", size: 11), Ink.cyan.rgba)
-            return
-        }
-        let reserved = xray ? 0 : badgeWidth
-        let w = (right - reserved - start) / CGFloat(p.cells.count)
-        for (index, cell) in p.cells.enumerated() {
-            let left = start + CGFloat(index) * w
-            SwiftalMetricCell.drawCompact(&out, cell: cell, left: left, centerY: y, width: w,
-                                          xray: xray, cellCount: p.cells.count, showUpload: p.showUpload)
         }
     }
 

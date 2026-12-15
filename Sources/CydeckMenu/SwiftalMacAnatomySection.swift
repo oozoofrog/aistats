@@ -97,6 +97,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
             .cursor(.pointingHand)
             .accessibility(identifier: id, label: title, help: L10n.text("anatomy.modeHelp"),
                            role: .radioButton, isSelected: active)
+            .proximityFocus(id: id, ink: Ink.yellow.rgba, cut: 4, options: options)
     }
 
     private func implantSummary(for metric: MetricID) -> ImplantSlotSummary {
@@ -158,6 +159,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let pulse = SwiftalSharedComponents.clamp01(transitions.selectionPulse)
         let wasActive = implantsActive ? transitions.previousImplant == implant.slot : transitions.previousMetric == id
         let fill = transitions.smoothedFractions[id]
+        let ink = implantsActive ? (implant.connected ? implant.slot.ink : .cyan).rgba : id.ink(metric, fault).rgba
         return Canvas { f, out in
             // Mid-morph the stage overlay draws the folding INTERNAL cards and expanding IMPLANTS cards.
             guard !state.hideSharedElements, state.implantBlend <= 0 || state.implantBlend >= 1 else { return }
@@ -168,12 +170,12 @@ struct SwiftalMacAnatomySection: SwiftalView {
                                            detail: detail, blend: state.implantBlend, fill: fill)
             guard pulse < 1 else { return }
             // Border / glow crossfade: the new slot blooms in, the previous one keeps a fading 2 pt rim.
-            let ink = implantsActive ? (implant.connected ? implant.slot.ink : .muted).rgba : id.ink(metric, fault).rgba
+            let pulseInk = implantsActive ? (implant.connected ? implant.slot.ink : .muted).rgba : id.ink(metric, fault).rgba
             if active {
-                out.chamferRect(f, cut: Float(S.smallChamfer), fill: .clear, border: ink.opacity(1 - pulse),
+                out.chamferRect(f, cut: Float(S.smallChamfer), fill: .clear, border: pulseInk.opacity(1 - pulse),
                                 borderWidth: 2, glow: options.gutterEffects ? 6 * (1 - pulse) : 0)
             } else if wasActive {
-                out.chamferRect(f, cut: Float(S.smallChamfer), fill: .clear, border: ink.opacity(1 - pulse), borderWidth: 2)
+                out.chamferRect(f, cut: Float(S.smallChamfer), fill: .clear, border: pulseInk.opacity(1 - pulse), borderWidth: 2)
             }
         }
         .onTap {
@@ -185,6 +187,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
         }
         .focusable(id: key).cursor(.pointingHand)
         .accessibility(identifier: key, label: ax, help: help, isSelected: active)
+        .proximityFocus(id: key, ink: ink, cut: Float(S.smallChamfer), options: options)
     }
 
     // MARK: 2.5D anatomy stage
@@ -208,18 +211,29 @@ struct SwiftalMacAnatomySection: SwiftalView {
             out.emitTranslated(local, dx: frame.x, dy: frame.y)
         }
         .frame(width: size.width, height: size.height)
+        let coreContent = ZStack(alignment: .topLeading) {
+            core
+            if !state.hideSharedElements && state.implantBlend < 0.5 {
+                for id in MetricID.left + MetricID.right {
+                    if let metric = data.display(id) {
+                        metricPreviewOverlay(id: id, metric: metric, geo: geo)
+                    }
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height)
         // While `Z0` rides the rising `panel.stratum` plane, a nested `Viewport3D` would re-project the cutaway from
         // its flat frame (detached from its cards). The core then rides the parent plane as a nested `Surface3D` at
         // its exact zero-parallax projection; settled, it returns to its own parallax viewport.
         let rising = state.transitions.stratumReveal < 1
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             if rising {
-                Surface3D(id: PanelSpatial.coreLayer, transform: PanelSpatial.flatCore(geo, phases)) { core }
+                Surface3D(id: PanelSpatial.coreLayer, transform: PanelSpatial.flatCore(geo, phases)) { coreContent }
                     .frame(width: size.width, height: size.height)
             } else {
                 Viewport3D(id: PanelSpatial.stageViewportID, camera: PanelSpatial.nestedCamera(size, distance: distance),
                            depthBuffer: .automatic) {
-                    Surface3D(id: PanelSpatial.coreLayer, transform: geo.coreTransform(phases, distance: distance)) { core }
+                    Surface3D(id: PanelSpatial.coreLayer, transform: geo.coreTransform(phases, distance: distance)) { coreContent }
                 }
                 .frame(width: size.width, height: size.height)
             }
@@ -237,6 +251,11 @@ struct SwiftalMacAnatomySection: SwiftalView {
                 out.emitTranslated(local, dx: frame.x, dy: frame.y)
             }
             .frame(width: size.width, height: size.height)
+            if !state.hideSharedElements && state.implantBlend >= 0.5 {
+                for slot in ImplantSlotID.left + ImplantSlotID.right {
+                    implantPreviewOverlay(slot: slot, geo: geo, phases: phases)
+                }
+            }
         }
         .frame(width: size.width, height: size.height))
     }
@@ -709,6 +728,62 @@ struct SwiftalMacAnatomySection: SwiftalView {
         .cursor(.pointingHand)
         .accessibility(identifier: id, label: L10n.text("inspector.traceLabel", leader.metric.label, leader.name, Int(leader.pid)),
                        help: L10n.text("glance.hint"), role: .button)
+        .proximityFocus(id: id, ink: Ink.yellow.rgba, cut: 4, options: options)
+    }
+
+    /// Culled-at-rest (`opacity = 0`) Kiroshi preview of a hardware die & leader trace on the `Z0` cutaway.
+    /// Lights up on GPU when hovering the matching card without mutating `selectedMetric` or the Inspector.
+    private func metricPreviewOverlay(id: MetricID, metric: MetricDisplay, geo: AnatomyStageGeometry) -> AnySwiftalView {
+        let size = geo.size
+        let ink = id.ink(metric, data.slotFault(id)).rgba
+        let glow: Float = (!options.increaseContrast && options.gutterEffects) ? 3.5 : 0
+        let points = layout.leader(id, in: geo.schematicSize).map {
+            SIMD2(geo.schematic.x + Float($0.x), geo.schematic.y + Float($0.y))
+        }
+        let die = geo.die(id)
+        return AnySwiftalView(Surface3D(id: ProximityFocus.previewMetricLayerID(id),
+                                        transform: Transform3D(opacity: 0, interactive: false)) {
+            Canvas { frame, out in
+                var local = PrimitiveEmitter(bounds: Rect2D(x: 0, y: 0, width: size.width, height: size.height))
+                if points.count > 1 {
+                    Self.trace(&local, points, Ink.ground.rgba.opacity(0.75), 3.6)
+                    Self.trace(&local, points, ink, 2.2, glow: glow)
+                }
+                if die.width > 1 && die.height > 1 {
+                    let ring = Self.outset(die, 2)
+                    local.roundedRect(ring, fill: ink.opacity(0.12), cornerRadius: 2,
+                                      border: ink, borderWidth: options.increaseContrast ? 2 : 1.6, glow: glow)
+                }
+                out.emitTranslated(local, dx: frame.x, dy: frame.y)
+            }
+            .frame(width: size.width, height: size.height)
+        })
+    }
+
+    /// Culled-at-rest (`opacity = 0`) Kiroshi preview of an implant port LED & bus trace on `Z0 IMPLANTS`.
+    private func implantPreviewOverlay(slot: ImplantSlotID, geo: AnatomyStageGeometry,
+                                       phases: AnatomyChoreography) -> AnySwiftalView {
+        let size = geo.size
+        let summary = data.screen.externalDevices?.slot(slot) ?? .vacant(slot)
+        let ink = (summary.connected ? slot.ink : .cyan).rgba
+        let glow: Float = (!options.increaseContrast && options.gutterEffects) ? 3.5 : 0
+        let route = geo.busRoute(slot, k: phases.coreScale)
+        let led = geo.project(geo.led(slot), k: phases.coreScale)
+        return AnySwiftalView(Surface3D(id: ProximityFocus.previewImplantLayerID(slot),
+                                        transform: Transform3D(opacity: 0, interactive: false)) {
+            Canvas { frame, out in
+                var local = PrimitiveEmitter(bounds: Rect2D(x: 0, y: 0, width: size.width, height: size.height))
+                if route.count > 1 {
+                    Self.trace(&local, route, Ink.ground.rgba.opacity(0.75), 3.8)
+                    Self.trace(&local, route, ink, 2.2, glow: glow)
+                }
+                let ring = Rect2D(x: led.x - 4.5, y: led.y - 4.5, width: 9, height: 9)
+                local.circle(ring, fill: ink.opacity(0.28))
+                local.circle(ring, fill: ink, ringWidth: 1.4)
+                out.emitTranslated(local, dx: frame.x, dy: frame.y)
+            }
+            .frame(width: size.width, height: size.height)
+        })
     }
 
     private func implantInspector(_ slotID: ImplantSlotID) -> some SwiftalView {
