@@ -1,0 +1,692 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cydeck — Intense Overheat Spark Visual Concepts (A / B / C)</title>
+<style>
+  :root {
+    --ground: #070B14;
+    --surface: #111626;
+    --cyan: #2CE8F5;
+    --yellow: #FCEE0A;
+    --magenta: #FF2E97;
+    --amber: #FFB020;
+    --danger: #FF2A55;
+    --orange: #FF6A00;
+    --blue: #3C78FF;
+    --text: #E6EDF7;
+    --muted: #7F8EA8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 24px 36px;
+    background: radial-gradient(circle at 50% 0%, #10172b 0%, #050811 72%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "JetBrains Mono", sans-serif;
+  }
+  header {
+    max-width: 1320px;
+    margin: 0 auto 22px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    border-bottom: 1px solid rgba(44, 232, 245, 0.25);
+    padding-bottom: 14px;
+  }
+  .kicker {
+    font-family: "Orbitron", "SF Mono", monospace;
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    color: var(--cyan);
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+  }
+  .controls {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .pill {
+    border: 1px solid rgba(255, 42, 85, 0.55);
+    background: rgba(255, 42, 85, 0.14);
+    color: #FF8AA0;
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-family: "SF Mono", monospace;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .pill.active {
+    background: var(--danger);
+    color: #070B14;
+    font-weight: 700;
+  }
+  .grid {
+    max-width: 1320px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+  }
+  .card {
+    background: linear-gradient(180deg, rgba(17, 22, 38, 0.96), rgba(9, 13, 24, 0.98));
+    border: 1px solid rgba(44, 232, 245, 0.22);
+    border-radius: 14px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    position: relative;
+  }
+  .card.recommended {
+    border-color: rgba(252, 238, 10, 0.72);
+    box-shadow: 0 0 28px rgba(255, 42, 85, 0.18), inset 0 0 24px rgba(252, 238, 10, 0.05);
+  }
+  .badge {
+    position: absolute;
+    top: -11px;
+    right: 16px;
+    background: var(--yellow);
+    color: #070B14;
+    font-family: "SF Mono", monospace;
+    font-size: 10px;
+    font-weight: 800;
+    padding: 3px 9px;
+    border-radius: 4px;
+    letter-spacing: 0.06em;
+  }
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .concept-tag {
+    font-family: "SF Mono", monospace;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--cyan);
+    letter-spacing: 0.08em;
+  }
+  .card h2 {
+    margin: 3px 0 0;
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .stage-wrap {
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 42, 85, 0.35);
+    background: #060912;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .meta {
+    font-size: 12px;
+    line-height: 1.55;
+    color: #B8C4D9;
+  }
+  .meta strong { color: var(--text); }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .chip {
+    font-family: "SF Mono", monospace;
+    font-size: 10px;
+    padding: 3px 7px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #D2DCF0;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="kicker">CYDECK // SWIFTAL 0.6.0 PURE METAL GPU FX PROPOSALS</div>
+    <h1>Overheat &amp; Cyberpsychosis Spark Escalation — Visual Concepts</h1>
+  </div>
+  <div class="controls">
+    <button class="pill" data-tier="warn">WARN (72)</button>
+    <button class="pill" data-tier="crit">CRITICAL (88)</button>
+    <button class="pill active" data-tier="ovr">OVERDRIVE (98)</button>
+  </div>
+</header>
+
+<div class="grid">
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <div class="concept-tag">CONCEPT A · HIGH-VOLTAGE</div>
+        <h2>Plasma Arc Discharge</h2>
+      </div>
+    </div>
+    <div class="stage-wrap"><canvas id="cvA" width="400" height="310"></canvas></div>
+    <div class="meta">
+      <strong>핵심 인상:</strong> 초고압 전기 단락(Short-Circuit). 과열 다이에서 <strong>화이트핫 코어 + 시안/크림슨 플라즈마 번개 가지</strong>가 트레이스를 넘어 외부 슬롯 카드 테두리까지 점프하며 순간 아크 플래시를 일으킵니다.
+    </div>
+    <div class="chips">
+      <span class="chip">Forked Lightning Bolts</span>
+      <span class="chip">White-Hot Arc Core</span>
+      <span class="chip">Slot-Edge Arc Jump</span>
+      <span class="chip">GPU 0-Layout</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div>
+        <div class="concept-tag">CONCEPT B · THERMAL MELTDOWN</div>
+        <h2>Molten Ember Storm</h2>
+      </div>
+    </div>
+    <div class="stage-wrap"><canvas id="cvB" width="400" height="310"></canvas></div>
+    <div class="meta">
+      <strong>핵심 인상:</strong> 용광로급 열폭주(Thermal Meltdown). 과열 다이와 5150 RPM 터보 팬 주변이 <strong>크림슨→오렌지→화이트옐로 열복사 블룸</strong>으로 달아오르고, <strong>28개 이상의 방향성 불꽃 파편(중력·잔광 트레일)</strong>이 사방으로 튑니다.
+    </div>
+    <div class="chips">
+      <span class="chip">Multi-Stop Heat Bloom</span>
+      <span class="chip">28+ Ballistic Embers</span>
+      <span class="chip">Afterglow Streaks</span>
+      <span class="chip">GPU 0-Layout</span>
+    </div>
+  </section>
+
+  <section class="card recommended">
+    <div class="badge">RECOMMENDED</div>
+    <div class="card-head">
+      <div>
+        <div class="concept-tag" style="color: var(--yellow);">CONCEPT C · HYBRID OVERDRIVE</div>
+        <h2>Cyberpsychosis EMP Surge</h2>
+      </div>
+    </div>
+    <div class="stage-wrap"><canvas id="cvC" width="400" height="310"></canvas></div>
+    <div class="meta">
+      <strong>핵심 인상:</strong> 열폭주(B) + 고전압 아크(A) + <strong>동심원 EMP/열파 쇼크웨이브 링</strong>의 3중 결합. 3단계 강도(주의→심각→과부하 OVR)로 점진 폭발하며 과부하 슬롯 테두리에 미세 셰이더 펄스·글리치 플래시가 연동됩니다.
+    </div>
+    <div class="chips">
+      <span class="chip">Molten Bloom + Embers</span>
+      <span class="chip">Forked Plasma Arcs</span>
+      <span class="chip">Expanding Shockwave Ring</span>
+      <span class="chip">3-Tier Escalation</span>
+    </div>
+  </section>
+</div>
+
+<script>
+let tier = 'ovr';
+document.querySelectorAll('.pill').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    tier = btn.dataset.tier;
+  });
+});
+
+function hash(n) {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function drawChamfer(ctx, x, y, w, h, c, fill, stroke, lw = 1.2) {
+  ctx.beginPath();
+  ctx.moveTo(x + c, y);
+  ctx.lineTo(x + w - c, y);
+  ctx.lineTo(x + w, y + c);
+  ctx.lineTo(x + w, y + h - c);
+  ctx.lineTo(x + w - c, y + h);
+  ctx.lineTo(x + c, y + h);
+  ctx.lineTo(x, y + h - c);
+  ctx.lineTo(x, y + c);
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+
+function drawBolt(ctx, x1, y1, x2, y2, seed, jitter, colorOuter, colorMid, width = 2.6, depth = 0) {
+  const segs = depth === 0 ? 7 : 4;
+  const pts = [{ x: x1, y: y1 }];
+  const dx = x2 - x1, dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len, ny = dx / len;
+  for (let i = 1; i < segs; i++) {
+    const f = i / segs;
+    const off = (hash(seed + i * 13.7) - 0.5) * 2 * jitter * (1 - Math.abs(f - 0.5));
+    pts.push({ x: x1 + dx * f + nx * off, y: y1 + dy * f + ny * off });
+  }
+  pts.push({ x: x2, y: y2 });
+
+  // Outer glow
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.shadowColor = colorOuter;
+  ctx.shadowBlur = depth === 0 ? 16 : 9;
+  ctx.strokeStyle = colorOuter;
+  ctx.lineWidth = width * 2.1;
+  ctx.beginPath();
+  pts.forEach((p, idx) => idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+  ctx.stroke();
+
+  // Mid plasma
+  ctx.shadowBlur = 6;
+  ctx.strokeStyle = colorMid;
+  ctx.lineWidth = width;
+  ctx.stroke();
+
+  // White-hot core
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(0.8, width * 0.42);
+  ctx.stroke();
+  ctx.restore();
+
+  // Forked branch
+  if (depth === 0) {
+    for (let b = 0; b < 2; b++) {
+      const idx = 2 + b * 2;
+      if (idx < pts.length - 1) {
+        const p = pts[idx];
+        const ang = Math.atan2(dy, dx) + (hash(seed + b * 31.3) - 0.5) * 1.4;
+        const blen = len * (0.28 + hash(seed + b * 17.9) * 0.25);
+        drawBolt(ctx, p.x, p.y, p.x + Math.cos(ang) * blen, p.y + Math.sin(ang) * blen,
+                 seed + 100 + b * 41, jitter * 0.55, colorOuter, colorMid, width * 0.55, 1);
+      }
+    }
+  }
+}
+
+function drawEmbers(ctx, cx, cy, count, t, seed, spread, hotColors) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < count; i++) {
+    const h1 = hash(seed + i * 7.13);
+    const h2 = hash(seed + i * 19.37);
+    const h3 = hash(seed + i * 33.91);
+    const life = (t * (1.1 + h2 * 0.9) + h1) % 1;
+    const ang = h1 * Math.PI * 2 + (h3 - 0.5) * 0.6;
+    const spd = spread * (0.55 + h2 * 0.95);
+    const gx = 0, gy = 48;
+    const px = cx + Math.cos(ang) * spd * life;
+    const py = cy + Math.sin(ang) * spd * life + 0.5 * gy * life * life;
+    const prev = Math.max(0, life - 0.13);
+    const ox = cx + Math.cos(ang) * spd * prev;
+    const oy = cy + Math.sin(ang) * spd * prev + 0.5 * gy * prev * prev;
+    const alpha = Math.pow(1 - life, 1.35);
+    const col = hotColors[i % hotColors.length];
+
+    ctx.strokeStyle = col.replace('A', (alpha * 0.95).toFixed(3));
+    ctx.shadowColor = col.replace('A', '0.9');
+    ctx.shadowBlur = 8;
+    ctx.lineWidth = (1 - life) * 2.4 + 0.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.lineTo(px, py);
+    ctx.stroke();
+
+    // White-hot tip
+    ctx.fillStyle = `rgba(255,255,245,${(alpha * 0.95).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(px, py, (1 - life) * 1.4 + 0.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawHeatBloom(ctx, cx, cy, radius, intensity, isCrimson) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, radius);
+  if (isCrimson) {
+    g.addColorStop(0, `rgba(255, 248, 220, ${0.85 * intensity})`);
+    g.addColorStop(0.22, `rgba(255, 130, 30, ${0.72 * intensity})`);
+    g.addColorStop(0.55, `rgba(255, 36, 78, ${0.42 * intensity})`);
+    g.addColorStop(1, 'rgba(255, 20, 60, 0)');
+  } else {
+    g.addColorStop(0, `rgba(255, 255, 255, ${0.75 * intensity})`);
+    g.addColorStop(0.25, `rgba(44, 232, 245, ${0.52 * intensity})`);
+    g.addColorStop(0.6, `rgba(255, 42, 109, ${0.28 * intensity})`);
+    g.addColorStop(1, 'rgba(44, 232, 245, 0)');
+  }
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawShockwave(ctx, cx, cy, maxR, t, seed, color) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let r = 0; r < 2; r++) {
+    const p = (t * 0.95 + r * 0.5 + hash(seed)) % 1;
+    const rad = 6 + p * maxR;
+    const a = (1 - p) * (1 - p) * 0.78;
+    ctx.strokeStyle = color.replace('A', a.toFixed(3));
+    ctx.shadowColor = color.replace('A', '0.9');
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = (1 - p) * 2.6 + 0.6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawScene(ctx, mode, t) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#070B14';
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle background grid
+  ctx.strokeStyle = 'rgba(44, 232, 245, 0.05)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 20) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let y = 0; y < H; y += 20) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+  const isOvr = tier === 'ovr';
+  const isCrit = tier === 'crit' || isOvr;
+  const intensity = isOvr ? 1.0 : tier === 'crit' ? 0.78 : 0.45;
+  const shakeX = (mode === 'C' && isOvr) ? Math.sin(t * 73) * 1.1 : 0;
+  const shakeY = (mode === 'C' && isOvr) ? Math.cos(t * 61) * 0.8 : 0;
+
+  // Top hazard bar
+  drawChamfer(ctx, 14, 12, W - 28, 34, 7, '#111626', isCrit ? '#FF2A55' : '#FFB020', 1.4);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(22, 18, W - 44, 5);
+  ctx.clip();
+  ctx.fillStyle = isCrit ? 'rgba(255,42,85,0.85)' : 'rgba(255,176,32,0.8)';
+  const shift = (t * 40) % 16;
+  for (let x = 0; x < W + 32; x += 16) {
+    ctx.beginPath();
+    ctx.moveTo(x - shift, 23); ctx.lineTo(x + 8 - shift, 23);
+    ctx.lineTo(x + 13 - shift, 18); ctx.lineTo(x + 5 - shift, 18);
+    ctx.fill();
+  }
+  ctx.restore();
+  ctx.fillStyle = isCrit ? '#FF8AA0' : '#FFD479';
+  ctx.font = '600 10.5px "SF Mono", monospace';
+  ctx.fillText(isOvr ? '⚠ THERMAL OVERDRIVE · 99.4°C · 5150 RPM · 5 FAULTS' :
+               isCrit ? '⚠ CRITICAL THERMAL & MEMORY PRESSURE · 96.2°C' :
+                        '⚠ ELEVATED CPU & GPU TEMPERATURE · 86.4°C', 24, 38);
+
+  // Strain gauge (left)
+  drawChamfer(ctx, 14, 58, 24, 214, 5, '#0D1220', isCrit ? '#FF2A55' : '#FFB020', 1.2);
+  ctx.fillStyle = isCrit ? '#FF2A55' : '#FFB020';
+  ctx.font = '700 8px "SF Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(isOvr ? 'OVR' : 'PSY', 26, 70);
+  const segCount = 7;
+  const lit = isOvr ? 7 : isCrit ? 6 : 5;
+  for (let i = 0; i < segCount; i++) {
+    const idxFromBottom = segCount - 1 - i;
+    const on = idxFromBottom < lit;
+    const col = idxFromBottom >= 5 ? '#FF2A55' : idxFromBottom >= 4 ? '#FCEE0A' : '#2CE8F5';
+    ctx.fillStyle = on ? col : '#1E2740';
+    if (on && idxFromBottom >= 5) {
+      ctx.save(); ctx.shadowColor = '#FF2A55'; ctx.shadowBlur = 8;
+      ctx.fillRect(19, 76 + i * 24, 14, 18); ctx.restore();
+    } else {
+      ctx.fillRect(19, 76 + i * 24, 14, 18);
+    }
+  }
+  ctx.fillStyle = isCrit ? '#FF5C7C' : '#FCEE0A';
+  ctx.font = '700 10px "SF Mono", monospace';
+  ctx.fillText(isOvr ? '98' : isCrit ? '88' : '72', 26, 265);
+  ctx.textAlign = 'left';
+
+  // 6 Slots (3 left, 3 right)
+  const slots = [
+    { side: 'L', row: 0, tag: 'CPU', val: isOvr ? 'ϟ 96%' : isCrit ? 'ϟ 94%' : '⚠ 84%', hot: true },
+    { side: 'L', row: 1, tag: 'GPU', val: isOvr ? 'ϟ 96%' : isCrit ? 'ϟ 91%' : '⚠ 79%', hot: true },
+    { side: 'L', row: 2, tag: 'NET', val: isOvr ? 'ϟ 916M' : '↓ 42M', hot: isOvr },
+    { side: 'R', row: 0, tag: 'MEM', val: isCrit ? 'ϟ 94%' : '76%', hot: isCrit },
+    { side: 'R', row: 1, tag: 'DISK', val: isOvr ? 'ϟ 4.0G' : '84 GB', hot: isOvr },
+    { side: 'R', row: 2, tag: 'PWR', val: isOvr ? '⚠ 94W' : isCrit ? '⚠ 79W' : '54W', hot: isCrit },
+  ];
+  const slotW = 94, slotH = 64, gap = 11, stageTop = 58;
+  const lx = 44, rx = W - 14 - slotW;
+
+  for (const s of slots) {
+    const x = (s.side === 'L' ? lx : rx) + (s.hot ? shakeX : 0);
+    const y = stageTop + s.row * (slotH + gap) + (s.hot ? shakeY : 0);
+    const col = s.hot ? (isCrit ? '#FF2A55' : '#FFB020') : '#2CE8F5';
+    const pulse = (mode === 'C' && s.hot) ? (0.65 + 0.35 * Math.sin(t * 22 + s.row * 2.1)) : 1;
+    ctx.save();
+    if (s.hot) { ctx.shadowColor = col; ctx.shadowBlur = mode === 'C' ? 12 * pulse : 7; }
+    drawChamfer(ctx, x, y, slotW, slotH, 6, '#111626', col, s.hot ? 1.8 : 1.0);
+    ctx.restore();
+    ctx.fillStyle = col;
+    ctx.font = '700 9px "SF Mono", monospace';
+    ctx.fillText(s.tag, x + 8, y + 16);
+    ctx.font = '700 16px "SF Mono", monospace';
+    ctx.fillText(s.val, x + 8, y + 40);
+    ctx.fillStyle = '#1D253B';
+    ctx.fillRect(x + 8, y + 51, slotW - 16, 4);
+    ctx.fillStyle = col;
+    ctx.fillRect(x + 8, y + 51, (slotW - 16) * (s.hot ? 0.94 : 0.45), 4);
+  }
+
+  // Center Mac mini M4 Pro Chassis
+  const cx = W / 2 + 12, cy = stageTop + 107;
+  const bw = 110, bh = 110;
+  const bx = cx - bw / 2, by = cy - bh / 2;
+
+  // Under-chassis thermal aura (Concept B & C)
+  if (mode === 'B' || mode === 'C') {
+    drawHeatBloom(ctx, cx, cy + 4, (mode === 'B' ? 88 : 78) * intensity, 0.72 * intensity, true);
+  }
+
+  // Chassis shell
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(bx, by, bw, bh, 16);
+  ctx.fillStyle = '#0D1322';
+  ctx.fill();
+  ctx.strokeStyle = isCrit ? 'rgba(255,70,110,0.85)' : 'rgba(60,120,255,0.75)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.restore();
+
+  // Spinning red-hot turbo fan
+  const fx = cx, fy = by + 30, fr = 20;
+  if (mode === 'B' || mode === 'C') {
+    drawHeatBloom(ctx, fx, fy, 34 * intensity, 0.75 * intensity, true);
+  }
+  ctx.save();
+  ctx.beginPath(); ctx.arc(fx, fy, fr, 0, Math.PI * 2);
+  ctx.fillStyle = '#070B14'; ctx.fill();
+  ctx.strokeStyle = isCrit ? '#FF3B5C' : '#FFB020';
+  ctx.lineWidth = 2; ctx.stroke();
+  const spin = t * (isOvr ? 14 : isCrit ? 10 : 6);
+  ctx.strokeStyle = isCrit ? '#FF5E78' : '#FFB020';
+  ctx.lineWidth = 1.3;
+  for (let i = 0; i < 19; i++) {
+    const a = (i * Math.PI * 2) / 19 + spin;
+    ctx.beginPath();
+    ctx.moveTo(fx + Math.cos(a) * 5, fy + Math.sin(a) * 5);
+    ctx.lineTo(fx + Math.cos(a + 0.25) * 16, fy + Math.sin(a + 0.25) * 16);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Internal dies (CPU, GPU, MEM, SSD)
+  const dies = [
+    { id: 'cpu', x: bx + 26, y: by + 56, w: 32, h: 15, label: 'P · E', hot: true },
+    { id: 'gpu', x: bx + 26, y: by + 74, w: 32, h: 15, label: 'GPU', hot: true },
+    { id: 'mem', x: bx + 61, y: by + 56, w: 12, h: 33, label: 'M', hot: isCrit },
+    { id: 'ssd', x: bx + 77, y: by + 60, w: 20, h: 25, label: 'SSD', hot: isOvr },
+  ];
+  for (const d of dies) {
+    const col = d.hot ? (isCrit ? '#FF2A55' : '#FFB020') : '#2CE8F5';
+    ctx.save();
+    if (d.hot) {
+      ctx.shadowColor = mode === 'B' ? '#FF6A00' : '#FF2A55';
+      ctx.shadowBlur = 12 * intensity;
+    }
+    ctx.fillStyle = d.hot ? (mode === 'B' ? 'rgba(255,106,0,0.42)' : 'rgba(255,42,85,0.34)') : 'rgba(44,232,245,0.16)';
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.3;
+    ctx.fillRect(d.x, d.y, d.w, d.h);
+    ctx.strokeRect(d.x, d.y, d.w, d.h);
+    ctx.restore();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 8px "SF Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(d.label, d.x + d.w / 2, d.y + d.h / 2 + 3);
+  }
+  ctx.textAlign = 'left';
+
+  // Glowing swap bus (MEM <-> SSD) when critical
+  if (isCrit) {
+    ctx.save();
+    ctx.strokeStyle = '#FF7A18';
+    ctx.shadowColor = '#FF2A55'; ctx.shadowBlur = 10;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(bx + 73, by + 72);
+    ctx.lineTo(bx + 77, by + 72);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Leaders from slots to dies
+  const leaderDefs = [
+    { from: [lx + slotW, stageTop + 32], to: [bx + 26, by + 63], hot: true },
+    { from: [lx + slotW, stageTop + 107], to: [bx + 26, by + 81], hot: true },
+    { from: [lx + slotW, stageTop + 182], to: [bx + 22, by + 98], hot: isOvr },
+    { from: [rx, stageTop + 32], to: [bx + 73, by + 60], hot: isCrit },
+    { from: [rx, stageTop + 107], to: [bx + 97, by + 72], hot: isOvr },
+    { from: [rx, stageTop + 182], to: [bx + 76, by + 98], hot: isCrit },
+  ];
+  for (const l of leaderDefs) {
+    const midX = (l.from[0] + l.to[0]) / 2;
+    ctx.strokeStyle = l.hot ? (isCrit ? '#FF2A55' : '#FFB020') : 'rgba(44,232,245,0.6)';
+    ctx.lineWidth = l.hot ? 1.8 : 1.1;
+    ctx.beginPath();
+    ctx.moveTo(l.from[0], l.from[1]);
+    ctx.lineTo(midX, l.from[1]);
+    ctx.lineTo(midX, l.to[1]);
+    ctx.lineTo(l.to[0], l.to[1]);
+    ctx.stroke();
+  }
+
+  // === INTENSE OVERHEAT SPARK EFFECTS BY CONCEPT ===
+  const hotPoints = [
+    { x: bx + 38, y: by + 63, targetX: lx + slotW, targetY: stageTop + 32, seed: 11 },
+    { x: bx + 38, y: by + 81, targetX: lx + slotW, targetY: stageTop + 107, seed: 29 },
+  ];
+  if (isCrit) {
+    hotPoints.push({ x: bx + 67, y: by + 68, targetX: rx, targetY: stageTop + 32, seed: 53 });
+  }
+  if (isOvr) {
+    hotPoints.push({ x: bx + 87, y: by + 72, targetX: rx, targetY: stageTop + 107, seed: 71 });
+    hotPoints.push({ x: bx + 26, y: by + 96, targetX: lx + slotW, targetY: stageTop + 182, seed: 97 });
+  }
+
+  const flickerStep = Math.floor(t * 22);
+
+  if (mode === 'A') {
+    // CONCEPT A: High-Voltage Plasma Arc Discharge (forked lightning jumping from dies to slot rims!)
+    for (const hp of hotPoints) {
+      drawHeatBloom(ctx, hp.x, hp.y, 28 * intensity, 0.85 * intensity, false);
+      const outer = isCrit ? '#FF2A55' : '#FFB020';
+      const mid = isCrit ? '#2CE8F5' : '#FFE866';
+      drawBolt(ctx, hp.x, hp.y, hp.targetX, hp.targetY, hp.seed + flickerStep * 3.1, 14 * intensity, outer, mid, 2.4 * intensity);
+      // Secondary internal chassis arc
+      drawBolt(ctx, hp.x, hp.y, fx, fy, hp.seed + 500 + flickerStep * 2.3, 9 * intensity, '#2CE8F5', '#9CF7FF', 1.4 * intensity, 1);
+      // Impact flash on slot edge
+      drawHeatBloom(ctx, hp.targetX, hp.targetY, 16 * intensity, 0.9 * intensity, false);
+    }
+  } else if (mode === 'B') {
+    // CONCEPT B: Molten Ember Storm (furnace glow + 28+ ballistic glowing embers with gravity & trails!)
+    for (const hp of hotPoints) {
+      drawHeatBloom(ctx, hp.x, hp.y, 44 * intensity, 0.95 * intensity, true);
+      drawEmbers(ctx, hp.x, hp.y, isOvr ? 24 : isCrit ? 18 : 12, t, hp.seed, 54 * intensity, [
+        'rgba(255, 240, 120, A)',
+        'rgba(255, 132, 20, A)',
+        'rgba(255, 42, 85, A)',
+      ]);
+    }
+    // Fan exhaust sparks spraying from hot blower
+    drawEmbers(ctx, fx, fy, isOvr ? 20 : 12, t * 1.25, 311, 48 * intensity, [
+      'rgba(255, 210, 90, A)',
+      'rgba(255, 95, 20, A)',
+    ]);
+  } else if (mode === 'C') {
+    // CONCEPT C (RECOMMENDED): Cyberpsychosis EMP Surge (Molten Bloom + Ballistic Embers + Forked Plasma Arcs + Expanding Shockwave Rings!)
+    if (isCrit) {
+      drawShockwave(ctx, cx, cy + 8, isOvr ? 96 : 68, t, 17, isOvr ? 'rgba(255, 42, 85, A)' : 'rgba(255, 176, 32, A)');
+    }
+    for (const hp of hotPoints) {
+      drawHeatBloom(ctx, hp.x, hp.y, 38 * intensity, 0.92 * intensity, true);
+      drawEmbers(ctx, hp.x, hp.y, isOvr ? 16 : isCrit ? 12 : 8, t, hp.seed, 46 * intensity, [
+        'rgba(255, 238, 120, A)',
+        'rgba(255, 110, 20, A)',
+        'rgba(255, 42, 85, A)',
+        'rgba(44, 232, 245, A)',
+      ]);
+      if (isCrit) {
+        drawBolt(ctx, hp.x, hp.y, hp.targetX, hp.targetY, hp.seed + flickerStep * 3.7, 13 * intensity, '#FF2A55', '#5CF5FF', 2.2 * intensity);
+        drawHeatBloom(ctx, hp.targetX, hp.targetY, 15 * intensity, 0.85 * intensity, false);
+      }
+    }
+    // Subtle scanline glitch tear during Overdrive
+    if (isOvr && (Math.floor(t * 14) % 5 === 0)) {
+      ctx.fillStyle = 'rgba(44, 232, 245, 0.14)';
+      ctx.fillRect(0, stageTop + 62 + (Math.floor(t * 90) % 90), W, 4);
+      ctx.fillStyle = 'rgba(255, 42, 85, 0.16)';
+      ctx.fillRect(0, stageTop + 115 + (Math.floor(t * 70) % 70), W, 3);
+    }
+  }
+
+  // Footer caption bar inside canvas
+  ctx.fillStyle = 'rgba(17, 22, 38, 0.88)';
+  ctx.fillRect(14, H - 26, W - 28, 18);
+  ctx.fillStyle = '#9FB0CC';
+  ctx.font = '600 9.5px "SF Mono", monospace';
+  const note = mode === 'A' ? 'ARC JUMPS: DIE → TRACE → SLOT RIM · HIGH-VOLTAGE CORE'
+             : mode === 'B' ? 'THERMAL BLOOM + 28+ BALLISTIC EMBERS · GRAVITY TRAILS'
+             : 'HYBRID: MOLTEN EMBER + PLASMA ARCS + EMP SHOCKWAVE RING';
+  ctx.fillText(note, 20, H - 14);
+}
+
+const canvases = [
+  { ctx: document.getElementById('cvA').getContext('2d'), mode: 'A' },
+  { ctx: document.getElementById('cvB').getContext('2d'), mode: 'B' },
+  { ctx: document.getElementById('cvC').getContext('2d'), mode: 'C' },
+];
+
+const staticTime = new URLSearchParams(location.search).get('t');
+if (staticTime !== null) {
+  const t = parseFloat(staticTime) || 2.4;
+  for (const c of canvases) drawScene(c.ctx, c.mode, t);
+} else {
+  function loop(ms) {
+    const t = ms / 1000;
+    for (const c of canvases) drawScene(c.ctx, c.mode, t);
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

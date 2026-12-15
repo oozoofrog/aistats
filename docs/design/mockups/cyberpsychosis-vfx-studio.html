@@ -1,0 +1,851 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cydeck — CP2077 × Edgerunners Cyberpsychosis VFX Studio</title>
+<style>
+  :root {
+    --ground: #070B14;
+    --surface: #111626;
+    --cyan: #35F6FF;
+    --yellow: #FCEE0A;
+    --magenta: #FF2E97;
+    --amber: #FFB000;
+    --fury: #FF2A3D;
+    --voidRed: #E0002A;
+    --green: #39FFAA;
+    --text: #E8EEF8;
+    --muted: #7F8EA8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 22px 34px;
+    background: radial-gradient(circle at 50% -10%, #16142e 0%, #05070f 70%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  }
+  header {
+    max-width: 1360px;
+    margin: 0 auto 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 14px;
+    border-bottom: 1px solid rgba(53, 246, 255, 0.25);
+    padding-bottom: 14px;
+  }
+  .kicker {
+    font-family: "SF Mono", "JetBrains Mono", monospace;
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    color: var(--cyan);
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    align-items: center;
+  }
+  .btn {
+    border: 1px solid rgba(53, 246, 255, 0.35);
+    background: rgba(17, 22, 38, 0.9);
+    color: #C7D6EE;
+    padding: 6px 11px;
+    border-radius: 6px;
+    font-family: "SF Mono", monospace;
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .btn:hover { border-color: var(--cyan); color: #fff; }
+  .btn.active {
+    background: var(--fury);
+    border-color: var(--fury);
+    color: #070B14;
+    font-weight: 800;
+  }
+  .btn.fx {
+    border-color: rgba(252, 238, 10, 0.55);
+    color: var(--yellow);
+  }
+  .btn.fx:hover { background: rgba(252, 238, 10, 0.16); }
+  .grid {
+    max-width: 1360px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+  }
+  .card {
+    background: linear-gradient(180deg, rgba(17, 22, 38, 0.96), rgba(8, 11, 21, 0.98));
+    border: 1px solid rgba(53, 246, 255, 0.22);
+    border-radius: 14px;
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    position: relative;
+  }
+  .card.recommended {
+    border-color: rgba(252, 238, 10, 0.78);
+    box-shadow: 0 0 32px rgba(255, 42, 61, 0.22), inset 0 0 28px rgba(252, 238, 10, 0.05);
+  }
+  .rec-badge {
+    position: absolute;
+    top: -11px;
+    right: 16px;
+    background: var(--yellow);
+    color: #070B14;
+    font-family: "SF Mono", monospace;
+    font-size: 10px;
+    font-weight: 800;
+    padding: 3px 9px;
+    border-radius: 4px;
+    letter-spacing: 0.06em;
+  }
+  .tag {
+    font-family: "SF Mono", monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    color: var(--cyan);
+  }
+  .card h2 {
+    margin: 2px 0 0;
+    font-size: 15.5px;
+    font-weight: 800;
+  }
+  .stage-wrap {
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 42, 61, 0.35);
+    background: #050811;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .desc {
+    font-size: 11.8px;
+    line-height: 1.52;
+    color: #B9C6DB;
+  }
+  .desc strong { color: #FFFFFF; }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .chip {
+    font-family: "SF Mono", monospace;
+    font-size: 9.8px;
+    padding: 3px 6.5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    color: #D5E0F2;
+  }
+  .chip.hot {
+    background: rgba(255, 42, 61, 0.14);
+    border-color: rgba(255, 42, 61, 0.4);
+    color: #FF94A1;
+  }
+  .chip.safe {
+    background: rgba(57, 255, 170, 0.10);
+    border-color: rgba(57, 255, 170, 0.35);
+    color: #7CFFC4;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="kicker">CYDECK // CP2077 × EDGERUNNERS CYBERPSYCHOSIS VFX STUDIO (SWIFTAL 0.6.0 METAL)</div>
+    <h1>Cyberpsychosis VFX Directions &amp; Live Readability Proof</h1>
+  </div>
+  <div class="toolbar">
+    <button class="btn" data-tier="0">NORMAL</button>
+    <button class="btn" data-tier="1">TIER 1 · STRAIN</button>
+    <button class="btn" data-tier="2">TIER 2 · FURY</button>
+    <button class="btn active" data-tier="3">TIER 3 · CYBERPSYCHOSIS</button>
+    <button class="btn fx" id="btnEmp">⚡ EMP RING</button>
+    <button class="btn fx" id="btnImpact">💥 IMPACT</button>
+    <button class="btn fx" id="btnMode">🔀 IMPLANTS</button>
+    <button class="btn" id="btnRM">♿ REDUCE MOTION</button>
+  </div>
+</header>
+
+<div class="grid">
+  <!-- DIRECTION 1 -->
+  <section class="card">
+    <div>
+      <div class="tag">DIRECTION 1 · CYBERPUNK 2077</div>
+      <h2>Fury Vignette &amp; Relic Breach</h2>
+    </div>
+    <div class="stage-wrap"><canvas id="cv1" width="420" height="460"></canvas></div>
+    <div class="desc">
+      <strong>CP2077 원작 언어 중심:</strong> 패치 2.0 <em>Edgerunner Fury</em>의 <strong>외곽 옐로우→크림슨 심박 비네트</strong> + <em>Relic</em> <strong>시안/청록 블록 변위(Datamosh)</strong> + <em>Short Circuit</em> <strong>청백색 분기 플라즈마 아크</strong> + <em>Kiroshi</em> 마젠타 고스트 브래킷.
+    </div>
+    <div class="chips">
+      <span class="chip hot">Fury Heartbeat Vignette</span>
+      <span class="chip">Relic Block Datamosh</span>
+      <span class="chip">Short-Circuit Plasma Arcs</span>
+      <span class="chip">Kiroshi Bracket Ghosts</span>
+    </div>
+  </section>
+
+  <!-- DIRECTION 2 -->
+  <section class="card">
+    <div>
+      <div class="tag" style="color: var(--magenta);">DIRECTION 2 · EDGERUNNERS (TRIGGER)</div>
+      <h2>Trigger Overdrive &amp; Sandevistan</h2>
+    </div>
+    <div class="stage-wrap"><canvas id="cv2" width="420" height="460"></canvas></div>
+    <div class="desc">
+      <strong>엣지러너(Ep. 6·9–10) 연출 중심:</strong> 과열 다이·5150 RPM 터보 팬의 <strong>용광로 열복사 블룸 + 28+ 탄도 불꽃 파편</strong>, 외곽 <strong>Blackwall 적흑 크롤 &amp; RGB 고스팅</strong>, 스파크라인 스파이크 뒤 <strong>산데비스탄 무지개 잔상</strong> + Trigger 임팩트 컷.
+    </div>
+    <div class="chips">
+      <span class="chip hot">28+ Ballistic Embers</span>
+      <span class="chip hot">Blackwall Edge Crawl</span>
+      <span class="chip">Sandevistan Hue Trail</span>
+      <span class="chip">Trigger Impact Frame</span>
+    </div>
+  </section>
+
+  <!-- DIRECTION 3 (RECOMMENDED) -->
+  <section class="card recommended">
+    <div class="rec-badge">RECOMMENDED</div>
+    <div>
+      <div class="tag" style="color: var(--yellow);">DIRECTION 3 · CYDECK UNIFIED</div>
+      <h2>3-Tier Cyberpsychosis (Zero-Tear Numerics)</h2>
+    </div>
+    <div class="stage-wrap"><canvas id="cv3" width="420" height="460"></canvas></div>
+    <div class="desc">
+      <strong>CP2077 + 엣지러너 통합 · 380pt 가독성 최적화:</strong> 다이 외곽 <strong>불꽃 파편 + 분기 플라즈마 아크 + EMP RGB 쇼크웨이브 링</strong>, 외곽 15% <strong>Fury 심박 비네트</strong>, 과열 다이 국소 <code>tearRect</code> RGB 분리, 스파크라인 <strong>산데비스탄 잔상</strong>. <strong>숫자 레이어는 최상단 마스킹으로 항상 100% 선명.</strong>
+    </div>
+    <div class="chips">
+      <span class="chip hot">Arcs + Embers + EMP Ring</span>
+      <span class="chip hot">Fury Outer 15% Pulse</span>
+      <span class="chip">Localized tearRect + Sandevistan</span>
+      <span class="chip safe">Digits 100% Uncorrupted</span>
+      <span class="chip safe">0B Extra GPU · WCAG ≤1Hz</span>
+    </div>
+  </section>
+</div>
+
+<script>
+let tier = 3;
+let reduceMotion = false;
+let implantsTarget = 0;
+let implantsBlend = 0;
+let empTriggerAt = 1.6;
+let impactTriggerAt = -10;
+
+document.querySelectorAll('[data-tier]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-tier]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    tier = parseInt(btn.dataset.tier, 10);
+    if (tier >= 2) empTriggerAt = performance.now() / 1000;
+    if (tier === 3) impactTriggerAt = performance.now() / 1000;
+  });
+});
+document.getElementById('btnEmp').addEventListener('click', () => { empTriggerAt = performance.now() / 1000; });
+document.getElementById('btnImpact').addEventListener('click', () => { impactTriggerAt = performance.now() / 1000; });
+document.getElementById('btnMode').addEventListener('click', (e) => {
+  implantsTarget = implantsTarget ? 0 : 1;
+  e.target.textContent = implantsTarget ? '🔀 INTERNAL' : '🔀 IMPLANTS';
+});
+document.getElementById('btnRM').addEventListener('click', (e) => {
+  reduceMotion = !reduceMotion;
+  e.target.classList.toggle('active', reduceMotion);
+});
+
+function hash(n) {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+  return x - Math.floor(x);
+}
+function lerp(a, b, t) { return a + (b - a) * t; }
+function clamp01(v) { return Math.max(0, Math.min(1, v)); }
+
+function drawChamfer(ctx, x, y, w, h, c, fill, stroke, lw = 1.2) {
+  ctx.beginPath();
+  ctx.moveTo(x + c, y); ctx.lineTo(x + w - c, y);
+  ctx.lineTo(x + w, y + c); ctx.lineTo(x + w, y + h - c);
+  ctx.lineTo(x + w - c, y + h); ctx.lineTo(x + c, y + h);
+  ctx.lineTo(x, y + h - c); ctx.lineTo(x, y + c);
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+
+function drawBloom(ctx, cx, cy, r, intensity, palette) {
+  if (intensity <= 0.01) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, r);
+  if (palette === 'molten') {
+    g.addColorStop(0, `rgba(255, 248, 220, ${0.88 * intensity})`);
+    g.addColorStop(0.24, `rgba(255, 136, 20, ${0.72 * intensity})`);
+    g.addColorStop(0.58, `rgba(255, 36, 68, ${0.40 * intensity})`);
+    g.addColorStop(1, 'rgba(255, 20, 50, 0)');
+  } else {
+    g.addColorStop(0, `rgba(255, 255, 255, ${0.82 * intensity})`);
+    g.addColorStop(0.28, `rgba(53, 246, 255, ${0.56 * intensity})`);
+    g.addColorStop(0.64, `rgba(255, 42, 85, ${0.26 * intensity})`);
+    g.addColorStop(1, 'rgba(53, 246, 255, 0)');
+  }
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function drawArc(ctx, x1, y1, x2, y2, seed, jitter, outerCol, midCol, width, depth = 0) {
+  const segs = depth === 0 ? 7 : 4;
+  const pts = [{ x: x1, y: y1 }];
+  const dx = x2 - x1, dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len, ny = dx / len;
+  for (let i = 1; i < segs; i++) {
+    const f = i / segs;
+    const off = (hash(seed + i * 17.3) - 0.5) * 2 * jitter * (1 - Math.abs(f - 0.5));
+    pts.push({ x: x1 + dx * f + nx * off, y: y1 + dy * f + ny * off });
+  }
+  pts.push({ x: x2, y: y2 });
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.shadowColor = outerCol; ctx.shadowBlur = depth === 0 ? 15 : 8;
+  ctx.strokeStyle = outerCol; ctx.lineWidth = width * 2.1;
+  ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke();
+
+  ctx.shadowColor = midCol; ctx.shadowBlur = 7;
+  ctx.strokeStyle = midCol; ctx.lineWidth = width;
+  ctx.stroke();
+
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = Math.max(0.7, width * 0.42);
+  ctx.stroke();
+  ctx.restore();
+
+  if (depth === 0) {
+    for (let b = 0; b < 2; b++) {
+      const idx = 2 + b * 2;
+      if (idx < pts.length - 1) {
+        const p = pts[idx];
+        const ang = Math.atan2(dy, dx) + (hash(seed + b * 37.1) - 0.5) * 1.45;
+        const blen = len * (0.26 + hash(seed + b * 19.7) * 0.24);
+        drawArc(ctx, p.x, p.y, p.x + Math.cos(ang) * blen, p.y + Math.sin(ang) * blen,
+                seed + 91 + b * 43, jitter * 0.55, outerCol, midCol, width * 0.52, 1);
+      }
+    }
+  }
+}
+
+function drawPerimeterEmbers(ctx, rect, count, t, seed, spread, colors) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < count; i++) {
+    const h0 = hash(seed + i * 11.7);
+    const speed = 1.05 + hash(seed + i * 23.1) * 0.85;
+    const raw = t * speed + h0;
+    const cycle = Math.floor(raw);
+    const life = raw - cycle;
+    // Re-hash every cycle so angles never look like a fixed sprinkler!
+    const side = Math.floor(hash(seed + i * 5.3 + cycle * 41.7) * 4);
+    const along = hash(seed + i * 9.7 + cycle * 19.3);
+    let sx, sy, nx, ny;
+    if (side === 0) { sx = rect.x + along * rect.w; sy = rect.y; nx = 0; ny = -1; }
+    else if (side === 1) { sx = rect.x + rect.w; sy = rect.y + along * rect.h; nx = 1; ny = 0; }
+    else if (side === 2) { sx = rect.x + along * rect.w; sy = rect.y + rect.h; nx = 0; ny = 1; }
+    else { sx = rect.x; sy = rect.y + along * rect.h; nx = -1; ny = 0; }
+
+    const ang = Math.atan2(ny, nx) + (hash(seed + i * 31.1 + cycle * 13.3) - 0.5) * 1.2;
+    const dist = spread * (0.55 + hash(seed + i * 47.9 + cycle * 7.1) * 0.9);
+    const g = 52;
+    const px = sx + Math.cos(ang) * dist * life;
+    const py = sy + Math.sin(ang) * dist * life + 0.5 * g * life * life;
+    const prev = Math.max(0, life - 0.14);
+    const ox = sx + Math.cos(ang) * dist * prev;
+    const oy = sy + Math.sin(ang) * dist * prev + 0.5 * g * prev * prev;
+    const alpha = Math.pow(1 - life, 1.5);
+    const col = life < 0.2 ? 'rgba(255,252,235,A)' : colors[i % colors.length];
+
+    ctx.strokeStyle = col.replace('A', (alpha * 0.95).toFixed(3));
+    ctx.shadowColor = col.replace('A', '0.9'); ctx.shadowBlur = 7;
+    ctx.lineWidth = (1 - life) * 2.3 + 0.5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(px, py); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawRGBShockwave(ctx, cx, cy, maxR, age) {
+  if (age < 0 || age > 0.72) return;
+  const p = age / 0.72;
+  const ease = 1 - Math.pow(1 - p, 3);
+  const r = 10 + ease * maxR;
+  const a = Math.pow(1 - p, 1.8) * 0.85;
+  const split = 2.4 * (1 - p);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const rings = [
+    { dr: -split, col: `rgba(255, 42, 61, ${a.toFixed(3)})` },
+    { dr: 0,      col: `rgba(255, 245, 210, ${(a * 0.85).toFixed(3)})` },
+    { dr: split,  col: `rgba(53, 246, 255, ${(a * 0.9).toFixed(3)})` },
+  ];
+  for (const rg of rings) {
+    ctx.strokeStyle = rg.col;
+    ctx.shadowColor = rg.col; ctx.shadowBlur = 10;
+    ctx.lineWidth = (1 - p) * 3.0 + 0.8;
+    ctx.beginPath(); ctx.arc(cx, cy, Math.max(2, r + rg.dr), 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function heartbeatEnvelope(t, hz) {
+  const p = (t * hz) % 1;
+  // Double-bump heartbeat
+  const b1 = Math.exp(-Math.pow((p - 0.12) / 0.06, 2));
+  const b2 = 0.72 * Math.exp(-Math.pow((p - 0.28) / 0.07, 2));
+  return Math.max(b1, b2);
+}
+
+function drawPanel(ctx, dir, t, empAge, impactAge) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#070B14';
+  ctx.fillRect(0, 0, W, H);
+
+  const isT1 = tier >= 1, isT2 = tier >= 2, isT3 = tier >= 3;
+  const strain = tier === 0 ? 0.34 : tier === 1 ? 0.68 : tier === 2 ? 0.86 : 0.97;
+  const animT = reduceMotion ? 1.85 : t;
+  const hb = reduceMotion ? 0.35 : heartbeatEnvelope(animT, isT3 ? 1.4 : isT2 ? 1.0 : 0.6);
+
+  // Background subtle cyber grid
+  ctx.strokeStyle = 'rgba(53, 246, 255, 0.05)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 20) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let y = 0; y < H; y += 20) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+  // Tier 3 Background Corrupted Code layer (strictly behind cards, alpha <= 0.11)
+  if (isT3 && !reduceMotion) {
+    ctx.save();
+    ctx.fillStyle = dir === 1 ? 'rgba(53,246,255,0.09)' : 'rgba(255,42,61,0.10)';
+    ctx.font = '600 9px "SF Mono", monospace';
+    const scroll = (animT * 34) % 16;
+    const hexLines = [
+      '0xFF2A ERR_NEURAL_OVERFLOW // THERMAL_THROTTLE',
+      'ICE_BREACH: MEM_SWAP 2.0GiB -> NVME_BUS_SAT',
+      'SANDEVISTAN_CLOCK: 5150RPM // CYBERPSYCHOSIS_97',
+      'KIROSHI_OPTIC: SYNC_LOSS 0x00C4 :: RETRY'
+    ];
+    for (let y = 20; y < H; y += 28) {
+      const line = hexLines[Math.floor(y / 28) % hexLines.length];
+      ctx.fillText(line, 16, y - scroll);
+    }
+    ctx.restore();
+  }
+
+  // Top Header Bar (CYDECK)
+  drawChamfer(ctx, 14, 12, W - 28, 34, 8, '#FCEE0A', null);
+  ctx.fillStyle = '#070B14';
+  ctx.font = '900 18px "Orbitron", "SF Pro Display", sans-serif';
+  ctx.fillText('CYDECK', 26, 35);
+  drawChamfer(ctx, 138, 18, W - 160, 22, 4, '#070B14', null);
+  ctx.fillStyle = '#FCEE0A';
+  ctx.font = '600 10px "SF Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('MAC MINI · M4 PRO', 138 + (W - 160) / 2, 33);
+  ctx.textAlign = 'left';
+
+  // Warning Banner (appears Tier >= 1)
+  let yCur = 54;
+  if (isT1) {
+    const warnCol = isT2 ? '#FF2A3D' : '#FFB000';
+    drawChamfer(ctx, 14, yCur, W - 28, 30, 6, '#111626', warnCol, 1.3);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(22, yCur + 5, W - 44, 4); ctx.clip();
+    ctx.fillStyle = warnCol;
+    const sh = reduceMotion ? 0 : (animT * 42) % 16;
+    for (let x = 0; x < W + 32; x += 16) {
+      ctx.beginPath();
+      ctx.moveTo(x - sh, yCur + 9); ctx.lineTo(x + 8 - sh, yCur + 9);
+      ctx.lineTo(x + 12 - sh, yCur + 5); ctx.lineTo(x + 4 - sh, yCur + 5);
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.fillStyle = isT2 ? '#FF9AA5' : '#FFD678';
+    ctx.font = '600 10px "SF Mono", monospace';
+    ctx.fillText(isT3 ? '⚠ CYBERPSYCHOSIS OVR · 99.4°C · 5150 RPM · 5 FAULTS' :
+                 isT2 ? '⚠ CRITICAL THERMAL & MEMORY PRESSURE · 96.2°C' :
+                        '⚠ ELEVATED SILICON TEMPERATURE · 86.4°C', 22, yCur + 23);
+    yCur += 36;
+  }
+
+  // Mode Bar (INTERNAL | IMPLANTS (6)) with sliding pill!
+  const half = (W - 34) / 2;
+  drawChamfer(ctx, 14, yCur, half, 20, 4, '#111626', 'rgba(53,246,255,0.4)', 1);
+  drawChamfer(ctx, 14 + half + 6, yCur, half, 20, 4, '#111626', 'rgba(255,46,151,0.4)', 1);
+  const pillX = lerp(14, 14 + half + 6, implantsBlend);
+  const pillCol = implantsBlend < 0.5 ? '#35F6FF' : '#FF2E97';
+  drawChamfer(ctx, pillX, yCur, half, 20, 4, pillCol, pillCol, 1.2);
+  ctx.font = '700 9.5px "SF Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = implantsBlend < 0.5 ? '#070B14' : '#35F6FF';
+  ctx.fillText('▸ INTERNAL', 14 + half / 2, yCur + 13.5);
+  ctx.fillStyle = implantsBlend >= 0.5 ? '#070B14' : '#FF2E97';
+  ctx.fillText('IMPLANTS (6)', 14 + half + 6 + half / 2, yCur + 13.5);
+  ctx.textAlign = 'left';
+  yCur += 26;
+
+  // Stage Geometry
+  const stageTop = yCur;
+  const gaugeX = 14, gaugeW = 24, stageH = 196;
+  const slotW = 104, slotH = 60, slotGap = 8;
+  const lx = gaugeX + gaugeW + 5;
+  const rx = W - 14 - slotW;
+  const centerX = lx + slotW, centerW = rx - centerX;
+  const cx = centerX + centerW / 2, cy = stageTop + stageH / 2;
+
+  // PSY Strain Gauge
+  const gaugeCol = isT2 ? '#FF2A3D' : isT1 ? '#FFB000' : '#35F6FF';
+  drawChamfer(ctx, gaugeX, stageTop, gaugeW, stageH, 5, '#0D1220', gaugeCol, 1.2);
+  ctx.fillStyle = gaugeCol; ctx.font = '700 8px "SF Mono", monospace'; ctx.textAlign = 'center';
+  ctx.fillText(isT3 ? 'OVR' : 'PSY', gaugeX + gaugeW / 2, stageTop + 12);
+  const lit = tier === 0 ? 3 : tier === 1 ? 5 : tier === 2 ? 6 : 7;
+  for (let i = 0; i < 7; i++) {
+    const idx = 6 - i;
+    const on = idx < lit;
+    const segCol = idx >= 5 ? '#FF2A3D' : idx >= 4 ? '#FCEE0A' : '#35F6FF';
+    ctx.fillStyle = on ? segCol : '#1D263E';
+    ctx.fillRect(gaugeX + 5, stageTop + 18 + i * 22, 14, 16);
+  }
+  ctx.fillStyle = gaugeCol; ctx.font = '700 9.5px "SF Mono", monospace';
+  ctx.fillText(String(Math.round(strain * 100)), gaugeX + gaugeW / 2, stageTop + stageH - 6);
+  ctx.textAlign = 'left';
+
+  // Center Mac mini M4 Pro Cutaway
+  const bw = 104, bh = 104;
+  const bx = cx - bw / 2, by = cy - bh / 2;
+
+  // Molten thermal bloom under chassis (Dir 2 & Dir 3)
+  if (isT1 && (dir === 2 || dir === 3)) {
+    drawBloom(ctx, cx, cy + 4, (dir === 2 ? 84 : 74) * strain, (isT3 ? 0.85 : isT2 ? 0.65 : 0.35), 'molten');
+  }
+
+  // Chassis rounded box
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 15);
+  ctx.fillStyle = '#0D1322'; ctx.fill();
+  ctx.strokeStyle = isT2 ? '#FF2A3D' : isT1 ? '#FFB000' : '#3C78FF';
+  ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.restore();
+
+  // Spinning Fan
+  const fx = cx, fy = by + 28, fr = 19;
+  if (isT2 && (dir === 2 || dir === 3)) drawBloom(ctx, fx, fy, 32 * strain, 0.7, 'molten');
+  ctx.save();
+  ctx.beginPath(); ctx.arc(fx, fy, fr, 0, Math.PI * 2);
+  ctx.fillStyle = '#070B14'; ctx.fill();
+  ctx.strokeStyle = isT2 ? '#FF2A3D' : isT1 ? '#FFB000' : '#35F6FF';
+  ctx.lineWidth = 1.8; ctx.stroke();
+  const spin = animT * (isT3 ? 15 : isT2 ? 10 : isT1 ? 7 : 3.5);
+  ctx.strokeStyle = isT2 ? '#FF5E78' : isT1 ? '#FFB000' : '#7BA6C9';
+  ctx.lineWidth = 1.2;
+  for (let i = 0; i < 19; i++) {
+    const a = (i * Math.PI * 2) / 19 + spin;
+    ctx.beginPath();
+    ctx.moveTo(fx + Math.cos(a) * 5, fy + Math.sin(a) * 5);
+    ctx.lineTo(fx + Math.cos(a + 0.25) * 15, fy + Math.sin(a + 0.25) * 15);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Internal dies (fade out if implantsBlend > 0)
+  const dies = [
+    { id: 'cpu', x: bx + 24, y: by + 53, w: 30, h: 14, lbl: 'P · E', hot: isT1 },
+    { id: 'gpu', x: bx + 24, y: by + 70, w: 30, h: 14, lbl: 'GPU', hot: isT1 },
+    { id: 'mem', x: bx + 57, y: by + 53, w: 12, h: 31, lbl: 'M', hot: isT2 },
+    { id: 'ssd', x: bx + 72, y: by + 57, w: 20, h: 24, lbl: 'SSD', hot: isT3 },
+  ];
+  const intAlpha = 1 - implantsBlend;
+  if (intAlpha > 0.02) {
+    ctx.save(); ctx.globalAlpha = intAlpha;
+    for (const d of dies) {
+      const col = d.hot ? (isT2 ? '#FF2A3D' : '#FFB000') : '#35F6FF';
+      // GPU jitterOutline (Dir 1 & Dir 3)
+      if (d.hot && isT2 && !reduceMotion && (dir === 1 || dir === 3)) {
+        const j = (hash(Math.floor(animT * 8) + d.x) - 0.5) * 2.4;
+        ctx.strokeStyle = 'rgba(53,246,255,0.65)'; ctx.lineWidth = 1;
+        ctx.strokeRect(d.x + j, d.y, d.w, d.h);
+        ctx.strokeStyle = 'rgba(255,42,61,0.75)';
+        ctx.strokeRect(d.x - j, d.y, d.w, d.h);
+      }
+      ctx.fillStyle = d.hot ? 'rgba(255,60,60,0.34)' : 'rgba(53,246,255,0.16)';
+      ctx.strokeStyle = col; ctx.lineWidth = 1.2;
+      ctx.fillRect(d.x, d.y, d.w, d.h); ctx.strokeRect(d.x, d.y, d.w, d.h);
+      ctx.fillStyle = '#FFFFFF'; ctx.font = '700 7.5px "SF Mono", monospace'; ctx.textAlign = 'center';
+      ctx.fillText(d.lbl, d.x + d.w / 2, d.y + d.h / 2 + 2.5);
+    }
+    ctx.restore();
+    ctx.textAlign = 'left';
+  }
+  // I/O Matrix when implantsBlend > 0
+  if (implantsBlend > 0.02) {
+    ctx.save(); ctx.globalAlpha = implantsBlend;
+    drawChamfer(ctx, bx + 18, by + 54, bw - 36, 30, 4, '#070B14', '#FCEE0A', 1.3);
+    ctx.fillStyle = '#FCEE0A'; ctx.font = '700 8px "SF Mono", monospace'; ctx.textAlign = 'center';
+    ctx.fillText('I / O MATRIX', cx, by + 67);
+    ctx.fillStyle = '#35F6FF'; ctx.fillText('6 LINKED', cx, by + 79);
+    // 5-LED port bar
+    ctx.fillStyle = '#070B14'; ctx.fillRect(bx + 15, by + bh - 3, bw - 30, 9);
+    ctx.strokeStyle = '#39FFAA'; ctx.strokeRect(bx + 15, by + bh - 3, bw - 30, 9);
+    ['#FF2E97', '#35F6FF', '#FCEE0A', '#39FFAA', '#3C78FF'].forEach((c, idx) => {
+      ctx.fillStyle = c; ctx.beginPath(); ctx.arc(bx + 24 + idx * 14, by + bh + 1.5, 2.5, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.restore();
+    ctx.textAlign = 'left';
+  }
+
+  // Leaders
+  const slotData = [
+    { side: 'L', row: 0, tag: 'CPU', impTag: 'TB5 DOCK', val: isT3 ? '96%' : isT2 ? '92%' : isT1 ? '84%' : '23%', impVal: 'UGREEN TB5', hot: isT1, die: dies[0] },
+    { side: 'L', row: 1, tag: 'GPU', impTag: 'OPTICS', val: isT3 ? '96%' : isT2 ? '89%' : isT1 ? '78%' : '46%', impVal: 'LS32D80xU', hot: isT1, die: dies[1] },
+    { side: 'L', row: 2, tag: 'NET', impTag: 'AUDIO', val: isT3 ? '916M' : '1.1M', impVal: 'USB PnP', hot: isT3, die: { x: bx + 20, y: by + 90, w: 24, h: 8 } },
+    { side: 'R', row: 0, tag: 'MEM', impTag: 'STORAGE', val: isT2 ? '94%' : '61%', impVal: '3 EXT VOLS', hot: isT2, die: dies[2] },
+    { side: 'R', row: 1, tag: 'DISK', impTag: 'LINK', val: isT3 ? '4.0G' : '104G', impVal: 'Apple iPad', hot: isT3, die: dies[3] },
+    { side: 'R', row: 2, tag: 'PWR', impTag: 'UPLINK', val: isT3 ? '94W' : isT2 ? '79W' : '22W', impVal: 'AX88179A', hot: isT2, die: { x: bx + 62, y: by + 90, w: 24, h: 8 } },
+  ];
+
+  for (const s of slotData) {
+    const sx = s.side === 'L' ? lx + slotW : rx;
+    const sy = stageTop + s.row * (slotH + slotGap) + slotH / 2;
+    const tx = lerp(s.side === 'L' ? s.die.x : s.die.x + s.die.w, s.side === 'L' ? bx + 18 : bx + bw - 18, implantsBlend);
+    const ty = lerp(s.die.y + s.die.h / 2, by + bh + 1, implantsBlend);
+    const mx = (sx + tx) / 2;
+    ctx.strokeStyle = s.hot && implantsBlend < 0.5 ? (isT2 ? '#FF2A3D' : '#FFB000') : (implantsBlend >= 0.5 ? '#FF2E97' : 'rgba(53,246,255,0.65)');
+    ctx.lineWidth = s.hot ? 1.7 : 1.1;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(mx, sy); ctx.lineTo(mx, ty); ctx.lineTo(tx, ty); ctx.stroke();
+  }
+
+  // Draw 6 Slot Cards (card chrome + Kiroshi ghost brackets; numeric digits drawn LAST on clean top layer!)
+  for (const s of slotData) {
+    const x = s.side === 'L' ? lx : rx;
+    const y = stageTop + s.row * (slotH + slotGap);
+    const col = implantsBlend >= 0.5 ? (s.row === 0 ? '#FF2E97' : s.row === 1 ? '#35F6FF' : '#39FFAA')
+              : (s.hot ? (isT2 ? '#FF2A3D' : '#FFB000') : '#35F6FF');
+    // Kiroshi ghost bracket duplicate (Dir 1 & Dir 3 at Tier >= 2)
+    if (s.hot && isT2 && !reduceMotion && (dir === 1 || dir === 3)) {
+      drawChamfer(ctx, x + 2.5, y - 1.5, slotW, slotH, 6, null, 'rgba(255,46,151,0.38)', 1.0);
+    }
+    // Edgerunners ghost card echo (Dir 2 at Tier 3)
+    if (s.hot && isT3 && !reduceMotion && dir === 2) {
+      drawChamfer(ctx, x + 4, y - 2, slotW, slotH, 6, 'rgba(255,42,61,0.10)', 'rgba(53,246,255,0.32)', 1.0);
+    }
+    drawChamfer(ctx, x, y, slotW, slotH, 6, '#111626', col, s.hot ? 1.8 : 1.0);
+    ctx.fillStyle = '#1D253B'; ctx.fillRect(x + 8, y + slotH - 11, slotW - 16, 4);
+    ctx.fillStyle = col; ctx.fillRect(x + 8, y + slotH - 11, (slotW - 16) * (s.hot ? 0.94 : 0.48), 4);
+  }
+
+  // === SHARED INSPECTOR CARD WITH SPARKLINE (shows Sandevistan trail!) ===
+  const inspY = stageTop + stageH + 10;
+  const inspH = H - inspY - 14;
+  const inspBorder = isT2 ? '#FF2A3D' : '#35F6FF';
+  drawChamfer(ctx, 14, inspY, W - 28, inspH, 8, '#111626', inspBorder, 1.3);
+
+  // Sparkline box inside inspector
+  const plotX = 24, plotY = inspY + 52, plotW = W - 48, plotH = Math.max(46, inspH - 68);
+  ctx.fillStyle = '#070B14'; ctx.fillRect(plotX, plotY, plotW, plotH);
+  ctx.strokeStyle = 'rgba(127,142,168,0.22)'; ctx.lineWidth = 0.7;
+  for (let i = 1; i <= 3; i++) {
+    const gy = plotY + plotH * (i / 4);
+    ctx.beginPath(); ctx.moveTo(plotX, gy); ctx.lineTo(plotX + plotW, gy); ctx.stroke();
+  }
+  function drawWave(offsetX, color, alpha, lw) {
+    ctx.save();
+    ctx.strokeStyle = color; ctx.globalAlpha = alpha; ctx.lineWidth = lw;
+    ctx.beginPath();
+    for (let i = 0; i <= 48; i++) {
+      const u = i / 48;
+      const vx = plotX + u * plotW - offsetX;
+      if (vx < plotX || vx > plotX + plotW) continue;
+      const spike = isT2 ? (0.45 + 0.42 * Math.sin(u * 14 - animT * 3.5) * Math.sin(u * 5)) : (0.28 + 0.16 * Math.sin(u * 11 - animT * 2));
+      const vy = plotY + plotH * (1 - clamp01(spike + (isT3 ? 0.25 : 0)));
+      if (i === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  // Sandevistan rainbow stepped afterimage trails (Dir 2 & Dir 3 at Tier >= 2)
+  if (isT2 && !reduceMotion && (dir === 2 || dir === 3)) {
+    drawWave(14, '#35F6FF', 0.24, 1.6);
+    drawWave(9, '#39FFAA', 0.34, 1.8);
+    drawWave(4.5, '#FCEE0A', 0.46, 2.0);
+  }
+  drawWave(0, isT3 ? '#FF2A3D' : '#FF2E97', 1.0, 2.2);
+
+  // === CYBERPSYCHOSIS VFX LAYER (BETWEEN CARDS AND CLEAN NUMERIC DIGITS!) ===
+  if (isT1 && implantsBlend < 0.5) {
+    const flicker = Math.floor(animT * 16);
+    const activeSlots = slotData.filter(s => s.hot);
+
+    // 1. Perimeter Ballistic Molten Embers (Dir 2 & Dir 3)
+    if (dir === 2 || dir === 3) {
+      for (let idx = 0; idx < activeSlots.length; idx++) {
+        const s = activeSlots[idx];
+        const d = s.die;
+        drawBloom(ctx, d.x + d.w / 2, d.y + d.h / 2, (dir === 2 ? 36 : 30) * strain, isT2 ? 0.88 : 0.45, 'molten');
+        const emberCount = dir === 2 ? (isT3 ? 16 : 11) : (isT3 ? 12 : isT2 ? 9 : 6);
+        drawPerimeterEmbers(ctx, d, emberCount, animT, 17 + idx * 31, (dir === 2 ? 48 : 42) * strain, [
+          'rgba(255, 220, 90, A)', 'rgba(255, 112, 20, A)', 'rgba(255, 42, 61, A)'
+        ]);
+      }
+    }
+
+    // 2. Forked Short-Circuit Plasma Arcs (Dir 1 & Dir 3 at Tier >= 2)
+    if (isT2 && (dir === 1 || dir === 3)) {
+      for (let idx = 0; idx < activeSlots.length; idx++) {
+        const s = activeSlots[idx];
+        const d = s.die;
+        const sx = s.side === 'L' ? lx + slotW : rx;
+        const sy = stageTop + s.row * (slotH + slotGap) + slotH / 2;
+        const ex = s.side === 'L' ? d.x : d.x + d.w;
+        const ey = d.y + d.h / 2;
+        drawBloom(ctx, ex, ey, 22, 0.85, 'plasma');
+        drawArc(ctx, ex, ey, sx, sy, 41 + idx * 53 + flicker * 3.1, (isT3 ? 13 : 9),
+                dir === 1 ? '#35F6FF' : '#FF2A3D', '#7CF8FF', isT3 ? 2.1 : 1.6);
+        drawBloom(ctx, sx, sy, 14, 0.85, 'plasma');
+      }
+    }
+
+    // 3. EMP RGB-Split Shockwave Ring (Dir 3, and on manual EMP trigger)
+    if (!reduceMotion && (dir === 3 || empAge < 0.72)) {
+      const cycleAge = empAge < 0.72 ? empAge : (isT3 ? (animT % 2.6) : -1);
+      if (cycleAge >= 0 && cycleAge <= 0.72) {
+        drawRGBShockwave(ctx, cx, cy + 6, 118, cycleAge);
+      }
+    }
+
+    // 4. Relic Block-Displacement Datamosh & Scan-Slip (Dir 1 & Dir 3 Tier 3, strictly masked around center!)
+    if (isT2 && !reduceMotion && (dir === 1 || (dir === 3 && isT3))) {
+      ctx.save();
+      const blocks = dir === 1 ? (isT3 ? 7 : 4) : 4;
+      for (let b = 0; b < blocks; b++) {
+        const seed = Math.floor(animT * 8) * 19 + b * 37;
+        const byPos = stageTop + hash(seed) * (stageH - 12);
+        const bxPos = centerX - 10 + hash(seed + 3) * (centerW + 14);
+        const bwPos = 18 + hash(seed + 7) * 34;
+        ctx.fillStyle = b % 2 === 0 ? 'rgba(53, 246, 255, 0.24)' : 'rgba(255, 42, 61, 0.24)';
+        ctx.fillRect(bxPos, byPos, bwPos, 4);
+      }
+      ctx.restore();
+    }
+
+    // 5. Blackwall Living Crimson/Black Edge Crawl (Dir 2 & Dir 3 Tier 3)
+    if (isT3 && (dir === 2 || dir === 3)) {
+      ctx.save();
+      const edgeH = 12;
+      for (let i = 0; i < 36; i++) {
+        const x = (i / 36) * W;
+        const n = hash(i * 13 + Math.floor(animT * (reduceMotion ? 0 : 6)));
+        ctx.fillStyle = n > 0.5 ? 'rgba(224, 0, 42, 0.30)' : 'rgba(20, 0, 6, 0.55)';
+        ctx.fillRect(x, 0, W / 36 + 1, edgeH * (0.4 + n));
+        ctx.fillRect(x, H - edgeH * (0.4 + n), W / 36 + 1, edgeH * (0.4 + n));
+      }
+      ctx.restore();
+    }
+  }
+
+  // 6. Fury Peripheral Heartbeat Vignette (outer 15% only, center 100% untouched!)
+  if (isT2) {
+    ctx.save();
+    const outerCol = (dir === 1 && tier === 2) ? '255, 176, 0' : '255, 42, 61';
+    const edgeAlpha = (isT3 ? 0.30 : 0.20) + 0.14 * hb;
+    const vg = ctx.createRadialGradient(W / 2, H / 2, W * 0.34, W / 2, H / 2, H * 0.62);
+    vg.addColorStop(0, `rgba(${outerCol}, 0)`);
+    vg.addColorStop(0.68, `rgba(${outerCol}, 0)`);
+    vg.addColorStop(1, `rgba(${outerCol}, ${edgeAlpha.toFixed(3)})`);
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  // 7. Trigger 2-Frame Impact Flash (Event-driven only, rate-limited!)
+  if (!reduceMotion && impactAge >= 0 && impactAge < 0.14 && (dir === 2 || dir === 3)) {
+    const a = (1 - impactAge / 0.14) * (dir === 2 ? 0.45 : 0.28);
+    ctx.fillStyle = impactAge < 0.04 ? `rgba(255, 255, 255, ${a})` : `rgba(224, 0, 42, ${a})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // === TOP UNMASKED LAYER: NUMERIC READOUTS (100% CRISP, 0 JITTER, 0 SCRAMBLE, 0 TEAR!) ===
+  const glyphPool = '01#/%@XZ';
+  for (const s of slotData) {
+    const x = s.side === 'L' ? lx : rx;
+    const y = stageTop + s.row * (slotH + slotGap);
+    const col = implantsBlend >= 0.5 ? (s.row === 0 ? '#FF2E97' : s.row === 1 ? '#35F6FF' : '#39FFAA')
+              : (s.hot ? (isT2 ? '#FF5E73' : '#FFB000') : '#35F6FF');
+    // Label-only subtle scramble on Tier 3 (digits NEVER scramble!)
+    let tagText = implantsBlend >= 0.5 ? s.impTag : s.tag;
+    if (isT3 && !reduceMotion && dir !== 2 && s.hot && (Math.floor(animT * 3) % 7 === 0)) {
+      tagText = tagText.slice(0, -1) + glyphPool[Math.floor(animT * 17) % glyphPool.length];
+    }
+    ctx.fillStyle = col;
+    ctx.font = '700 9px "SF Mono", monospace';
+    ctx.fillText(tagText, x + 8, y + 16);
+
+    // Pure uncorrupted numeric readout!
+    ctx.fillStyle = s.hot && implantsBlend < 0.5 ? '#FFFFFF' : '#E8EEF8';
+    ctx.font = implantsBlend >= 0.5 ? '700 11.5px "SF Mono", monospace' : '700 16px "SF Mono", monospace';
+    const valStr = implantsBlend >= 0.5 ? s.impVal : (s.hot && isT2 ? 'ϟ ' + s.val : s.val);
+    ctx.fillText(valStr, x + 8, y + 39);
+  }
+
+  // Inspector uncorrupted header & readout
+  ctx.fillStyle = inspBorder;
+  ctx.font = '700 10.5px "SF Mono", monospace';
+  ctx.fillText(implantsBlend >= 0.5 ? '◈ TB5 DOCK · ONLINE · 0 TCC' : 'CPU Processor · Apple M4 Pro', 24, inspY + 19);
+  ctx.fillStyle = isT2 ? '#FF6B7D' : '#FCEE0A';
+  ctx.font = '800 18px "SF Mono", monospace';
+  ctx.fillText(implantsBlend >= 0.5 ? 'UGREEN TBT5 Dock 10-in-1' : (isT3 ? '96.4%  ·  99.4°C  ·  5150 RPM' : isT2 ? '92.1%  ·  94.8°C  ·  4600 RPM' : '23.4%  ·  67.8°C  ·  1545 RPM'), 24, inspY + 41);
+}
+
+const stages = [
+  { ctx: document.getElementById('cv1').getContext('2d'), dir: 1 },
+  { ctx: document.getElementById('cv2').getContext('2d'), dir: 2 },
+  { ctx: document.getElementById('cv3').getContext('2d'), dir: 3 },
+];
+
+const staticT = new URLSearchParams(location.search).get('t');
+if (staticT !== null) {
+  const t = parseFloat(staticT) || 2.15;
+  empTriggerAt = t - 0.24; // show expanding RGB EMP ring mid-flight!
+  for (const st of stages) drawPanel(st.ctx, st.dir, t, 0.24, -1);
+} else {
+  let last = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (reduceMotion) implantsBlend = implantsTarget;
+    else implantsBlend += (implantsTarget - implantsBlend) * Math.min(1, dt * 11);
+    const t = now / 1000;
+    for (const st of stages) drawPanel(st.ctx, st.dir, t, t - empTriggerAt, t - impactTriggerAt);
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
+</script>
+</body>
+</html>
