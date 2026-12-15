@@ -1,6 +1,6 @@
 # ADR 0003 · Animation clock and pausing
 
-Status: Accepted
+Status: Superseded by [ADR 0014](0014-swiftal-pure-metal-and-gpu-motion.md) (originally Accepted)
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR 0002 · Rendering technology
 
-Status: Accepted
+Status: Superseded by [ADR 0014](0014-swiftal-pure-metal-and-gpu-motion.md) (originally Accepted)
 
 ## Context
 

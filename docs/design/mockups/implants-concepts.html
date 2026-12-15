@@ -1,0 +1,960 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cydeck — Cyberdeck Implant Graphic Concepts (380pt)</title>
+<style>
+@font-face {
+  font-family: "Orbitron";
+  src: url("../../../Sources/CydeckMenu/Fonts/Orbitron-Bold.ttf") format("truetype");
+  font-weight: 700;
+}
+@font-face {
+  font-family: "Orbitron";
+  src: url("../../../Sources/CydeckMenu/Fonts/Orbitron-Black.ttf") format("truetype");
+  font-weight: 900;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../../../Sources/CydeckMenu/Fonts/JetBrainsMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../../../Sources/CydeckMenu/Fonts/JetBrainsMono-Bold.ttf") format("truetype");
+  font-weight: 700;
+}
+
+:root {
+  --ground: #090A15;
+  --surface: #111631;
+  --surface2: #161D40;
+  --cyan: #35F6FF;
+  --yellow: #FCEE09;
+  --magenta: #FF63BF;
+  --green: #39FFAA;
+  --amber: #FFB000;
+  --blue: #607FFF;
+  --danger: #FF858A;
+  --text: #E2E6FF;
+  --muted: #B5C1E3;
+  --track: #353761;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 28px 24px 48px;
+  background:
+    radial-gradient(circle at 12% 10%, rgba(53,246,255,0.08), transparent 36%),
+    radial-gradient(circle at 86% 18%, rgba(255,99,191,0.08), transparent 34%),
+    #05060D;
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "SF Pro Text", sans-serif;
+}
+
+.page-header {
+  max-width: 1240px;
+  margin: 0 auto 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  border-bottom: 1px solid rgba(53,55,97,0.7);
+  padding-bottom: 16px;
+}
+.page-title {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 900;
+  font-size: 20px;
+  letter-spacing: 0.14em;
+  color: var(--yellow);
+}
+.page-sub {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.page-meta {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  color: var(--cyan);
+  background: rgba(17,22,49,0.85);
+  border: 1px solid rgba(53,246,255,0.35);
+  padding: 7px 11px;
+}
+
+.board {
+  max-width: 1240px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(3, 380px);
+  justify-content: space-between;
+  gap: 24px;
+}
+@media (max-width: 1220px) {
+  .board { grid-template-columns: repeat(auto-fit, 380px); justify-content: center; }
+}
+
+.col-head {
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.col-tag {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--yellow);
+}
+.col-badge {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  padding: 2px 7px;
+  border: 1px solid var(--track);
+  color: var(--muted);
+  background: var(--surface);
+}
+.col-desc {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  min-height: 36px;
+}
+
+/* 380px Cydeck Main Panel Frame */
+.panel {
+  width: 380px;
+  background: var(--ground);
+  border: 1px solid rgba(53,246,255,0.28);
+  border-radius: 14px;
+  padding: 12px 14px 14px;
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 22px 60px rgba(0,0,0,0.68), inset 0 1px 0 rgba(53,246,255,0.16);
+}
+.panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(255,255,255,0.018) 0 1px, transparent 1px 3px);
+}
+
+.brand-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--yellow);
+  color: var(--ground);
+  padding: 6px 10px;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  margin-bottom: 10px;
+}
+.brand-name {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 900;
+  font-size: 16px;
+  letter-spacing: 0.16em;
+}
+.brand-model {
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  font-size: 10px;
+  background: var(--ground);
+  color: var(--yellow);
+  padding: 3px 7px;
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+}
+
+.eyebrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0 8px;
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--magenta);
+}
+.eyebrow-line {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(255,99,191,0.55), transparent);
+}
+.eyebrow-pill {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--cyan);
+}
+
+.chamfer {
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
+}
+.chamfer-sm {
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+}
+
+/* Pulse animation for PCB traces */
+@keyframes dashFlow {
+  to { stroke-dashoffset: -28; }
+}
+.trace-pulse {
+  stroke-dasharray: 5 9;
+  animation: dashFlow 1.6s linear infinite;
+}
+@keyframes spinSlow {
+  to { transform: rotate(360deg); }
+}
+.rotor-spin {
+  transform-origin: center;
+  animation: spinSlow 4.5s linear infinite;
+}
+
+/* Interactive Implant Cards */
+.implant-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--track);
+  color: var(--text);
+  padding: 7px 8px;
+  cursor: pointer;
+  position: relative;
+  transition: border-color 140ms, background 140ms, transform 140ms;
+}
+.implant-btn:hover { background: var(--surface2); }
+.implant-btn.active {
+  background: rgba(22, 32, 70, 0.96);
+  border-color: var(--accent, var(--cyan));
+  box-shadow: inset 0 0 14px rgba(53,246,255,0.12);
+}
+
+.slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 3px;
+}
+.slot-type {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+}
+.slot-speed {
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  font-size: 9px;
+  padding: 1px 4px;
+  background: rgba(9,10,21,0.85);
+  border: 1px solid currentColor;
+}
+.slot-name {
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.slot-sub {
+  margin-top: 2px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mini-bar {
+  margin-top: 5px;
+  height: 3px;
+  background: rgba(53,55,97,0.75);
+  overflow: hidden;
+}
+.mini-bar > span {
+  display: block;
+  height: 100%;
+}
+
+/* Inspector Box */
+.inspector {
+  margin-top: 10px;
+  background: linear-gradient(180deg, rgba(17,22,49,0.92), rgba(11,14,32,0.96));
+  border: 1px solid rgba(53,246,255,0.52);
+  padding: 10px 11px;
+  position: relative;
+}
+.inspector::before, .inspector::after {
+  content: "";
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-style: solid;
+  border-color: var(--cyan);
+}
+.inspector::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+.inspector::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+.insp-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+.insp-code {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+}
+.insp-bus {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  color: var(--yellow);
+}
+.insp-title {
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text);
+  margin-bottom: 5px;
+}
+.insp-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 10px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  color: var(--muted);
+}
+.insp-grid b { color: var(--text); font-weight: 700; }
+
+/* Concept A specific: 2-column implant socket grid */
+.rack-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+/* Concept B specific: Mode tabs + 3-col Ripperdoc Chassis Bay */
+.mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 9px;
+}
+.mode-tab {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  padding: 5px 8px;
+  border: 1px solid var(--track);
+  background: var(--surface);
+  color: var(--muted);
+  text-align: center;
+}
+.mode-tab.on {
+  background: var(--yellow);
+  color: var(--ground);
+  border-color: var(--yellow);
+}
+.bay-3col {
+  display: grid;
+  grid-template-columns: 108px 1fr 108px;
+  gap: 6px;
+  align-items: center;
+}
+.bay-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.bay-slot {
+  padding: 6px 6px;
+}
+.bay-slot .slot-name { font-size: 10px; }
+.bay-slot .slot-sub { font-size: 8.5px; }
+
+/* Concept C specific: Compact 44px Cyberware Pinout Strip */
+.pinout-strip {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+  margin-top: 2px;
+}
+.chip-pin {
+  background: var(--surface);
+  border: 1px solid var(--track);
+  padding: 6px 3px 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  color: var(--muted);
+  position: relative;
+}
+.chip-pin.empty {
+  opacity: 0.35;
+  border-style: dashed;
+  cursor: default;
+}
+.chip-pin.active {
+  background: rgba(20,30,68,0.98);
+  border-color: var(--accent, var(--cyan));
+  color: var(--text);
+  box-shadow: 0 0 12px rgba(53,246,255,0.18);
+}
+.chip-led {
+  width: 18px;
+  height: 3px;
+  border-radius: 1px;
+}
+.chip-label {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 8px;
+  letter-spacing: 0.08em;
+}
+.chip-count {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 8.5px;
+  color: var(--muted);
+}
+
+.seg-bar {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(18, 1fr);
+  gap: 3px;
+  height: 7px;
+}
+.seg-bar span {
+  background: rgba(53,55,97,0.7);
+}
+
+.legend {
+  max-width: 1240px;
+  margin: 22px auto 0;
+  display: grid;
+  grid-template-columns: repeat(3, 380px);
+  justify-content: space-between;
+  gap: 24px;
+}
+@media (max-width: 1220px) {
+  .legend { grid-template-columns: repeat(auto-fit, 380px); justify-content: center; }
+}
+.pros {
+  background: rgba(17,22,49,0.72);
+  border: 1px solid rgba(53,55,97,0.75);
+  padding: 11px 13px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.pros strong { color: var(--text); }
+.pros code {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  color: var(--cyan);
+}
+</style>
+</head>
+<body>
+
+<div class="page-header">
+  <div>
+    <div class="page-title">CYDECK // IMPLANT VISUAL CONCEPTS</div>
+    <div class="page-sub">현재 Mac에 실제 연결된 외장기기 데이터로 구성한 사이버덱 임플란트 UI 3종 비교 시안 (1:1 380pt 패널 스케일 · 각 슬롯 클릭 가능)</div>
+  </div>
+  <div class="page-meta">HOST: MAC MINI M4 PRO · LIVE PROBE: TB5 DOCK · 3 VOLUMES · 1 EXT DISPLAY · iPAD · GbE · AUDIO</div>
+</div>
+
+<div class="board">
+
+  <!-- ==================== CONCEPT A ==================== -->
+  <div>
+    <div class="col-head">
+      <span class="col-tag">CONCEPT A · NEURAL BUS RAIL</span>
+      <span class="col-badge">확장 임플란트 랙</span>
+    </div>
+    <p class="col-desc">Mac X-Ray 하단 I/O 포트 핀에서 회로 트레이스가 내려와 2열 임플란트 카트리지 소켓에 직결되는 리퍼닥 랙 구조.</p>
+
+    <div class="panel" id="panel-a">
+      <div class="brand-bar">
+        <span class="brand-name">CYDECK</span>
+        <span class="brand-model">MAC MINI · M4 PRO</span>
+      </div>
+
+      <div class="eyebrow">
+        <span>// IMPLANTS</span>
+        <span class="eyebrow-line"></span>
+        <span class="eyebrow-pill">6 SOCKETS · 0 TCC</span>
+      </div>
+
+      <!-- Top Mac Mini I/O Bus Header SVG -->
+      <svg viewBox="0 0 352 72" width="352" height="72" style="display:block;margin-bottom:4px;">
+        <!-- Mini Mac bottom chassis edge -->
+        <rect x="76" y="4" width="200" height="30" rx="8" fill="#111631" stroke="#35F6FF" stroke-opacity="0.55" stroke-width="1.3"/>
+        <text x="176" y="18" text-anchor="middle" fill="#B5C1E3" font-family="Orbitron, sans-serif" font-size="8" font-weight="700" letter-spacing="2">I/O BACKPLANE · TB5 / USB4</text>
+        <!-- 5 physical port sockets -->
+        <rect x="102" y="23" width="16" height="6" rx="2" fill="#FF63BF"/>
+        <rect x="132" y="23" width="16" height="6" rx="2" fill="#35F6FF"/>
+        <rect x="168" y="23" width="16" height="6" rx="2" fill="#FCEE09"/>
+        <rect x="204" y="23" width="16" height="6" rx="2" fill="#39FFAA"/>
+        <rect x="234" y="23" width="16" height="6" rx="2" fill="#607FFF"/>
+        <!-- Glowing PCB traces routing down to left/right socket columns -->
+        <path d="M110 34 V48 L52 48 V70" fill="none" stroke="#FF63BF" stroke-width="1.5" stroke-opacity="0.75"/>
+        <path d="M110 34 V48 L52 48 V70" fill="none" stroke="#FF63BF" stroke-width="1.8" class="trace-pulse"/>
+        <path d="M140 34 V54 L118 54 V70" fill="none" stroke="#35F6FF" stroke-width="1.4" stroke-opacity="0.7"/>
+        <path d="M176 34 V50 L238 50 V70" fill="none" stroke="#FCEE09" stroke-width="1.5" stroke-opacity="0.8"/>
+        <path d="M176 34 V50 L238 50 V70" fill="none" stroke="#FCEE09" stroke-width="1.8" class="trace-pulse"/>
+        <path d="M212 34 V56 L296 56 V70" fill="none" stroke="#39FFAA" stroke-width="1.4" stroke-opacity="0.75"/>
+        <path d="M242 34 V45 L322 45 V70" fill="none" stroke="#607FFF" stroke-width="1.3" stroke-opacity="0.65"/>
+        <!-- Node dots -->
+        <circle cx="52" cy="48" r="2.5" fill="#FF63BF"/>
+        <circle cx="238" cy="50" r="2.5" fill="#FCEE09"/>
+        <circle cx="296" cy="56" r="2.5" fill="#39FFAA"/>
+      </svg>
+
+      <!-- 2-col Cyberware Cartridge Grid -->
+      <div class="rack-grid" data-inspector="insp-a">
+        <button class="implant-btn chamfer-sm active" style="--accent:#FF63BF" data-id="dock">
+          <div class="slot-head">
+            <span class="slot-type" style="color:#FF63BF">◈ BUS / DOCK</span>
+            <span class="slot-speed" style="color:#FF63BF">TB5</span>
+          </div>
+          <div class="slot-name">UGREEN TBT5 10-in-1</div>
+          <div class="slot-sub">Hub Tree · 8 downstream</div>
+          <div class="mini-bar"><span style="width:76%;background:#FF63BF"></span></div>
+        </button>
+
+        <button class="implant-btn chamfer-sm" style="--accent:#FCEE09" data-id="storage">
+          <div class="slot-head">
+            <span class="slot-type" style="color:#FCEE09">▦ NVMe BANK</span>
+            <span class="slot-speed" style="color:#FCEE09">3 VOL</span>
+          </div>
+          <div class="slot-name">eyemac · medias · datas</div>
+          <div class="slot-sub">1.88 TB free / 3.00 TB</div>
+          <div class="mini-bar"><span style="width:38%;background:#FCEE09"></span></div>
+        </button>
+
+        <button class="implant-btn chamfer-sm" style="--accent:#35F6FF" data-id="optics">
+          <div class="slot-head">
+            <span class="slot-type" style="color:#35F6FF">◎ OPTICS</span>
+            <span class="slot-speed" style="color:#35F6FF">60Hz</span>
+          </div>
+          <div class="slot-name">LS32D80xU</div>
+          <div class="slot-sub">External Display · DP/TB</div>
+          <div class="mini-bar"><span style="width:92%;background:#35F6FF"></span></div>
+        </button>
+
+        <button class="implant-btn chamfer-sm" style="--accent:#39FFAA" data-id="ipad">
+          <div class="slot-head">
+            <span class="slot-type" style="color:#39FFAA">⟐ NEURAL LINK</span>
+            <span class="slot-speed" style="color:#39FFAA">USB-C</span>
+          </div>
+          <div class="slot-name">Apple iPad</div>
+          <div class="slot-sub">USB 3.0 · Attached</div>
+          <div class="mini-bar"><span style="width:64%;background:#39FFAA"></span></div>
+        </button>
+
+        <button class="implant-btn chamfer-sm" style="--accent:#39FFAA" data-id="nic">
+          <div class="slot-head">
+            <span class="slot-type" style="color:#39FFAA">⇄ UPLINK NIC</span>
+            <span class="slot-speed" style="color:#39FFAA">GbE</span>
+          </div>
+          <div class="slot-name">ASIX AX88179A</div>
+          <div class="slot-sub">USB 3.0 Ethernet Bridge</div>
+          <div class="mini-bar"><span style="width:52%;background:#39FFAA"></span></div>
+        </button>
+
+        <button class="implant-btn chamfer-sm" style="--accent:#607FFF" data-id="audio">
+          <div class="slot-head">
+            <span class="slot-type" style="color:#607FFF">∿ AUDIO DECK</span>
+            <span class="slot-speed" style="color:#607FFF">USB</span>
+          </div>
+          <div class="slot-name">USB PnP Audio</div>
+          <div class="slot-sub">External Audio Codec</div>
+          <div class="mini-bar"><span style="width:45%;background:#607FFF"></span></div>
+        </button>
+      </div>
+
+      <div class="inspector chamfer" id="insp-a"></div>
+    </div>
+  </div>
+
+  <!-- ==================== CONCEPT B ==================== -->
+  <div>
+    <div class="col-head">
+      <span class="col-tag">CONCEPT B · RIPPERDOC BAY</span>
+      <span class="col-badge">X-Ray 도면 일체형</span>
+    </div>
+    <p class="col-desc">기존 Mac X-Ray 3컬럼 도면에 INTERNAL ↔ IMPLANTS 탭을 추가해, 패널 높이를 전혀 늘리지 않고 외장 임플란트를 방사형 연결.</p>
+
+    <div class="panel" id="panel-b">
+      <div class="brand-bar">
+        <span class="brand-name">CYDECK</span>
+        <span class="brand-model">MAC MINI · M4 PRO</span>
+      </div>
+
+      <div class="eyebrow">
+        <span>// SYSTEM X-RAY</span>
+        <span class="eyebrow-line"></span>
+        <span class="eyebrow-pill">IMPLANTS MODE</span>
+      </div>
+
+      <div class="mode-switch">
+        <div class="mode-tab chamfer-sm">INTERNAL</div>
+        <div class="mode-tab chamfer-sm on">IMPLANTS (6)</div>
+      </div>
+
+      <!-- 3-Column Ripperdoc Chassis Bay -->
+      <div style="position:relative;">
+        <div class="bay-3col" data-inspector="insp-b">
+          <!-- Left 3 Implant Slots -->
+          <div class="bay-col">
+            <button class="implant-btn bay-slot chamfer-sm active" style="--accent:#FF63BF" data-id="dock">
+              <div class="slot-head"><span class="slot-type" style="color:#FF63BF">TB5 DOCK</span></div>
+              <div class="slot-name">UGREEN 10in1</div>
+              <div class="slot-sub">80Gbps · 8 dev</div>
+            </button>
+            <button class="implant-btn bay-slot chamfer-sm" style="--accent:#35F6FF" data-id="optics">
+              <div class="slot-head"><span class="slot-type" style="color:#35F6FF">OPTICS</span></div>
+              <div class="slot-name">LS32D80xU</div>
+              <div class="slot-sub">EXT · 60Hz</div>
+            </button>
+            <button class="implant-btn bay-slot chamfer-sm" style="--accent:#607FFF" data-id="audio">
+              <div class="slot-head"><span class="slot-type" style="color:#607FFF">AUDIO</span></div>
+              <div class="slot-name">USB PnP Audio</div>
+              <div class="slot-sub">DAC · Active</div>
+            </button>
+          </div>
+
+          <!-- Center Mac mini X-Ray with radial cyberware bus lines -->
+          <svg viewBox="0 0 124 206" width="124" height="206" style="display:block;margin:0 auto;">
+            <!-- Left traces -->
+            <path d="M0 32 H16 L24 44 H30" fill="none" stroke="#FF63BF" stroke-width="1.6"/>
+            <path d="M0 32 H16 L24 44 H30" fill="none" stroke="#FF63BF" stroke-width="2" class="trace-pulse"/>
+            <path d="M0 103 H24" fill="none" stroke="#35F6FF" stroke-width="1.5"/>
+            <path d="M0 174 H16 L24 162 H30" fill="none" stroke="#607FFF" stroke-width="1.4"/>
+            <!-- Right traces -->
+            <path d="M124 32 H108 L100 44 H94" fill="none" stroke="#FCEE09" stroke-width="1.6"/>
+            <path d="M124 32 H108 L100 44 H94" fill="none" stroke="#FCEE09" stroke-width="2" class="trace-pulse"/>
+            <path d="M124 103 H100" fill="none" stroke="#39FFAA" stroke-width="1.5"/>
+            <path d="M124 174 H108 L100 162 H94" fill="none" stroke="#39FFAA" stroke-width="1.4"/>
+
+            <!-- Mac mini Chassis Outline -->
+            <rect x="22" y="28" width="80" height="150" rx="16" fill="#0D1229" stroke="#4D5CA8" stroke-width="1.6"/>
+            <rect x="28" y="34" width="68" height="138" rx="12" fill="none" stroke="#35F6FF" stroke-opacity="0.22" stroke-width="1"/>
+
+            <!-- Spinning GPU Fan Rotor (top half) -->
+            <g transform="translate(62,74)">
+              <circle r="24" fill="#070B1A" stroke="#35F6FF" stroke-opacity="0.65" stroke-width="1.4"/>
+              <g class="rotor-spin">
+                <path d="M0,-6 L5,-20 M0,-6 L17,-11 M0,-6 L19,6 M0,-6 L8,19 M0,-6 L-8,19 M0,-6 L-19,6 M0,-6 L-17,-11 M0,-6 L-5,-20" stroke="#35F6FF" stroke-width="2.2" stroke-linecap="round"/>
+              </g>
+              <circle r="6" fill="#090A15" stroke="#FCEE09" stroke-width="1.8"/>
+            </g>
+
+            <!-- I/O Matrix Hub (bottom half) -->
+            <rect x="36" y="112" width="52" height="24" rx="4" fill="#131B3C" stroke="#FCEE09" stroke-opacity="0.8" stroke-width="1.2"/>
+            <text x="62" y="122" text-anchor="middle" fill="#FCEE09" font-family="Orbitron, sans-serif" font-size="6.5" font-weight="700">I/O HUB</text>
+            <text x="62" y="131" text-anchor="middle" fill="#B5C1E3" font-family="JetBrains Mono, monospace" font-size="6.5">6 LINKED</text>
+
+            <!-- Active Port LEDs -->
+            <rect x="36" y="146" width="52" height="16" rx="4" fill="#080B19" stroke="#39FFAA" stroke-opacity="0.6" stroke-width="1"/>
+            <circle cx="45" cy="154" r="2.6" fill="#FF63BF"/>
+            <circle cx="53.5" cy="154" r="2.6" fill="#35F6FF"/>
+            <circle cx="62" cy="154" r="2.6" fill="#FCEE09"/>
+            <circle cx="70.5" cy="154" r="2.6" fill="#39FFAA"/>
+            <circle cx="79" cy="154" r="2.6" fill="#607FFF"/>
+          </svg>
+
+          <!-- Right 3 Implant Slots -->
+          <div class="bay-col">
+            <button class="implant-btn bay-slot chamfer-sm" style="--accent:#FCEE09" data-id="storage">
+              <div class="slot-head"><span class="slot-type" style="color:#FCEE09">STORAGE</span></div>
+              <div class="slot-name">3 EXT VOLS</div>
+              <div class="slot-sub">1.88TB free</div>
+            </button>
+            <button class="implant-btn bay-slot chamfer-sm" style="--accent:#39FFAA" data-id="ipad">
+              <div class="slot-head"><span class="slot-type" style="color:#39FFAA">LINK</span></div>
+              <div class="slot-name">Apple iPad</div>
+              <div class="slot-sub">USB-C · Sync</div>
+            </button>
+            <button class="implant-btn bay-slot chamfer-sm" style="--accent:#39FFAA" data-id="nic">
+              <div class="slot-head"><span class="slot-type" style="color:#39FFAA">UPLINK</span></div>
+              <div class="slot-name">AX88179A</div>
+              <div class="slot-sub">USB GbE</div>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="inspector chamfer" id="insp-b"></div>
+    </div>
+  </div>
+
+  <!-- ==================== CONCEPT C ==================== -->
+  <div>
+    <div class="col-head">
+      <span class="col-tag">CONCEPT C · PINOUT STRIP</span>
+      <span class="col-badge">초밀도 상시 칩 바</span>
+    </div>
+    <p class="col-desc">기존 INTERNAL 도면 아래에 44pt 임플란트 핀아웃 칩 바만 상시 노출하고, 꽂힌 칩을 누르면 기존 인스펙터가 임플란트 상세로 전환.</p>
+
+    <div class="panel" id="panel-c">
+      <div class="brand-bar">
+        <span class="brand-name">CYDECK</span>
+        <span class="brand-model">MAC MINI · M4 PRO</span>
+      </div>
+
+      <div class="eyebrow">
+        <span>// SYSTEM</span>
+        <span class="eyebrow-line"></span>
+        <span class="eyebrow-pill">CPU 18% · 49°C</span>
+      </div>
+
+      <!-- Compact existing internal telemetry preview -->
+      <div style="display:grid;grid-template-columns:1fr 84px 1fr;gap:6px;align-items:center;margin-bottom:8px;">
+        <div style="display:flex;flex-direction:column;gap:5px;">
+          <div class="chamfer-sm" style="background:var(--surface);border:1px solid var(--track);padding:5px 7px;display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:10px;">
+            <span style="color:var(--yellow);font-weight:700">CPU</span><span>18%</span>
+          </div>
+          <div class="chamfer-sm" style="background:var(--surface);border:1px solid var(--track);padding:5px 7px;display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:10px;">
+            <span style="color:var(--magenta);font-weight:700">GPU</span><span>12%</span>
+          </div>
+          <div class="chamfer-sm" style="background:var(--surface);border:1px solid var(--track);padding:5px 7px;display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:10px;">
+            <span style="color:var(--green);font-weight:700">NET</span><span>↓1.1M</span>
+          </div>
+        </div>
+        <svg viewBox="0 0 84 88" width="84" height="88" style="display:block;margin:0 auto;">
+          <rect x="8" y="4" width="68" height="80" rx="14" fill="#0E142D" stroke="#4D5CA8" stroke-width="1.4"/>
+          <g transform="translate(42,34)">
+            <circle r="19" fill="#070B1A" stroke="#35F6FF" stroke-width="1.2"/>
+            <g class="rotor-spin">
+              <path d="M0,-4 L4,-15 M0,-4 L14,-7 M0,-4 L14,6 M0,-4 L5,15 M0,-4 L-5,15 M0,-4 L-14,6 M0,-4 L-14,-7 M0,-4 L-4,-15" stroke="#35F6FF" stroke-width="1.9" stroke-linecap="round"/>
+            </g>
+            <circle r="4.5" fill="#090A15" stroke="#FCEE09" stroke-width="1.5"/>
+          </g>
+          <rect x="18" y="64" width="48" height="11" rx="3" fill="#080B19" stroke="#39FFAA" stroke-opacity="0.55" stroke-width="1"/>
+          <circle cx="26" cy="69.5" r="2.2" fill="#FF63BF"/>
+          <circle cx="34" cy="69.5" r="2.2" fill="#FCEE09"/>
+          <circle cx="42" cy="69.5" r="2.2" fill="#35F6FF"/>
+          <circle cx="50" cy="69.5" r="2.2" fill="#39FFAA"/>
+          <circle cx="58" cy="69.5" r="2.2" fill="#607FFF"/>
+        </svg>
+        <div style="display:flex;flex-direction:column;gap:5px;">
+          <div class="chamfer-sm" style="background:var(--surface);border:1px solid var(--track);padding:5px 7px;display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:10px;">
+            <span style="color:var(--cyan);font-weight:700">MEM</span><span>61%</span>
+          </div>
+          <div class="chamfer-sm" style="background:var(--surface);border:1px solid var(--track);padding:5px 7px;display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:10px;">
+            <span style="color:var(--text);font-weight:700">SSD</span><span>1.1T</span>
+          </div>
+          <div class="chamfer-sm" style="background:var(--surface);border:1px solid var(--track);padding:5px 7px;display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:10px;">
+            <span style="color:var(--cyan);font-weight:700">PWR</span><span>19W</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 44pt Cyberware Pinout Strip -->
+      <div class="eyebrow" style="margin:6px 0 5px;">
+        <span>// IMPLANT SOCKETS</span>
+        <span class="eyebrow-line"></span>
+        <span class="eyebrow-pill">5/6 JACKED</span>
+      </div>
+
+      <div class="pinout-strip" data-inspector="insp-c">
+        <button class="chip-pin chamfer-sm active" style="--accent:#FF63BF" data-id="dock">
+          <span class="chip-led" style="background:#FF63BF;box-shadow:0 0 8px #FF63BF"></span>
+          <span class="chip-label" style="color:#FF63BF">TB5</span>
+          <span class="chip-count">×1</span>
+        </button>
+        <button class="chip-pin chamfer-sm" style="--accent:#FCEE09" data-id="storage">
+          <span class="chip-led" style="background:#FCEE09;box-shadow:0 0 8px #FCEE09"></span>
+          <span class="chip-label" style="color:#FCEE09">NVMe</span>
+          <span class="chip-count">×3</span>
+        </button>
+        <button class="chip-pin chamfer-sm" style="--accent:#35F6FF" data-id="optics">
+          <span class="chip-led" style="background:#35F6FF;box-shadow:0 0 8px #35F6FF"></span>
+          <span class="chip-label" style="color:#35F6FF">OPTIC</span>
+          <span class="chip-count">×1</span>
+        </button>
+        <button class="chip-pin chamfer-sm" style="--accent:#39FFAA" data-id="ipad">
+          <span class="chip-led" style="background:#39FFAA;box-shadow:0 0 8px #39FFAA"></span>
+          <span class="chip-label" style="color:#39FFAA">LINK</span>
+          <span class="chip-count">×2</span>
+        </button>
+        <button class="chip-pin chamfer-sm" style="--accent:#607FFF" data-id="audio">
+          <span class="chip-led" style="background:#607FFF;box-shadow:0 0 8px #607FFF"></span>
+          <span class="chip-label" style="color:#607FFF">AUDIO</span>
+          <span class="chip-count">×1</span>
+        </button>
+        <div class="chip-pin chamfer-sm empty">
+          <span class="chip-led" style="background:#353761"></span>
+          <span class="chip-label">EMPTY</span>
+          <span class="chip-count">--</span>
+        </div>
+      </div>
+
+      <!-- Shared Inspector Card (switches between CPU/GPU and selected Implant) -->
+      <div class="inspector chamfer" id="insp-c"></div>
+    </div>
+  </div>
+
+</div>
+
+<div class="legend">
+  <div class="pros">
+    <strong>A. Neural Bus Rail</strong><br>
+    · 모든 외장기기를 한 화면에 펼쳐 보는 <strong>최고의 정보량</strong>.<br>
+    · <code>// SYSTEM</code>과 <code>// PROCESSES</code> 사이 독립 섹션(접기/펼치기)으로 적합.
+  </div>
+  <div class="pros">
+    <strong>B. Ripperdoc Chassis Bay</strong> <em>(추천)</em><br>
+    · 기존 Mac X-Ray 3컬럼 레이아웃과 <strong>세로 높이 증가 0pt</strong>.<br>
+    · Mac 본체 포트에서 임플란트로 직결되는 사이버펑크 몰입감이 가장 강함.
+  </div>
+  <div class="pros">
+    <strong>C. Cyberware Pinout Strip</strong><br>
+    · 평상시 <strong>44pt 초저면적</strong>으로 CPU/GPU/MEM과 외장기기를 동시에 확인.<br>
+    · 오버레이 X-Ray HUD 하단 미니 소켓 LED로도 그대로 축소 이식 가능.
+  </div>
+</div>
+
+<script>
+const IMPLANTS = {
+  dock: {
+    code: "◈ BUS / THUNDERBOLT 5 DOCK",
+    color: "#FF63BF",
+    bus: "TB5 · DEPTH 1",
+    title: "UGREEN TBT5 Docking Station 10-in-1",
+    rows: [
+      ["VENDOR", "UGREEN / VIA Labs"],
+      ["DOWNSTREAM", "8 USB hubs & bridges"],
+      ["LINK CLASS", "Thunderbolt 5 / USB4"],
+      ["STATUS", "ONLINE · ACTIVE"]
+    ],
+    fill: 14
+  },
+  storage: {
+    code: "▦ EXTERNAL NVMe / STORAGE BANK",
+    color: "#FCEE09",
+    bus: "TB5 + USB 3.0",
+    title: "eyemac (2TB) · medias (525GB) · datas (480GB)",
+    rows: [
+      ["FREE TOTAL", "1.88 TB / 3.00 TB"],
+      ["BRIDGES", "RTL9210B · JMicron 3.0"],
+      ["MOUNTED", "/, /Volumes/medias, datas"],
+      ["THERMAL", "NOMINAL · 0 ERRORS"]
+    ],
+    fill: 8
+  },
+  optics: {
+    code: "◎ OPTICS / EXTERNAL DISPLAY",
+    color: "#35F6FF",
+    bus: "DP OVER TB · EXT",
+    title: "LS32D80xU External Monitor",
+    rows: [
+      ["REFRESH", "60 Hz (Active)"],
+      ["TYPE", "External Display"],
+      ["PIPELINE", "Metal GPU Direct"],
+      ["STATUS", "SIGNAL LOCKED"]
+    ],
+    fill: 15
+  },
+  ipad: {
+    code: "⟐ NEURAL LINK / MOBILE DEVICE",
+    color: "#39FFAA",
+    bus: "USB 3.0 · DIRECT",
+    title: "Apple iPad",
+    rows: [
+      ["VENDOR", "Apple Inc."],
+      ["SPEED", "SuperSpeed USB 3"],
+      ["ROLE", "Sidecar / Dev Device"],
+      ["STATUS", "LINKED · CHARGING"]
+    ],
+    fill: 11
+  },
+  nic: {
+    code: "⇄ UPLINK / EXTERNAL ETHERNET",
+    color: "#39FFAA",
+    bus: "USB 3.0 · GbE",
+    title: "ASIX AX88179A Gigabit Ethernet",
+    rows: [
+      ["VENDOR", "ASIX Electronics"],
+      ["INTERFACE", "USB 3.0 → RJ45"],
+      ["DUPLEX", "1000BASE-T Full"],
+      ["STATUS", "CARRIER UP"]
+    ],
+    fill: 10
+  },
+  audio: {
+    code: "∿ AUDIO DECK / EXTERNAL CODEC",
+    color: "#607FFF",
+    bus: "USB AUDIO CLASS",
+    title: "USB PnP Audio Device",
+    rows: [
+      ["TRANSPORT", "USB Full-Speed"],
+      ["CHANNELS", "Stereo I/O"],
+      ["PERMISSIONS", "0 TCC Required"],
+      ["STATUS", "READY"]
+    ],
+    fill: 7
+  }
+};
+
+function renderInspector(containerId, key) {
+  const el = document.getElementById(containerId);
+  const d = IMPLANTS[key];
+  let segs = "";
+  for (let i = 0; i < 18; i++) {
+    const bg = i < d.fill ? d.color : "rgba(53,55,97,0.65)";
+    const shadow = i < d.fill ? `box-shadow:0 0 6px ${d.color}66;` : "";
+    segs += `<span style="background:${bg};${shadow}"></span>`;
+  }
+  el.style.borderColor = d.color + "88";
+  el.innerHTML = `
+    <div class="insp-top">
+      <span class="insp-code" style="color:${d.color}">${d.code}</span>
+      <span class="insp-bus">${d.bus}</span>
+    </div>
+    <div class="insp-title">${d.title}</div>
+    <div class="insp-grid">
+      ${d.rows.map(([k,v]) => `<div>${k}<br><b>${v}</b></div>`).join("")}
+    </div>
+    <div class="seg-bar">${segs}</div>
+  `;
+}
+
+document.querySelectorAll("[data-inspector]").forEach(group => {
+  const target = group.dataset.inspector;
+  const buttons = group.querySelectorAll("button[data-id]");
+  renderInspector(target, buttons[0].dataset.id);
+  buttons.forEach(btn => {
+    btn.addEventListener("click", () => {
+      buttons.forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      renderInspector(target, btn.dataset.id);
+    });
+  });
+});
+</script>
+</body>
+</html>
