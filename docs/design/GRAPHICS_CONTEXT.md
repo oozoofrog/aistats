@@ -50,17 +50,18 @@ This document preserves Cydeck's graphics architecture, visual language, shared-
 
 ---
 
-## 4. In-Progress Visual Exploration: External Device Implants
+## 4. Selected Seamless Flow & External Device Implants (Concept B)
 
 Cydeck already probes connected external hardware without root or TCC prompts in `Sources/CydeckCore/HardwareSensors.swift:87-108` (`ExternalPortProbe`: `IOThunderboltSwitch`, `IOUSBHostDevice`, external `mountedVolumeURLs`).
 
-Three interactive 1:1 (`380pt`) Cyberdeck Implant UI concepts using real host hardware are stored for review and future implementation:
-- Interactive HTML board: `docs/design/mockups/implants-concepts.html`
-- Reference PNG render: `docs/design/mockups/implants-concepts.png`
-  - **Concept A (`Neural Bus Rail`)**: Dedicated 2-column implant cartridge rack fed by PCB traces from the Mac I/O backplane.
-  - **Concept B (`Ripperdoc Chassis Bay`)**: `INTERNAL ↔ IMPLANTS` toggle inside the existing 3-column Mac X-Ray stage (0pt height growth).
-  - **Concept C (`Cyberware Pinout Strip`)**: Always-visible 44pt 6-chip socket strip below the internal cutaway sharing the existing inspector card.
-- Visual reference assets: `Resources/AppIcon.png`, `docs/assets/cydeck-panel-en.png`, `docs/assets/cydeck-overlay-en.png`.
+**Selected direction — Concept B (`Ripperdoc Chassis Bay`) with 100% shared-element continuity across all 4 responsive layout states (`S0 Minimal Strip → S1 X-Ray HUD → S2 Full Panel Internal → S3 Full Panel Implants B`):**
+- **Interactive full-flow prototype** (continuous `0.00–3.00` morph scrubber, `320pt–440pt` responsive width slider, `0.5s` hover bloom, `100% CPU` overdrive & `Reduce Motion` toggles): `docs/design/mockups/cydeck-seamless-flow.html`
+- **4-stage static contact sheet (1520×920 PNG)**: `docs/design/mockups/cydeck-seamless-flow.png`
+- **Core continuity contract**:
+  - Every primary element (`#chassis + #rotor`, `#strain`, `#slot[0..5]`, `#pcb-traces`, `#inspector`) keeps a single persistent identity across all 4 layouts (zero unmount/remount pops).
+  - Switching `INTERNAL ↔ IMPLANTS (6)` adds `0pt` vertical height: the same 6 slot containers crossfade from `CPU/GPU/NET | MEM/SSD/PWR` to `TB5 DOCK/OPTICS/AUDIO | STORAGE/LINK/UPLINK` while PCB traces reroute from internal dies to the Mac's bottom I/O port LEDs and the shared inspector transitions from GPU sparkline to implant bus telemetry.
+- **Earlier 3-concept comparison**: `docs/design/mockups/implants-concepts.html`, `docs/design/mockups/implants-concepts.png`.
+- **Visual reference assets**: `Resources/AppIcon.png`, `docs/assets/cydeck-panel-en.png`, `docs/assets/cydeck-overlay-en.png`.
 
 ---
 

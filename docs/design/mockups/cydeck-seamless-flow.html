@@ -1,0 +1,1568 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cydeck — Seamless Shared-Element Flow (Minimal → X-Ray → Panel → Ripperdoc Bay B)</title>
+<style>
+@font-face {
+  font-family: "Orbitron";
+  src: url("../../../Sources/CydeckMenu/Fonts/Orbitron-Bold.ttf") format("truetype");
+  font-weight: 700;
+}
+@font-face {
+  font-family: "Orbitron";
+  src: url("../../../Sources/CydeckMenu/Fonts/Orbitron-Black.ttf") format("truetype");
+  font-weight: 900;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../../../Sources/CydeckMenu/Fonts/JetBrainsMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../../../Sources/CydeckMenu/Fonts/JetBrainsMono-Bold.ttf") format("truetype");
+  font-weight: 700;
+}
+
+:root {
+  --ground: #090A15;
+  --surface: #111631;
+  --surface2: #171F44;
+  --cyan: #35F6FF;
+  --yellow: #FCEE09;
+  --magenta: #FF63BF;
+  --green: #39FFAA;
+  --amber: #FFB000;
+  --blue: #607FFF;
+  --danger: #FF858A;
+  --text: #E2E6FF;
+  --muted: #B5C1E3;
+  --track: #353761;
+}
+
+* { box-sizing: border-box; user-select: none; }
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background:
+    radial-gradient(circle at 18% 12%, rgba(53,246,255,0.08), transparent 36%),
+    radial-gradient(circle at 82% 20%, rgba(255,99,191,0.09), transparent 36%),
+    radial-gradient(circle at 50% 88%, rgba(252,238,9,0.04), transparent 42%),
+    #04050B;
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "SF Pro Text", sans-serif;
+}
+
+/* Studio Top Control Deck */
+.studio-bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(7, 9, 20, 0.92);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(53,246,255,0.22);
+  padding: 12px 22px;
+}
+.studio-inner {
+  max-width: 1380px;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+}
+.studio-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.studio-logo {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 900;
+  font-size: 14px;
+  letter-spacing: 0.16em;
+  color: var(--ground);
+  background: var(--yellow);
+  padding: 4px 10px;
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px));
+}
+.studio-title {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.studio-title b { color: var(--cyan); }
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.btn {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  padding: 6px 10px;
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--track);
+  cursor: pointer;
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+  transition: all 140ms ease;
+}
+.btn:hover { color: var(--text); border-color: var(--cyan); }
+.btn.active { background: var(--yellow); color: var(--ground); border-color: var(--yellow); }
+.btn.play { border-color: var(--cyan); color: var(--cyan); }
+.btn.play.running { background: var(--cyan); color: var(--ground); }
+.btn.danger.active { background: var(--danger); color: var(--ground); border-color: var(--danger); }
+
+.sliders {
+  max-width: 1380px;
+  margin: 10px auto 0;
+  display: grid;
+  grid-template-columns: 1fr 230px;
+  gap: 18px;
+  align-items: center;
+}
+@media (max-width: 900px) { .sliders { grid-template-columns: 1fr; } }
+.slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  color: var(--muted);
+}
+.slider-wrap b { color: var(--yellow); min-width: 92px; }
+input[type="range"] {
+  flex: 1;
+  accent-color: var(--cyan);
+  cursor: pointer;
+  height: 4px;
+}
+
+/* Main Workspace: Left Interactive Live Stage + Right 4-Stage Filmstrip */
+.workspace {
+  max-width: 1380px;
+  margin: 22px auto 48px;
+  padding: 0 22px;
+  display: grid;
+  grid-template-columns: minmax(440px, 500px) 1fr;
+  gap: 24px;
+  align-items: start;
+}
+@media (max-width: 1160px) { .workspace { grid-template-columns: 1fr; } }
+
+/* Live Interactive Stage */
+.stage-card {
+  background:
+    linear-gradient(rgba(53,246,255,0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(53,246,255,0.03) 1px, transparent 1px),
+    rgba(8, 10, 22, 0.85);
+  background-size: 20px 20px;
+  border: 1px solid rgba(53,55,97,0.85);
+  border-radius: 16px;
+  padding: 18px 18px 20px;
+  min-height: 775px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+}
+.stage-hud-meta {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-bottom: 14px;
+}
+.stage-hud-meta .pill {
+  padding: 2px 8px;
+  background: rgba(17,22,49,0.9);
+  border: 1px solid rgba(53,246,255,0.35);
+  color: var(--cyan);
+}
+.hover-hint {
+  margin-top: 12px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+  text-align: center;
+  min-height: 16px;
+}
+.hover-hint b { color: var(--yellow); }
+
+/* ==================== SINGLE UNIFIED SHARED-ELEMENT CYDECK SURFACE ==================== */
+.cydeck-shell {
+  position: relative;
+  background: var(--ground);
+  border: 1px solid rgba(53,246,255,0.35);
+  overflow: hidden;
+  box-shadow: 0 26px 70px rgba(0,0,0,0.75), inset 0 1px 0 rgba(53,246,255,0.22);
+  will-change: width, height, border-radius, transform;
+}
+.cydeck-shell.overdrive {
+  border-color: rgba(255, 99, 191, 0.8);
+  box-shadow: 0 26px 70px rgba(255, 42, 109, 0.22), 0 0 26px rgba(255, 99, 191, 0.25), inset 0 0 18px rgba(255, 99, 191, 0.14);
+}
+/* CRT scanline & hover bloom progress ring */
+.crt-scanlines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 30;
+  background: repeating-linear-gradient(0deg, rgba(255,255,255,0.022) 0 1px, transparent 1px 3px);
+}
+.bloom-bar {
+  position: absolute;
+  top: 0; left: 0; height: 2px; width: 0%;
+  background: linear-gradient(90deg, var(--cyan), var(--yellow));
+  box-shadow: 0 0 10px var(--yellow);
+  z-index: 35;
+  pointer-events: none;
+}
+
+/* Shared Element Absolute Layer */
+.se {
+  position: absolute;
+  top: 0; left: 0;
+  transform-origin: top left;
+  will-change: transform, width, height, opacity;
+}
+
+/* Shared Brand Header (unfurls S1->S2) */
+.se-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--yellow);
+  color: var(--ground);
+  padding: 0 10px;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+}
+.se-header .wordmark {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 900;
+  font-size: 16px;
+  letter-spacing: 0.16em;
+}
+.se-header .chip-tag {
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  font-size: 9.5px;
+  background: var(--ground);
+  color: var(--yellow);
+  padding: 2px 7px;
+  clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 5px 100%, 0 calc(100% - 5px));
+}
+
+/* Shared Mode Switch (INTERNAL <-> IMPLANTS B) */
+.se-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  z-index: 12;
+}
+.mode-pill {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid var(--track);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+  transition: background 180ms, color 180ms, border-color 180ms;
+}
+.mode-pill.on {
+  background: var(--yellow);
+  color: var(--ground);
+  border-color: var(--yellow);
+}
+
+/* Shared Vertical Cyber-Strain Gauge */
+.se-strain {
+  background: rgba(11, 14, 32, 0.92);
+  border: 1px solid rgba(53,55,97,0.9);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 3px 2px;
+  overflow: hidden;
+  z-index: 10;
+}
+.strain-segs {
+  flex: 1;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  padding: 2px 1px;
+}
+.strain-seg {
+  flex: 1;
+  border-radius: 1px;
+  background: rgba(53,55,97,0.45);
+  transition: background 180ms, box-shadow 180ms;
+}
+.strain-val {
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  font-size: 8.5px;
+  text-align: center;
+  color: var(--cyan);
+  line-height: 1;
+  margin-top: 2px;
+}
+
+/* Shared PCB Trace SVG Overlay */
+.se-traces {
+  pointer-events: none;
+  z-index: 5;
+  overflow: visible;
+}
+
+/* Shared Mac Chassis Cutaway */
+.se-chassis {
+  z-index: 8;
+  cursor: pointer;
+}
+.se-chassis svg { width: 100%; height: 100%; display: block; }
+
+/* Shared 6 Telemetry / Implant Slots (ONE DOM node per slot across ALL 4 states!) */
+.se-slot {
+  z-index: 11;
+  background: var(--surface);
+  border: 1px solid var(--track);
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px));
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 140ms, background 140ms;
+}
+.se-slot:hover { background: var(--surface2); }
+.se-slot.selected {
+  border-color: var(--slot-color, var(--cyan));
+  background: rgba(20, 28, 62, 0.96);
+  box-shadow: inset 0 0 14px rgba(53,246,255,0.14);
+}
+.slot-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 4px 6px;
+}
+/* Dual cross-fading faces inside the SAME shared slot container (Internal vs Implant) */
+.slot-face {
+  position: absolute;
+  inset: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.slot-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+}
+.slot-tag {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+.slot-subtag {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 8px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.slot-val {
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.slot-bar {
+  height: 3px;
+  background: rgba(53,55,97,0.75);
+  overflow: hidden;
+}
+.slot-bar > i {
+  display: block;
+  height: 100%;
+  transition: width 220ms ease;
+}
+
+/* Shared Inspector Card (morphs cleanly between Internal Sparkline & Implant Telemetry) */
+.se-inspector {
+  z-index: 10;
+  background: linear-gradient(180deg, rgba(17,22,49,0.95), rgba(10,13,29,0.98));
+  border: 1px solid rgba(53,246,255,0.5);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  padding: 9px 11px;
+  overflow: hidden;
+}
+.insp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.insp-tag {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+}
+.insp-right {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  color: var(--muted);
+}
+.insp-hero {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.insp-big {
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.insp-meta {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.insp-detail-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px 10px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.insp-detail-grid b { color: var(--text); }
+
+/* Shared Process Module (S2/S3) */
+.se-processes {
+  z-index: 9;
+  background: rgba(14, 18, 42, 0.92);
+  border: 1px solid rgba(53,55,97,0.85);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  padding: 8px 10px;
+  overflow: hidden;
+}
+.proc-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-bottom: 7px;
+}
+.proc-tab {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  text-align: center;
+  padding: 4px 4px;
+  background: var(--surface);
+  border: 1px solid var(--track);
+  color: var(--muted);
+}
+.proc-tab.on { background: var(--yellow); color: var(--ground); border-color: var(--yellow); }
+.proc-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 6px;
+  margin-bottom: 4px;
+  background: rgba(9,10,21,0.75);
+  border-left: 2px solid var(--cyan);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+}
+.proc-row.hot { border-left-color: var(--yellow); }
+.proc-row .cpu { color: var(--yellow); font-weight: 700; }
+.proc-row .mem { color: var(--cyan); }
+
+/* Shared Footer */
+.se-footer {
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  color: var(--muted);
+}
+.foot-btns { display: flex; gap: 6px; }
+.foot-btn {
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  font-size: 10px;
+  padding: 4px 8px;
+  background: var(--surface);
+  border: 1px solid var(--yellow);
+  color: var(--yellow);
+  clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 5px 100%, 0 calc(100% - 5px));
+}
+.foot-btn.quit { border-color: var(--danger); color: var(--danger); }
+
+/* ==================== RIGHT SIDE: ARCHITECTURE FLOW & SHARED-ELEMENT MATRIX ==================== */
+.right-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.filmstrip-card {
+  background: rgba(11, 14, 30, 0.84);
+  border: 1px solid rgba(53,55,97,0.8);
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+.card-eyebrow {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  color: var(--magenta);
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.card-eyebrow span:last-child {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  color: var(--cyan);
+  letter-spacing: 0.04em;
+}
+
+.flow-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+@media (max-width: 760px) { .flow-steps { grid-template-columns: repeat(2, 1fr); } }
+.flow-step {
+  background: var(--surface);
+  border: 1px solid var(--track);
+  padding: 10px;
+  cursor: pointer;
+  position: relative;
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+  transition: border-color 150ms, transform 150ms;
+}
+.flow-step:hover { border-color: var(--cyan); transform: translateY(-1px); }
+.flow-step.active { border-color: var(--yellow); background: rgba(24, 32, 68, 0.95); }
+.step-num {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 900;
+  font-size: 10px;
+  color: var(--yellow);
+  letter-spacing: 0.12em;
+}
+.step-name {
+  margin-top: 3px;
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  font-size: 11.5px;
+  color: var(--text);
+}
+.step-dim {
+  margin-top: 3px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  color: var(--cyan);
+}
+.step-note {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* Shared Element Continuity Table */
+.matrix {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.matrix th {
+  text-align: left;
+  font-family: "Orbitron", sans-serif;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: var(--cyan);
+  padding: 7px 8px;
+  border-bottom: 1px solid rgba(53,246,255,0.3);
+}
+.matrix td {
+  padding: 7px 8px;
+  border-bottom: 1px solid rgba(53,55,97,0.45);
+  color: var(--muted);
+  vertical-align: top;
+  line-height: 1.4;
+}
+.matrix td:first-child {
+  font-family: "JetBrains Mono", monospace;
+  font-weight: 700;
+  color: var(--yellow);
+  white-space: nowrap;
+}
+.matrix td b { color: var(--text); }
+
+.contract-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+@media (max-width: 760px) { .contract-grid { grid-template-columns: 1fr; } }
+.contract-box {
+  background: rgba(17,22,49,0.7);
+  border: 1px solid rgba(53,55,97,0.75);
+  padding: 10px 12px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.contract-box strong {
+  display: block;
+  font-family: "Orbitron", sans-serif;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--green);
+  margin-bottom: 4px;
+}
+.contract-box code {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10.5px;
+  color: var(--cyan);
+}
+
+/* Contact-sheet mode (when ?sheet=1 for static 4-stage PNG export) */
+body.sheet-mode .studio-bar,
+body.sheet-mode .workspace { display: none; }
+#sheet-root { display: none; }
+body.sheet-mode #sheet-root {
+  display: block;
+  padding: 24px 24px 32px;
+  max-width: 1560px;
+  margin: 0 auto;
+}
+.sheet-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  border-bottom: 1px solid rgba(53,55,97,0.8);
+  padding-bottom: 14px;
+  margin-bottom: 20px;
+}
+.sheet-grid {
+  display: grid;
+  grid-template-columns: 284px 306px 390px 390px;
+  gap: 18px;
+  align-items: start;
+  justify-content: center;
+}
+.sheet-col-label {
+  font-family: "Orbitron", sans-serif;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--yellow);
+  margin-bottom: 4px;
+}
+.sheet-col-sub {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+</style>
+</head>
+<body>
+
+<!-- Interactive Control Studio -->
+<div class="studio-bar">
+  <div class="studio-inner">
+    <div class="studio-brand">
+      <span class="studio-logo">CYDECK</span>
+      <span class="studio-title"><b>SEAMLESS CONTINUITY PROTOTYPE</b> · Concept B Ripperdoc Bay · 100% Shared Elements</span>
+    </div>
+    <div class="controls">
+      <button class="btn" data-target="0">S0 MINIMAL</button>
+      <button class="btn" data-target="1">S1 X-RAY HUD</button>
+      <button class="btn active" data-target="2">S2 PANEL · INTERNAL</button>
+      <button class="btn" data-target="3">S3 PANEL · IMPLANTS (B)</button>
+      <button class="btn play" id="btn-play">▶ AUTO FLOW</button>
+      <button class="btn danger" id="btn-overdrive">⚡ 100% CPU</button>
+      <button class="btn" id="btn-reduce">REDUCE MOTION</button>
+    </div>
+  </div>
+  <div class="sliders">
+    <div class="slider-wrap">
+      <b id="morph-readout">S2 · INTERNAL</b>
+      <input type="range" id="morph-slider" min="0" max="3" step="0.005" value="2">
+      <span id="morph-num" style="min-width:44px;text-align:right">2.00</span>
+    </div>
+    <div class="slider-wrap">
+      <span style="white-space:nowrap">WIDTH</span>
+      <input type="range" id="width-slider" min="320" max="440" step="2" value="380">
+      <b id="width-num" style="min-width:44px;text-align:right">380pt</b>
+    </div>
+  </div>
+</div>
+
+<!-- Main Interactive Workspace -->
+<div class="workspace">
+  <!-- Live Shared-Element Stage -->
+  <div class="stage-card">
+    <div class="stage-hud-meta">
+      <span class="pill" id="stage-pill">SINGLE SWIFTAL SURFACE · 0 LAYOUT JUMPS</span>
+      <span id="stage-dims">380 × 700 pt</span>
+    </div>
+
+    <div id="live-mount"></div>
+
+    <div class="hover-hint" id="hover-hint">
+      <b>TIP:</b> S1(X-Ray HUD)에 마우스를 <b>0.5초</b> 올리면 자동 블룸 → S2로 심리스 전개됩니다 · 슬롯/본체 포트를 클릭해 보세요
+    </div>
+  </div>
+
+  <!-- Right Documentation & Interactive Flow Cards -->
+  <div class="right-pane">
+    <div class="filmstrip-card">
+      <div class="card-eyebrow">
+        <span>// 4-STAGE CONTINUITY FLOW</span>
+        <span>CLICK ANY STAGE OR DRAG SCRUBBER</span>
+      </div>
+      <div class="flow-steps">
+        <div class="flow-step" data-target="0">
+          <div class="step-num">S0 · 0.00</div>
+          <div class="step-name">Minimal Strip</div>
+          <div class="step-dim">276 × 54 pt</div>
+          <div class="step-note">초경량 플로팅 바. 회전 팬 섀시 + 스트레인 미니바 + 6개 핵심 수치가 한 줄로 응축.</div>
+        </div>
+        <div class="flow-step" data-target="1">
+          <div class="step-num">S1 · 1.00</div>
+          <div class="step-name">X-Ray HUD</div>
+          <div class="step-dim">296 × 140 pt</div>
+          <div class="step-note">동일 섀시·로터·6셀이 3컬럼 투시 카드로 전개. 0.5초 호버 시 블룸 후 S2로 직결.</div>
+        </div>
+        <div class="flow-step active" data-target="2">
+          <div class="step-num">S2 · 2.00</div>
+          <div class="step-name">Panel · Internal</div>
+          <div class="step-dim">320–440 × 700 pt</div>
+          <div class="step-note">헤더·인스펙터(실시간 파형)·Kiroshi 프로세스 모듈 전개. 6셀과 섀시는 그대로 유지.</div>
+        </div>
+        <div class="flow-step" data-target="3">
+          <div class="step-num">S3 · 3.00</div>
+          <div class="step-name">Implants Bay (B)</div>
+          <div class="step-dim">세로 높이 변화 0pt</div>
+          <div class="step-note">동일 6슬롯·동일 Mac 섀시에서 회로 트레이스만 I/O 포트로 재배선되어 외장기기 6종 표시.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="filmstrip-card">
+      <div class="card-eyebrow">
+        <span>// SHARED-ELEMENT IDENTITY MATRIX</span>
+        <span>ZERO UNMOUNT · ZERO POP</span>
+      </div>
+      <table class="matrix">
+        <thead>
+          <tr>
+            <th>SHARED ELEMENT</th>
+            <th>S0 MINIMAL</th>
+            <th>S1 X-RAY HUD</th>
+            <th>S2 INTERNAL</th>
+            <th>S3 IMPLANTS (B)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>#chassis + #rotor</td>
+            <td>38×38pt 좌측 미니 섀시 · 회전 로터 + 포트 점</td>
+            <td>96×112pt 중앙 Mac 투시 · 내부 다이 + 포트 LED</td>
+            <td>중앙 114×186pt 섀시 · <b>내부 CPU/GPU/MEM/SSD 배선</b></td>
+            <td>동일 중앙 114×186pt 섀시 · <b>하단 I/O 포트 → 외장 6종 배선</b></td>
+          </tr>
+          <tr>
+            <td>#strain</td>
+            <td>좌측 6×38pt 미니 바</td>
+            <td>좌측 10×112pt 거터 바</td>
+            <td>좌측 14×186pt 20단 사이버 스트레인 게이지</td>
+            <td>동일 14×186pt 게이지 (I/O 버스 부하/과열 연동)</td>
+          </tr>
+          <tr>
+            <td>#slot[0..5]</td>
+            <td>3×2 초밀도 마이크로 칩(수치만)</td>
+            <td>좌3/우3 콤팩트 HUD 셀 + 미니 바</td>
+            <td>좌3/우3 60pt 챔퍼 슬롯(CPU·GPU·NET / MEM·SSD·PWR)</td>
+            <td><b>동일 6개 컨테이너</b>가 TB5·OPTICS·AUDIO / NVMe·iPad·GbE로 크로스페이드</td>
+          </tr>
+          <tr>
+            <td>#pcb-traces</td>
+            <td>숨김 (alpha 0)</td>
+            <td>섀시 ↔ 6셀 단거리 트레이스</td>
+            <td>내부 실리콘 다이 → 6셀 직결 + 선택 펄스</td>
+            <td><b>Mac 하단 5포트 핀 → 6 임플란트 방사형 재배선 + 펄스</b></td>
+          </tr>
+          <tr>
+            <td>#inspector</td>
+            <td>접힘 (height 0)</td>
+            <td>접힘 (hover 시 예고)</td>
+            <td>선택 지표 상세 + 실시간 GPU 스파크라인</td>
+            <td><b>동일 인스펙터 카드</b>가 선택 임플란트 스펙·버스 대역폭 게이지로 모핑</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="filmstrip-card">
+      <div class="card-eyebrow">
+        <span>// SWIFTAL 0.6.0 METAL IMPLEMENTATION CONTRACT</span>
+        <span>0-LAYOUT · 0-BYTE HIDDEN</span>
+      </div>
+      <div class="contract-grid">
+        <div class="contract-box">
+          <strong>1. SINGLE SHARED SCENE</strong>
+          모든 4단계는 <code>SwiftalSharedComponents.swift</code>의 단일 컴포넌트(<code>SwiftalStrainGauge</code>, <code>SwiftalMacSchematic</code>, <code>SwiftalMetricCell</code>)로 그려지며, <code>t ∈ [0, 3]</code> 보간만으로 S0↔S1↔S2↔S3 전환.
+        </div>
+        <div class="contract-box">
+          <strong>2. RESPONSIVE GEOMETRY ENGINE</strong>
+          패널 폭 <code>W ∈ [320, 440]</code> 변화 시 좌/우 슬롯 폭, 중앙 섀시 비율, PCB 트레이스 좌표, 인스펙터 2열 그리드가 비례 계산되어 EN/KO 클리핑 0건 보장.
+        </div>
+        <div class="contract-box">
+          <strong>3. ZERO-TCC LIVE IMPLANT PROBE</strong>
+          <code>ExternalPortProbe</code>(<code>IOThunderboltSwitch</code>, <code>IOUSBHostDevice</code>, <code>mountedVolumeURLs</code>, <code>NSScreen</code>, CoreAudio)로 권한 팝업 0개·2초 캐시 수집.
+        </div>
+        <div class="contract-box">
+          <strong>4. 100% CPU SMOOTHNESS</strong>
+          회전 로터(<code>GPURotor</code>)·트레이스 펄스·스파크라인·CRT 효과는 전부 GPU 실행(<code>layout passes = 0</code>). CPU 100% 포화에서도 중단 없음.
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Static 4-Stage Contact Sheet Root (used for PNG export via ?sheet=1) -->
+<div id="sheet-root">
+  <div class="sheet-header">
+    <div>
+      <div style="font-family:'Orbitron',sans-serif;font-weight:900;font-size:22px;letter-spacing:0.15em;color:#FCEE09;">CYDECK // SEAMLESS SHARED-ELEMENT FLOW (CONCEPT B)</div>
+      <div style="margin-top:5px;font-size:13px;color:#B5C1E3;">Minimal Strip → X-Ray HUD → Full Panel (Internal) → Ripperdoc Bay (Implants B) — 모든 요소 100% 공유 · 반응형 · 세로 점프 0pt</div>
+    </div>
+    <div style="font-family:'JetBrains Mono',monospace;font-size:11px;color:#35F6FF;border:1px solid rgba(53,246,255,0.4);padding:6px 10px;background:#111631;">
+      HOST: MAC MINI M4 PRO · 6 REAL EXTERNAL IMPLANTS · SWIFTAL 0.6.0 PURE METAL
+    </div>
+  </div>
+  <div class="sheet-grid" id="sheet-grid"></div>
+</div>
+
+<script>
+const INTERNAL_SLOTS = [
+  { id: "cpu", col: 0, row: 0, tag: "CPU", sub: "Processor", val: "23%", fill: 0.23, color: "#FCEE09",
+    hero: "23%", meta: "Load 3.12 · 67.8°C", right: "Apple M4 Pro · 12 CORE",
+    details: [["P-CORES", "15% (8C)"], ["E-CORES", "26% (4C)"], ["POWER", "12.4 W"], ["FAN", "1,060 RPM"]],
+    spark: [28, 34, 22, 40, 29, 24, 36, 48, 30, 21, 25, 23] },
+  { id: "gpu", col: 0, row: 1, tag: "GPU", sub: "Graphics", val: "46%", fill: 0.46, color: "#FF63BF",
+    hero: "46%", meta: "Metal Active · 61.2°C", right: "16-Core Apple GPU + ANE",
+    details: [["RENDER", "46% Util"], ["ANE", "Idle · 0.2W"], ["SWIFTA", "0.03ms Enc"], ["VRAM", "Unified"]],
+    spark: [32, 38, 45, 52, 41, 48, 60, 54, 49, 44, 47, 46] },
+  { id: "net", col: 0, row: 2, tag: "NET", sub: "Network", val: "↓1.1M", compactVal: "1.1M", fill: 0.34, color: "#39FFAA",
+    hero: "↓ 1.1 MB/s", meta: "↑ 240 KB/s · en7", right: "ASIX GbE + Wi-Fi 6E",
+    details: [["DOWNLINK", "1.12 MB/s"], ["UPLINK", "240 KB/s"], ["IFACE", "1000BASE-T"], ["LATENCY", "Nominal"]],
+    spark: [12, 18, 45, 30, 22, 15, 28, 34, 20, 16, 26, 24] },
+  { id: "mem", col: 1, row: 0, tag: "MEM", sub: "Memory", val: "61%", fill: 0.61, color: "#35F6FF",
+    hero: "61%", meta: "29.3 / 48.0 GB", right: "Unified LPDDR5X · Normal",
+    details: [["PRESSURE", "Normal"], ["WIRED", "6.8 GB"], ["COMPRESS", "4.1 GB"], ["SWAP", "0 B"]],
+    spark: [58, 59, 60, 60, 61, 61, 62, 61, 61, 60, 61, 61] },
+  { id: "ssd", col: 1, row: 1, tag: "SSD", sub: "Disk", val: "1.12T", compactVal: "1.1T", fill: 0.44, color: "#E2E6FF",
+    hero: "1.12 TB free", meta: "R 412 · W 128 MB/s", right: "TB5 Boot · eyemac (2TB)",
+    details: [["CAPACITY", "2.00 TB"], ["READ", "412 MB/s"], ["WRITE", "128 MB/s"], ["SMART", "Verified"]],
+    spark: [18, 22, 65, 42, 24, 19, 32, 51, 29, 21, 27, 25] },
+  { id: "pwr", col: 1, row: 2, tag: "PWR", sub: "Power", val: "22W", fill: 0.36, color: "#35F6FF",
+    hero: "22.4 W", meta: "AC Wall · Nominal", right: "System Package + Rail",
+    details: [["CPU PKG", "12.4 W"], ["GPU+ANE", "5.8 W"], ["IO+BUS", "4.2 W"], ["THERMAL", "Nominal"]],
+    spark: [19, 21, 24, 28, 22, 20, 23, 27, 24, 21, 22, 22] }
+];
+
+const IMPLANT_SLOTS = [
+  { id: "dock", col: 0, row: 0, tag: "TB5 DOCK", sub: "80G", val: "UGREEN 10in1", fill: 0.82, color: "#FF63BF",
+    hero: "UGREEN TBT5 10-in-1", meta: "TB5 · Depth 1", right: "BUS · 0 TCC",
+    details: [["VENDOR", "UGREEN / VIA"], ["TREE", "8 USB hubs"], ["LINK", "TB5 / USB4"], ["STATUS", "ONLINE"]],
+    segs: 15 },
+  { id: "optics", col: 0, row: 1, tag: "OPTICS", sub: "60Hz", val: "LS32D80xU", fill: 0.90, color: "#35F6FF",
+    hero: "LS32D80xU Monitor", meta: "DP/TB · 60Hz", right: "DISPLAY · EXT",
+    details: [["TYPE", "External 32\""], ["PIPELINE", "Metal Direct"], ["REFRESH", "60 Hz Lock"], ["STATUS", "SIGNAL OK"]],
+    segs: 16 },
+  { id: "audio", col: 0, row: 2, tag: "AUDIO", sub: "USB", val: "USB PnP Aud", fill: 0.48, color: "#607FFF",
+    hero: "USB PnP Audio Device", meta: "USB Full-Speed", right: "AUDIO · DAC",
+    details: [["CLASS", "USB Audio"], ["CHANNELS", "Stereo I/O"], ["TCC", "0 Required"], ["STATUS", "READY"]],
+    segs: 9 },
+  { id: "storage", col: 1, row: 0, tag: "STORAGE", sub: "1.88T", val: "3 EXT VOLS", fill: 0.62, color: "#FCEE09",
+    hero: "eyemac · medias · datas", meta: "1.88 / 3.00 TB", right: "NVMe · 3 VOLS",
+    details: [["BOOT TB5", "eyemac 2TB"], ["EXTRA", "medias + datas"], ["BRIDGES", "RTL9210B · JM"], ["HEALTH", "0 Errors"]],
+    segs: 12 },
+  { id: "ipad", col: 1, row: 1, tag: "LINK", sub: "USB-C", val: "Apple iPad", fill: 0.68, color: "#39FFAA",
+    hero: "Apple iPad", meta: "USB 3.0 Direct", right: "MOBILE · LINK",
+    details: [["VENDOR", "Apple Inc."], ["SPEED", "SuperSpeed 3"], ["ROLE", "Dev / Sidecar"], ["STATUS", "LINKED"]],
+    segs: 13 },
+  { id: "nic", col: 1, row: 2, tag: "UPLINK", sub: "GbE", val: "AX88179A", fill: 0.56, color: "#39FFAA",
+    hero: "ASIX AX88179A GbE", meta: "USB 3.0 → RJ45", right: "NIC · 1000T",
+    details: [["VENDOR", "ASIX Elec."], ["DUPLEX", "Full 1 Gbps"], ["PORT", "Dock Bridge"], ["STATUS", "CARRIER UP"]],
+    segs: 11 }
+];
+
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp01 = x => Math.max(0, Math.min(1, x));
+const smooth = t => { t = clamp01(t); return t * t * (3 - 2 * t); };
+
+function buildCydeckSurface(mount, initialState = 2, initialWidth = 380, interactive = true) {
+  const shell = document.createElement("div");
+  shell.className = "cydeck-shell";
+  shell.innerHTML = `
+    <div class="bloom-bar"></div>
+    <div class="crt-scanlines"></div>
+
+    <!-- Shared Brand Header -->
+    <div class="se se-header">
+      <span class="wordmark">CYDECK</span>
+      <span class="chip-tag">MAC MINI · M4 PRO</span>
+    </div>
+
+    <!-- Shared Ripperdoc Mode Switch (S2 <-> S3) -->
+    <div class="se se-modes">
+      <div class="mode-pill" data-mode="internal">INTERNAL</div>
+      <div class="mode-pill" data-mode="implants">IMPLANTS (6)</div>
+    </div>
+
+    <!-- Shared Vertical Cyber-Strain Gauge -->
+    <div class="se se-strain">
+      <div class="strain-segs"></div>
+      <div class="strain-val">44</div>
+    </div>
+
+    <!-- Shared PCB Circuit Traces -->
+    <svg class="se se-traces" preserveAspectRatio="none"></svg>
+
+    <!-- Shared Mac mini X-Ray Chassis + Live Rotor + 5 Port LEDs -->
+    <div class="se se-chassis" title="Click to toggle Internal ↔ Implants">
+      <svg viewBox="0 0 120 186">
+        <defs>
+          <radialGradient id="rg-${Math.random().toString(36).slice(2,7)}" cx="50%" cy="35%" r="60%">
+            <stop offset="0%" stop-color="#35F6FF" stop-opacity="0.22"/>
+            <stop offset="100%" stop-color="#090A15" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <rect x="6" y="4" width="108" height="178" rx="18" fill="#0D1229" stroke="#4D5CA8" stroke-width="1.8" class="chassis-outer"/>
+        <rect x="12" y="10" width="96" height="166" rx="13" fill="none" stroke="#35F6FF" stroke-opacity="0.22" stroke-width="1"/>
+        <!-- Turbine Rotor (ALWAYS shared & spinning!) -->
+        <g transform="translate(60,56)">
+          <circle r="31" fill="#070B1A" stroke="#35F6FF" stroke-opacity="0.65" stroke-width="1.6"/>
+          <g class="rotor-blades">
+            <path d="M0,-7 L6,-26 M0,-7 L20,-16 M0,-7 L26,4 M0,-7 L16,21 M0,-7 L-4,26 M0,-7 L-21,16 M0,-7 L-26,-5 M0,-7 L-15,-22"
+                  stroke="#35F6FF" stroke-width="2.6" stroke-linecap="round"/>
+          </g>
+          <circle r="7.5" fill="#090A15" stroke="#FCEE09" stroke-width="2"/>
+        </g>
+        <!-- Internal Silicon Die Cluster (fades into I/O Matrix in S3) -->
+        <g class="die-internal">
+          <rect x="24" y="100" width="42" height="18" rx="3" fill="#171E42" stroke="#FCEE09" stroke-width="1.2"/>
+          <text x="45" y="112" text-anchor="middle" fill="#FCEE09" font-family="Orbitron,sans-serif" font-size="8" font-weight="700">P · E</text>
+          <rect x="24" y="122" width="42" height="16" rx="3" fill="#171E42" stroke="#FF63BF" stroke-width="1.2"/>
+          <text x="45" y="133" text-anchor="middle" fill="#FF63BF" font-family="Orbitron,sans-serif" font-size="7.5" font-weight="700">GPU</text>
+          <rect x="70" y="100" width="26" height="38" rx="3" fill="#171E42" stroke="#35F6FF" stroke-width="1.2"/>
+          <text x="83" y="122" text-anchor="middle" fill="#35F6FF" font-family="JetBrains Mono,monospace" font-size="7.5" font-weight="700">SSD</text>
+        </g>
+        <!-- Ripperdoc I/O Bus Matrix (crossfades in during S2->S3) -->
+        <g class="die-implant" opacity="0">
+          <rect x="18" y="102" width="84" height="34" rx="4" fill="#151D44" stroke="#FCEE09" stroke-width="1.4"/>
+          <text x="60" y="116" text-anchor="middle" fill="#FCEE09" font-family="Orbitron,sans-serif" font-size="7.5" font-weight="700">I/O MATRIX</text>
+          <text x="60" y="129" text-anchor="middle" fill="#35F6FF" font-family="JetBrains Mono,monospace" font-size="7.2">TB5 · 6 LINKED</text>
+        </g>
+        <!-- Shared 5 Active I/O Port LEDs (glows brighter in S3!) -->
+        <g class="port-strip">
+          <rect x="22" y="148" width="76" height="20" rx="5" fill="#070A18" stroke="#39FFAA" stroke-opacity="0.65" stroke-width="1.2"/>
+          <circle cx="34" cy="158" r="3.4" fill="#FF63BF"/>
+          <circle cx="47" cy="158" r="3.4" fill="#35F6FF"/>
+          <circle cx="60" cy="158" r="3.4" fill="#FCEE09"/>
+          <circle cx="73" cy="158" r="3.4" fill="#39FFAA"/>
+          <circle cx="86" cy="158" r="3.4" fill="#607FFF"/>
+        </g>
+      </svg>
+    </div>
+
+    <!-- 6 Shared Slot Containers -->
+    <div class="slots-layer"></div>
+
+    <!-- Shared Inspector Card -->
+    <div class="se se-inspector"></div>
+
+    <!-- Shared Process Module -->
+    <div class="se se-processes">
+      <div class="proc-tabs">
+        <div class="proc-tab on">SCAN TOP</div>
+        <div class="proc-tab">TRACE ORIGIN</div>
+        <div class="proc-tab">ORPHAN</div>
+      </div>
+      <div class="proc-row hot"><span>swift-frontend (Xcode)</span><span class="cpu">42.1%</span><span class="mem">1.4 GB</span></div>
+      <div class="proc-row"><span>claude-code · agent</span><span class="cpu">6.8%</span><span class="mem">418 MB</span></div>
+      <div class="proc-row"><span>CydeckMenu (Metal GPU)</span><span class="cpu">0.7%</span><span class="mem">46 MB</span></div>
+    </div>
+
+    <!-- Shared Footer -->
+    <div class="se se-footer">
+      <span>Cydeck v0.11.2 · Nominal</span>
+      <div class="foot-btns">
+        <span class="foot-btn">★ 별 주기</span>
+        <span class="foot-btn quit">종료 ⌘Q</span>
+      </div>
+    </div>
+  `;
+
+  mount.appendChild(shell);
+
+  // Build 16 strain segments
+  const strainSegsWrap = shell.querySelector(".strain-segs");
+  const strainSegs = [];
+  for (let i = 0; i < 16; i++) {
+    const s = document.createElement("div");
+    s.className = "strain-seg";
+    strainSegsWrap.appendChild(s);
+    strainSegs.push(s);
+  }
+
+  // Build 6 persistent shared slot elements
+  const slotsLayer = shell.querySelector(".slots-layer");
+  const slotEls = INTERNAL_SLOTS.map((intData, idx) => {
+    const impData = IMPLANT_SLOTS[idx];
+    const el = document.createElement("div");
+    el.className = "se se-slot";
+    el.dataset.idx = idx;
+    el.innerHTML = `
+      <div class="slot-inner">
+        <div class="slot-face face-internal">
+          <div class="slot-row-top">
+            <span class="slot-tag" style="color:${intData.color}">${intData.tag}</span>
+            <span class="slot-subtag">${intData.sub}</span>
+          </div>
+          <div class="slot-val">${intData.val}</div>
+          <div class="slot-bar"><i style="width:${intData.fill*100}%;background:${intData.color}"></i></div>
+        </div>
+        <div class="slot-face face-implant" style="opacity:0">
+          <div class="slot-row-top">
+            <span class="slot-tag" style="color:${impData.color}">${impData.tag}</span>
+            <span class="slot-subtag">${impData.sub}</span>
+          </div>
+          <div class="slot-val" style="font-size:11px">${impData.val}</div>
+          <div class="slot-bar"><i style="width:${impData.fill*100}%;background:${impData.color}"></i></div>
+        </div>
+      </div>
+    `;
+    slotsLayer.appendChild(el);
+    return el;
+  });
+
+  const state = {
+    t: initialState,
+    targetT: initialState,
+    width: initialWidth,
+    selectedIdx: 0,
+    overdrive: false,
+    reduceMotion: false,
+    rotorAngle: 0,
+    bloom: 0
+  };
+
+  const elHeader = shell.querySelector(".se-header");
+  const elModes = shell.querySelector(".se-modes");
+  const elStrain = shell.querySelector(".se-strain");
+  const elStrainVal = shell.querySelector(".strain-val");
+  const elChassis = shell.querySelector(".se-chassis");
+  const elRotor = shell.querySelector(".rotor-blades");
+  const elDieInt = shell.querySelector(".die-internal");
+  const elDieImp = shell.querySelector(".die-implant");
+  const elTraces = shell.querySelector(".se-traces");
+  const elInspector = shell.querySelector(".se-inspector");
+  const elProcesses = shell.querySelector(".se-processes");
+  const elFooter = shell.querySelector(".se-footer");
+  const elBloom = shell.querySelector(".bloom-bar");
+  const modeInternalBtn = shell.querySelector('[data-mode="internal"]');
+  const modeImplantsBtn = shell.querySelector('[data-mode="implants"]');
+
+  function renderInspector() {
+    const isImplant = state.t > 2.5;
+    const idx = state.selectedIdx;
+    const d = isImplant ? IMPLANT_SLOTS[idx] : INTERNAL_SLOTS[idx];
+    const accent = state.overdrive && !isImplant && idx === 0 ? "#FF63BF" : d.color;
+    elInspector.style.borderColor = accent + "88";
+
+    let bottomViz = "";
+    if (!isImplant) {
+      const pts = d.spark.map((v, i) => `${(i / (d.spark.length - 1)) * 320},${38 - (v / 75) * 32}`).join(" ");
+      bottomViz = `
+        <svg viewBox="0 0 320 42" width="100%" height="42" style="display:block;margin-top:2px;">
+          <line x1="0" y1="39" x2="320" y2="39" stroke="#353761" stroke-width="1"/>
+          <polyline fill="none" stroke="${accent}" stroke-width="2" stroke-linejoin="round" points="${pts}"/>
+          <circle cx="320" cy="${38 - (d.spark[d.spark.length - 1] / 75) * 32}" r="3.2" fill="${accent}"/>
+        </svg>
+      `;
+    } else {
+      let segs = "";
+      for (let i = 0; i < 18; i++) {
+        const lit = i < d.segs;
+        segs += `<span style="background:${lit ? accent : 'rgba(53,55,97,0.65)'};${lit ? 'box-shadow:0 0 6px ' + accent + '66' : ''}"></span>`;
+      }
+      bottomViz = `<div style="display:grid;grid-template-columns:repeat(18,1fr);gap:3px;height:7px;margin-top:8px;">${segs}</div>`;
+    }
+
+    elInspector.innerHTML = `
+      <div class="insp-head">
+        <span class="insp-tag" style="color:${accent}">${isImplant ? "◈ " + d.tag + " · IMPLANT" : d.tag + " · " + d.sub.toUpperCase()}</span>
+        <span class="insp-right">${d.right}</span>
+      </div>
+      <div class="insp-hero">
+        <span class="insp-big" style="color:${accent}">${state.overdrive && !isImplant && idx === 0 ? "99%" : d.hero}</span>
+        <span class="insp-meta">${state.overdrive && !isImplant && idx === 0 ? "OVERDRIVE · 94°C" : d.meta}</span>
+      </div>
+      <div class="insp-detail-grid">
+        ${d.details.map(([k, v]) => `<div>${k}: <b>${v}</b></div>`).join("")}
+      </div>
+      ${bottomViz}
+    `;
+  }
+
+  function layoutFor(stageIdx, W) {
+    const pad = 12;
+    const innerW = W - pad * 2;
+    if (stageIdx === 0) {
+      // S0: MINIMAL STRIP (276 x 54)
+      const sw = 276, sh = 54;
+      const slots = [];
+      for (let i = 0; i < 6; i++) {
+        const col = i < 3 ? i : i - 3;
+        const row = i < 3 ? 0 : 1;
+        slots.push({ x: 64 + col * 68, y: 7 + row * 21, w: 64, h: 19, compact: 1 });
+      }
+      return {
+        w: sw, h: sh, radius: 14,
+        header: { x: 10, y: -32, w: sw - 20, h: 28, o: 0 },
+        modes: { x: 10, y: 34, w: sw - 20, h: 22, o: 0 },
+        strain: { x: 8, y: 8, w: 8, h: 38, o: 1 },
+        chassis: { x: 20, y: 8, w: 38, h: 38, o: 1 },
+        slots,
+        inspector: { x: 10, y: sh + 8, w: sw - 20, h: 132, o: 0 },
+        processes: { x: 10, y: sh + 150, w: sw - 20, h: 134, o: 0 },
+        footer: { x: 10, y: sh + 292, w: sw - 20, h: 28, o: 0 },
+        traceOpacity: 0, implantBlend: 0
+      };
+    }
+    if (stageIdx === 1) {
+      // S1: X-RAY HUD (296 x 140)
+      const sw = 296, sh = 140;
+      const slotW = 84, slotH = 36, gapY = 6;
+      const slots = [];
+      for (let i = 0; i < 6; i++) {
+        const isRight = i >= 3;
+        const r = i % 3;
+        slots.push({ x: isRight ? sw - 10 - slotW : 24, y: 10 + r * (slotH + gapY), w: slotW, h: slotH, compact: 0.42 });
+      }
+      return {
+        w: sw, h: sh, radius: 14,
+        header: { x: 12, y: -30, w: sw - 24, h: 28, o: 0 },
+        modes: { x: 12, y: 36, w: sw - 24, h: 22, o: 0 },
+        strain: { x: 9, y: 10, w: 10, h: 120, o: 1 },
+        chassis: { x: 115, y: 12, w: 78, h: 116, o: 1 },
+        slots,
+        inspector: { x: 12, y: sh + 8, w: sw - 24, h: 138, o: 0 },
+        processes: { x: 12, y: sh + 156, w: sw - 24, h: 136, o: 0 },
+        footer: { x: 12, y: sh + 300, w: sw - 24, h: 28, o: 0 },
+        traceOpacity: 0.75, implantBlend: 0
+      };
+    }
+    // S2 (Internal) & S3 (Implants B): IDENTICAL responsive 3-column geometry (0pt jump!)
+    const sh = 696;
+    const strainW = 16;
+    const bodyLeft = pad + strainW + 7;
+    const bodyW = innerW - strainW - 7;
+    const chassisW = Math.round(Math.max(88, Math.min(120, bodyW * 0.34)));
+    const slotW = Math.floor((bodyW - chassisW - 14) / 2);
+    const stageTop = 86;
+    const slotH = 58, gapY = 6;
+    const chassisX = bodyLeft + slotW + 7;
+    const rightX = chassisX + chassisW + 7;
+    const slots = [];
+    for (let i = 0; i < 6; i++) {
+      const isRight = i >= 3;
+      const r = i % 3;
+      slots.push({
+        x: isRight ? rightX : bodyLeft,
+        y: stageTop + r * (slotH + gapY),
+        w: slotW, h: slotH, compact: 0
+      });
+    }
+    return {
+      w: W, h: sh, radius: 12,
+      header: { x: pad, y: 12, w: innerW, h: 32, o: 1 },
+      modes: { x: pad, y: 52, w: innerW, h: 24, o: 1 },
+      strain: { x: pad, y: stageTop, w: strainW, h: slotH * 3 + gapY * 2, o: 1 },
+      chassis: { x: chassisX, y: stageTop, w: chassisW, h: slotH * 3 + gapY * 2, o: 1 },
+      slots,
+      inspector: { x: pad, y: 282, w: innerW, h: 156, o: 1 },
+      processes: { x: pad, y: 448, w: innerW, h: 196, o: 1 },
+      footer: { x: pad, y: 656, w: innerW, h: 28, o: 1 },
+      traceOpacity: 1,
+      implantBlend: stageIdx === 3 ? 1 : 0
+    };
+  }
+
+  function interpBox(a, b, k) {
+    return {
+      x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k),
+      w: lerp(a.w, b.w, k), h: lerp(a.h, b.h, k),
+      o: lerp(a.o ?? 1, b.o ?? 1, k),
+      compact: lerp(a.compact ?? 0, b.compact ?? 0, k)
+    };
+  }
+
+  function applyBox(el, b) {
+    el.style.transform = `translate3d(${b.x.toFixed(1)}px, ${b.y.toFixed(1)}px, 0)`;
+    el.style.width = `${b.w.toFixed(1)}px`;
+    el.style.height = `${b.h.toFixed(1)}px`;
+    el.style.opacity = b.o.toFixed(3);
+    el.style.pointerEvents = b.o > 0.2 ? "auto" : "none";
+  }
+
+  function applyFrame() {
+    const t = Math.max(0, Math.min(3, state.t));
+    const lo = Math.min(2, Math.floor(t));
+    const hi = lo + 1;
+    const k = smooth(t - lo);
+    const A = layoutFor(lo, state.width);
+    const B = layoutFor(hi, state.width);
+
+    const w = lerp(A.w, B.w, k);
+    const h = lerp(A.h, B.h, k);
+    const rad = lerp(A.radius, B.radius, k);
+    const bloomScale = 1 + state.bloom * 0.06;
+
+    shell.style.width = `${w.toFixed(1)}px`;
+    shell.style.height = `${h.toFixed(1)}px`;
+    shell.style.borderRadius = `${rad.toFixed(1)}px`;
+    shell.style.transform = `scale(${bloomScale.toFixed(4)})`;
+    shell.classList.toggle("overdrive", state.overdrive);
+    elBloom.style.width = `${(state.bloom * 100).toFixed(1)}%`;
+
+    applyBox(elHeader, interpBox(A.header, B.header, k));
+    applyBox(elModes, interpBox(A.modes, B.modes, k));
+    const strainBox = interpBox(A.strain, B.strain, k);
+    applyBox(elStrain, strainBox);
+    const chassisBox = interpBox(A.chassis, B.chassis, k);
+    applyBox(elChassis, chassisBox);
+    applyBox(elInspector, interpBox(A.inspector, B.inspector, k));
+    applyBox(elProcesses, interpBox(A.processes, B.processes, k));
+    applyBox(elFooter, interpBox(A.footer, B.footer, k));
+
+    const impBlend = lerp(A.implantBlend, B.implantBlend, k);
+    elDieInt.setAttribute("opacity", (1 - impBlend).toFixed(2));
+    elDieImp.setAttribute("opacity", impBlend.toFixed(2));
+    modeInternalBtn.classList.toggle("on", impBlend < 0.5);
+    modeImplantsBtn.classList.toggle("on", impBlend >= 0.5);
+
+    // Strain segments & value
+    const strainCount = state.overdrive ? 15 : 8;
+    elStrainVal.textContent = state.overdrive ? "96" : "44";
+    elStrainVal.style.display = strainBox.w >= 12 ? "block" : "none";
+    elStrainVal.style.color = state.overdrive ? "#FF63BF" : "#35F6FF";
+    strainSegs.forEach((seg, i) => {
+      const lit = i < strainCount;
+      const col = i >= 12 ? "#FF63BF" : (i >= 9 ? "#FCEE09" : (i >= 5 ? "#35F6FF" : "#39FFAA"));
+      seg.style.background = lit ? col : "rgba(53,55,97,0.4)";
+      seg.style.boxShadow = lit ? `0 0 6px ${col}66` : "none";
+    });
+
+    // Apply all 6 shared slots + collect anchors for live PCB circuit traces
+    const traceOpacity = lerp(A.traceOpacity, B.traceOpacity, k);
+    elTraces.setAttribute("viewBox", `0 0 ${w.toFixed(0)} ${h.toFixed(0)}`);
+    elTraces.style.width = `${w.toFixed(1)}px`;
+    elTraces.style.height = `${h.toFixed(1)}px`;
+    elTraces.style.opacity = traceOpacity.toFixed(3);
+
+    let traceSVG = "";
+    const portY = chassisBox.y + chassisBox.h * 0.85;
+    const dieYLeft = [0.58, 0.70, 0.84];
+    const dieYRight = [0.58, 0.70, 0.84];
+
+    slotEls.forEach((el, i) => {
+      const sb = interpBox(A.slots[i], B.slots[i], k);
+      applyBox(el, sb);
+      const isImp = impBlend >= 0.5;
+      const d = isImp ? IMPLANT_SLOTS[i] : INTERNAL_SLOTS[i];
+      const col = state.overdrive && !isImp && i === 0 ? "#FF63BF" : d.color;
+      el.style.setProperty("--slot-color", col);
+      el.classList.toggle("selected", i === state.selectedIdx && t > 1.2);
+
+      const faceInt = el.querySelector(".face-internal");
+      const faceImp = el.querySelector(".face-implant");
+      faceInt.style.opacity = (1 - impBlend).toFixed(3);
+      faceImp.style.opacity = impBlend.toFixed(3);
+
+      // Responsive sub-element compression in S0 Minimal Strip
+      const compact = sb.compact;
+      el.querySelectorAll(".slot-subtag").forEach(n => {
+        n.style.display = compact > 0.35 ? "none" : "block";
+      });
+      el.querySelectorAll(".slot-bar").forEach(n => {
+        n.style.display = compact > 0.6 ? "none" : "block";
+      });
+      const intVal = faceInt.querySelector(".slot-val");
+      const rawVal = (state.overdrive && i === 0) ? "99%" : (compact > 0.65 && INTERNAL_SLOTS[i].compactVal ? INTERNAL_SLOTS[i].compactVal : INTERNAL_SLOTS[i].val);
+      intVal.textContent = rawVal;
+      intVal.style.fontSize = `${lerp(13, 9.2, compact).toFixed(1)}px`;
+      if (compact > 0.65) {
+        faceInt.style.flexDirection = "row";
+        faceInt.style.alignItems = "center";
+        faceInt.style.gap = "4px";
+      } else {
+        faceInt.style.flexDirection = "column";
+        faceInt.style.alignItems = "stretch";
+        faceInt.style.gap = "0px";
+      }
+
+      // Dynamic PCB Trace from slot edge to Mac chassis (re-routes from internal die -> bottom I/O ports as impBlend 0->1!)
+      if (traceOpacity > 0.02) {
+        const isRight = i >= 3;
+        const r = i % 3;
+        const sx = isRight ? sb.x : sb.x + sb.w;
+        const sy = sb.y + sb.h * 0.5;
+        const cx = isRight ? chassisBox.x + chassisBox.w - 6 : chassisBox.x + 6;
+        const intTargetY = chassisBox.y + chassisBox.h * (isRight ? dieYRight[r] : dieYLeft[r]);
+        const impTargetY = portY + (r - 1) * 4;
+        const cy = lerp(intTargetY, impTargetY, impBlend);
+        const midX = isRight ? lerp(sx, cx, 0.45) : lerp(sx, cx, 0.55);
+        const active = i === state.selectedIdx && t > 1.2;
+        const sw = active ? 2.0 : 1.2;
+        const op = active ? 0.95 : 0.45;
+        traceSVG += `<path d="M${sx.toFixed(1)} ${sy.toFixed(1)} H${midX.toFixed(1)} L${(cx + (isRight ? 4 : -4)).toFixed(1)} ${cy.toFixed(1)} H${cx.toFixed(1)}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-opacity="${op}"/>`;
+        if (active && !state.reduceMotion) {
+          traceSVG += `<path d="M${sx.toFixed(1)} ${sy.toFixed(1)} H${midX.toFixed(1)} L${(cx + (isRight ? 4 : -4)).toFixed(1)} ${cy.toFixed(1)} H${cx.toFixed(1)}" fill="none" stroke="#FFFFFF" stroke-width="1.6" class="trace-pulse"/>`;
+        }
+      }
+    });
+    elTraces.innerHTML = traceSVG;
+    return { w: Math.round(w), h: Math.round(h) };
+  }
+
+  renderInspector();
+  applyFrame();
+
+  if (interactive) {
+    slotEls.forEach((el, i) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        state.selectedIdx = i;
+        renderInspector();
+        applyFrame();
+      });
+    });
+    modeInternalBtn.addEventListener("click", () => { state.targetT = 2; });
+    modeImplantsBtn.addEventListener("click", () => { state.targetT = 3; });
+    elChassis.addEventListener("click", () => {
+      if (state.t >= 1.8) state.targetT = state.t > 2.5 ? 2 : 3;
+      else state.targetT = Math.min(2, Math.round(state.t) + 1);
+    });
+  }
+
+  return { shell, state, applyFrame, renderInspector, elRotor };
+}
+
+// Check if rendering static 4-stage contact sheet (?sheet=1)
+const params = new URLSearchParams(location.search);
+if (params.get("sheet") === "1") {
+  document.body.classList.add("sheet-mode");
+  const grid = document.getElementById("sheet-grid");
+  const specs = [
+    { t: 0, w: 276, label: "S0 · MINIMAL STRIP", sub: "276 × 54 pt · 플로팅 컴팩트 바" },
+    { t: 1, w: 296, label: "S1 · X-RAY HUD", sub: "296 × 140 pt · 0.5초 호버 블룸 → S2" },
+    { t: 2, w: 380, label: "S2 · FULL PANEL (INTERNAL)", sub: "380 × 696 pt · 동일 6셀·섀시 + 스파크라인" },
+    { t: 3, w: 380, label: "S3 · RIPPERDOC BAY (IMPLANTS B)", sub: "380 × 696 pt · 세로 점프 0pt · 포트 재배선" }
+  ];
+  specs.forEach(sp => {
+    const col = document.createElement("div");
+    col.innerHTML = `<div class="sheet-col-label">${sp.label}</div><div class="sheet-col-sub">${sp.sub}</div>`;
+    const holder = document.createElement("div");
+    col.appendChild(holder);
+    grid.appendChild(col);
+    const inst = buildCydeckSurface(holder, sp.t, sp.w, false);
+    inst.state.reduceMotion = true;
+    inst.state.selectedIdx = 0;
+    inst.renderInspector();
+    inst.applyFrame();
+  });
+} else {
+  // Interactive Live Studio
+  const live = buildCydeckSurface(document.getElementById("live-mount"), 2, 380, true);
+  const slider = document.getElementById("morph-slider");
+  const morphNum = document.getElementById("morph-num");
+  const morphReadout = document.getElementById("morph-readout");
+  const widthSlider = document.getElementById("width-slider");
+  const widthNum = document.getElementById("width-num");
+  const stageDims = document.getElementById("stage-dims");
+  const btnPlay = document.getElementById("btn-play");
+  const btnOverdrive = document.getElementById("btn-overdrive");
+  const btnReduce = document.getElementById("btn-reduce");
+
+  const stageNames = ["S0 · MINIMAL", "S1 · X-RAY HUD", "S2 · INTERNAL", "S3 · IMPLANTS (B)"];
+  let autoPlay = false;
+  let autoDir = 1;
+  let hoverStart = null;
+  let lastInspectorMode = false;
+
+  function syncUI(dims) {
+    slider.value = live.state.t.toFixed(3);
+    morphNum.textContent = live.state.t.toFixed(2);
+    const nearest = Math.round(live.state.t);
+    morphReadout.textContent = stageNames[nearest];
+    stageDims.textContent = `${dims.w} × ${dims.h} pt`;
+    document.querySelectorAll("[data-target]").forEach(b => {
+      b.classList.toggle("active", Number(b.dataset.target) === nearest);
+    });
+    const isImp = live.state.t > 2.5;
+    if (isImp !== lastInspectorMode) {
+      lastInspectorMode = isImp;
+      live.renderInspector();
+    }
+  }
+
+  document.querySelectorAll("[data-target]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      autoPlay = false;
+      btnPlay.classList.remove("running");
+      btnPlay.textContent = "▶ AUTO FLOW";
+      live.state.targetT = Number(btn.dataset.target);
+      if (live.state.reduceMotion) live.state.t = live.state.targetT;
+    });
+  });
+
+  slider.addEventListener("input", () => {
+    autoPlay = false;
+    btnPlay.classList.remove("running");
+    btnPlay.textContent = "▶ AUTO FLOW";
+    live.state.t = Number(slider.value);
+    live.state.targetT = live.state.t;
+  });
+
+  widthSlider.addEventListener("input", () => {
+    live.state.width = Number(widthSlider.value);
+    widthNum.textContent = `${live.state.width}pt`;
+  });
+
+  btnPlay.addEventListener("click", () => {
+    autoPlay = !autoPlay;
+    btnPlay.classList.toggle("running", autoPlay);
+    btnPlay.textContent = autoPlay ? "⏸ PAUSE FLOW" : "▶ AUTO FLOW";
+    if (autoPlay && live.state.t >= 2.98) { live.state.t = 0; live.state.targetT = 0; autoDir = 1; }
+  });
+
+  btnOverdrive.addEventListener("click", () => {
+    live.state.overdrive = !live.state.overdrive;
+    btnOverdrive.classList.toggle("active", live.state.overdrive);
+    live.renderInspector();
+  });
+
+  btnReduce.addEventListener("click", () => {
+    live.state.reduceMotion = !live.state.reduceMotion;
+    btnReduce.classList.toggle("active", live.state.reduceMotion);
+  });
+
+  // Real 0.5s Hover Bloom in S1 (X-Ray HUD) -> Seamless morph to S2!
+  live.shell.addEventListener("mouseenter", () => {
+    if (Math.abs(live.state.t - 1) < 0.08 && !autoPlay) hoverStart = performance.now();
+  });
+  live.shell.addEventListener("mouseleave", () => {
+    hoverStart = null;
+    live.state.bloom = 0;
+  });
+
+  let lastTime = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    if (!live.state.reduceMotion) {
+      const rpmSpeed = live.state.overdrive ? 420 : 125;
+      live.state.rotorAngle = (live.state.rotorAngle + rpmSpeed * dt) % 360;
+      live.elRotor.setAttribute("transform", `rotate(${live.state.rotorAngle.toFixed(1)})`);
+    }
+
+    if (hoverStart !== null && Math.abs(live.state.t - 1) < 0.08) {
+      const p = clamp01((now - hoverStart) / 500);
+      live.state.bloom = live.state.reduceMotion ? 0 : p;
+      if (p >= 1) {
+        hoverStart = null;
+        live.state.bloom = 0;
+        live.state.targetT = 2;
+        if (live.state.reduceMotion) live.state.t = 2;
+      }
+    }
+
+    if (autoPlay) {
+      live.state.t += autoDir * dt * 0.52;
+      if (live.state.t >= 3) { live.state.t = 3; autoDir = -1; }
+      if (live.state.t <= 0) { live.state.t = 0; autoDir = 1; }
+      live.state.targetT = live.state.t;
+    } else if (!live.state.reduceMotion) {
+      const diff = live.state.targetT - live.state.t;
+      if (Math.abs(diff) > 0.001) {
+        live.state.t += diff * Math.min(1, dt * 8.5);
+      } else {
+        live.state.t = live.state.targetT;
+      }
+    }
+
+    const dims = live.applyFrame();
+    syncUI(dims);
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
+</script>
+</body>
+</html>

@@ -7,7 +7,7 @@ Cydeck (`Cydeck.app`, `CydeckMenu`, `cydeck`, `CydeckCore`) is a pure-Swift macO
 - **Architecture & component map**: `docs/design/GRAPHICS_CONTEXT.md`
 - **Machine-readable design tokens**: `docs/design/tokens.json` (canonical source: `Sources/CydeckMenu/Theme.swift`)
 - **Authoritative rendering ADR**: `docs/adr/0014-swiftal-pure-metal-and-gpu-motion.md` (supersedes ADR 0002 and ADR 0003)
-- **Visual mockups & icon reference**: `docs/design/mockups/implants-concepts.html`, `docs/design/mockups/implants-concepts.png`, `Resources/AppIcon.png`, `scripts/make-icon.swift`
+- **Visual mockups & icon reference**: `docs/design/mockups/cydeck-seamless-flow.html` (selected Concept B full-flow interactive prototype), `docs/design/mockups/cydeck-seamless-flow.png`, `docs/design/mockups/implants-concepts.html`, `Resources/AppIcon.png`, `scripts/make-icon.swift`
 
 ## Non-Negotiable UI/Graphics Invariants
 
