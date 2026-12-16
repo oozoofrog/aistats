@@ -104,6 +104,10 @@ final class PanelHost {
     /// Read by the one live surface. Replaced on retire so a retired engine never observes another write.
     private var deckSignal = Signal(SwiftalDeckLayer())
     private(set) var deck = SwiftalDeckLayer()
+    var onUpdate: (@MainActor () -> Void)?
+    var softwareUpdate: UpdateNotice? {
+        didSet { if oldValue != softwareUpdate { render() } }
+    }
     /// Compact HUD press (VoiceOver / keyboard on the `cydeck.overlay` button): the deck expands.
     var onOpenPanel: (@MainActor () -> Void)?
     /// One phase-continuous rotor bank for the HUD, the flight and the panel: fans never jump phase.
@@ -516,7 +520,8 @@ final class PanelHost {
                           resultEpochs: resultEpochs, stratum: selection.stratum,
                           showSettingsSheet: selection.showSettingsSheet, canGoBack: !crumbs.isEmpty,
                           bootEpoch: bootEpoch, standalone: standalone, bezelless: bezelless,
-                          hideSharedElements: hidesShared, gitHubStarState: gitHubStarState,
+                          hideSharedElements: hidesShared, softwareUpdate: softwareUpdate,
+                          gitHubStarState: gitHubStarState,
                           transitions: transitions)
     }
 
@@ -548,7 +553,7 @@ final class PanelHost {
         }
         let host: SwiftalHostView
         do {
-            host = try SwiftalHostView(clearColor: bezelless ? .clear : Ink.ground.rgba,
+            host = try SwiftalHostView(clearColor: .clear,
                                        context: SwiftalMetalContext.shared()) {
                 SwiftalDeckView(layer: deck.value, panel: panel.value, onOpenPanel: open)
             }
@@ -634,6 +639,7 @@ final class PanelHost {
             setICEShield: { level in run { $0.model.setICEShield(level) } },
             setSound: { enabled in run { $0.model.setSoundEnabled(enabled) } },
             openLoginItemsSettings: { run { $0.model.openLoginItemsSettings() } },
+            onUpdate: { run { $0.onUpdate?() } },
             onStarGitHub: { run { $0.triggerGitHubStar() } },
             onClose: onClose,
             onQuit: { run { _ in NSApp.terminate(nil) } },

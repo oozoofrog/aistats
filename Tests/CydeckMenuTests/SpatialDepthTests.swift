@@ -407,9 +407,15 @@ import Testing
             #expect(style.bracketArm >= 5 && style.bracketWidth >= 1 && style.rim.a > 0.3)
             #expect((style.cornerRadius - lastRadius) * (panel.cornerRadius - hud.cornerRadius) >= -1e-4)
             lastRadius = style.cornerRadius
-            // Backdrop `.glassPanel` under the panel + veil over it composite to the interpolated fill opacity.
-            let layers = morph.fillLayers(at: t)
-            #expect(abs(1 - (1 - layers.backdrop) * (1 - layers.veil) - style.fillOpacity) < 1e-4, "t=\(t)")
+            var state = morph
+            state.progress = t
+            let scene = SwiftalEngine(root: SwiftalMorphBackdrop(state: state), viewport: morph.targets.panelSize)
+                .buildSceneSync()
+            let lenses = scene.primitives.filter(\.isWindowGlass)
+            #expect(lenses.count == 1)
+            let lens = try #require(lenses.first)
+            #expect(lens.frame == style.rect && lens.cornerRadius == style.cornerRadius)
+            #expect(lens.glassProfile == .macOSClear && abs(lens.param1 - style.fillOpacity) < 1e-4)
         }
         // The morph draws exactly the resting HUD rim and brackets at t = 0 and the panel's at t = 1.
         for (t, style) in [(Float(0), hud), (1, panel)] {
@@ -421,6 +427,21 @@ import Testing
                     && abs($0.borderWidth - style.borderWidth) < 1e-4 && abs($0.cornerRadius - style.cornerRadius) < 1e-4
             }, "t=\(t)")
             #expect(Self.contains(scene.primitives, Self.brackets(style)), "t=\(t)")
+        }
+    }
+
+    @Test func clearLensTransmitsBackgroundUntilAccessibilityRequiresOpaqueFill() throws {
+        let screen = try PanelFixtures.screen()
+        for options in [DisplayOptions(), DisplayOptions(reduceTransparency: true), DisplayOptions(increaseContrast: true)] {
+            let streams = SwiftalPanelChartStreams(screen)
+            let state = SwiftalPanelState(data: PanelData(screen), theme: Theme(options: options),
+                                          size: CGSize(width: 380, height: 760), standalone: true)
+            let snapshot = try SwiftalSnapshot.render(root: SwiftalMainPanelView(state: state, streams: streams),
+                viewport: .init(width: 380, height: 760), scale: 2, clearColor: .clear, streams: [streams.cpu, streams.gpu])
+            let pixels = NSBitmapImageRep(cgImage: snapshot.image)
+            let alpha = try #require(pixels.colorAt(x: 21, y: 730)?.alphaComponent)
+            #expect(options.gutterEffects ? (0.4..<0.85).contains(alpha) : alpha == 1, "gutter alpha \(alpha)")
+            #expect(snapshot.scene.primitives.filter(\.isWindowGlass).count == (options.gutterEffects ? 1 : 0))
         }
     }
 
@@ -436,7 +457,7 @@ import Testing
             let expected = SwiftalBezelFrame.hud(rect: fill.frame, presentation: p, theme: Theme())
             #expect(fill.fill == expected.fill && fill.cornerRadius == expected.cornerRadius)
             #expect(abs(fill.param0 - expected.specular) < 1e-4 && abs(fill.param1 - expected.fillOpacity) < 1e-4)
-            #expect(abs(fill.param2 - expected.blurRadius) < 1e-4 && abs(fill.param3 - expected.refraction) < 1e-4)
+            #expect(abs(fill.param2 - expected.blurRadius) < 1e-4 && abs(fill.param3 - WindowGlass(.clear, refractiveIndex: expected.refractiveIndex).displacementScale) < 1e-4)
             #expect(fill.requiresBackdrop)
             #expect(rim.frame == expected.rect && rim.borderColor == expected.rim)
             #expect(rim.cornerRadius == expected.cornerRadius && rim.borderWidth == expected.borderWidth)
@@ -463,6 +484,7 @@ import Testing
             let style = SwiftalBezelFrame.panel(rect: bounds, strain: state.data.strain, theme: state.theme)
             let borders = scene.primitives.filter { $0.kind == .roundedRect && $0.borderWidth > 0 && Self.near($0.frame, bounds) }
             #expect(borders.count == (hidden ? 0 : 1))
+            #expect(scene.primitives.filter(\.isWindowGlass).count == (hidden ? 0 : 1))
             #expect(!hidden || !scene.primitives.contains {
                 ($0.kind == .roundedRect || $0.kind == .glassPanel) && Self.near($0.frame, bounds)
             })

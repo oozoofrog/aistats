@@ -37,7 +37,7 @@ struct LocalizationTests {
 
     @Test func bundledTranslationsMatch() throws {
         let en = try table("en")
-        #expect(en.count == 334)
+        #expect(en.count == 356)
         en.values.forEach(expectEnglish)
         for language in Self.languages {
             let values = try table(language.rawValue)

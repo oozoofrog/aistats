@@ -244,21 +244,9 @@ struct SwiftalMorphState: Sendable {
         SwiftalSharedComponents.smoothstep(0.58, 0.94, t ?? progress)
     }
 
-    /// Opacity of the `.glassPanel` top veil (drawn above fading panel chrome, carrying the specular highlight so
-    /// the top rim never dims at `t = 0`) and of the flat under-chrome backdrop.
-    /// Together they composite to exactly the interpolated bezel fill opacity (`style.fill.a * style.fillOpacity`).
-    func fillLayers(at t: Float? = nil) -> (backdrop: Float, veil: Float) {
-        let t = SwiftalSharedComponents.clamp01(t ?? progress)
-        let style = bezel(at: t)
-        let a = style.fill.a * style.fillOpacity
-        let veil = a * (1 - SwiftalSharedComponents.smoothstep(0.54, 0.92, t))
-        guard a < 1, veil < 1 else { return (1, veil) }
-        return (max(0, 1 - (1 - a) / (1 - veil)), veil)
-    }
 }
 
-/// Flat under-chrome fill and fading `z = -36` grid beneath the masked Main Panel during a morph.
-/// The `.glassPanel` specular highlight rides on top in `SwiftalMorphView.drawBase` so it matches resting HUD 1:1.
+/// A single lens below the chrome keeps changing dimensions without refracting the text above it.
 struct SwiftalMorphBackdrop: SwiftalView {
     let state: SwiftalMorphState?
 
@@ -266,10 +254,7 @@ struct SwiftalMorphBackdrop: SwiftalView {
         Canvas { frame, out in
             guard let state else { return }
             let style = state.bezel()
-            let layers = state.fillLayers()
-            if layers.backdrop > 0.001 {
-                SwiftalBezelFrame.drawVeil(&out, style, opacity: layers.backdrop / max(1e-3, style.fill.a))
-            }
+            SwiftalBezelFrame.drawFill(&out, style)
             let gridAlpha = SwiftalSharedComponents.smoothstep(0.54, 0.96, state.progress) * PanelSpatial.gridBrightness
             guard gridAlpha > 0.01 else { return }
             SwiftalMainPanelView.drawGrid(&out, frame: style.rect, theme: state.theme, animated: !state.theme.options.reduceMotion,
@@ -307,16 +292,7 @@ struct SwiftalMorphView: SwiftalView {
         let options = state.theme.options
         let detail = (options.increaseContrast ? Ink.text : Ink.muted).rgba
 
-        // 1. The single pure-Swiftal `.glassPanel` bezel: carries the top specular highlight + fading veil above
-        //    panel chrome (pixel-identical to resting HUD at `t = 0`), then smooth header/footer band reveals, rim,
-        //    and corner L-brackets.
         let style = state.bezel()
-        let veil = state.fillLayers().veil
-        if veil > 0.001 || style.specular > 0.001 {
-            var glass = style
-            glass.fillOpacity = veil / max(1e-3, style.fill.a)
-            SwiftalBezelFrame.drawFill(&out, glass)
-        }
         // Smooth edge band reveals once the bezel encloses the header/footer buttons (no 1-frame pop-in).
         let panelH = state.targets.panelSize.height
         let inset = Float(S.panelInset)

@@ -391,6 +391,7 @@ struct OverlayHUDTests {
             #expect(!subviews.contains { $0 is NSGlassEffectView })
         }
         let initialGlass = try #require(metal.engine.buildSceneSync().primitives.first { $0.kind == .glassPanel })
+        #expect(initialGlass.isWindowGlass && initialGlass.glassProfile == .macOSClear)
         #expect(initialGlass.cornerRadius == 16 && initialGlass.param0 > 0 && initialGlass.param1 < 1)
         #expect(initialGlass.param2 > 0 && initialGlass.param3 > 0 && initialGlass.requiresBackdrop)
         #expect(metal.layer?.masksToBounds == true && metal.layer?.cornerRadius == 16)
@@ -426,9 +427,10 @@ struct OverlayHUDTests {
         #expect(replacement !== metal && replacement.window === window)
         let opaqueScene = replacement.engine.buildSceneSync()
         #expect(opaqueScene.clearColor == Ink.ground.rgba)
-        let opaqueGlass = try #require(opaqueScene.primitives.first { $0.kind == .glassPanel })
-        #expect(opaqueGlass.param0 == 0 && opaqueGlass.param1 == 1 && opaqueGlass.param2 == 0 && opaqueGlass.param3 == 0)
-        #expect(!opaqueGlass.requiresBackdrop)
+        #expect(!opaqueScene.primitives.contains { $0.isWindowGlass })
+        #expect(opaqueScene.primitives.contains {
+            $0.kind == .roundedRect && $0.cornerRadius == 16 && $0.fill.a == 1 && !$0.requiresBackdrop
+        })
         deck.settings(Theme(options: .init(reduceMotion: true)))
         model.setOverlayOptions(strip)
         #expect(deck.hostingView === replacement)

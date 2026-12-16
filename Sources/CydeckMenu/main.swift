@@ -7,6 +7,7 @@ import Swiftal
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private let model = AppModel()
+    private let updates = SoftwareUpdate()
     private let storage = StorageScheduler.live()
     private let lineage = LineageController.live()
     private var closedPanelRecording = UserDefaults.standard.bool(forKey: Lineage.closedPanelKey)
@@ -59,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         updateButton()
         deck.statusItemFrame = { [weak self] in self?.statusItemFrame }
         deck.restore()
+        updates.start(panel: deck.panel, anchor: { [weak self] in self?.statusItemFrame }, open: { openDeck() })
 
         DisplayOptions.observeChanges { [weak self] in self?.updateSettings() }
             .store(in: &observers)
@@ -79,6 +81,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         PanelHost(id: id, model: model, theme: theme, standalone: standalone, bezelless: bezelless,
                   confirm: { [weak self] in self?.confirmReplace(from: $0, target: $1) },
                   terminate: { [weak self] in self?.confirmTermination(from: $0, row: $1) })
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        updates.replacing ? .terminateCancel : .terminateNow
     }
 
     func applicationWillTerminate(_ notification: Notification) { lineage.shutdown() }
@@ -174,9 +180,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         crtItem.state = model.crtEffectEnabled ? .on : .off
         menu.addItem(.separator())
         menu.addItem(withTitle: L10n.text("menu.open"), action: #selector(openDeckFromMenu), keyEquivalent: "").target = self
+        let automatic = menu.addItem(withTitle: L10n.text("update.autoCheck"), action: #selector(toggleUpdateChecks), keyEquivalent: "")
+        automatic.target = self
+        automatic.state = updates.automaticChecks ? .on : .off
+        menu.addItem(withTitle: L10n.text("update.check"), action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: L10n.text("action.starLabel"), action: #selector(openGitHubRepository), keyEquivalent: "").target = self
         menu.addItem(withTitle: L10n.text("action.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
+    }
+
+    @objc private func toggleUpdateChecks() {
+        updates.automaticChecks.toggle()
+        if updates.automaticChecks { Task { await updates.check() } }
+    }
+
+    @objc private func checkForUpdates() {
+        Task { await updates.check(manual: true) }
     }
 
     @objc private func selectMenuOption(_ sender: NSMenuItem) {
@@ -226,6 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Status item click. HUD on: compact ↔ expanded in place. HUD off: open under the status item ↔ hidden.
     @objc private func toggleDeck() {
         guard dialog == nil else { return }
+        updates.hideAlert()
         deck.toggle(statusItemFrame: statusItemFrame, screen: statusItem.button?.window?.screen)
     }
 

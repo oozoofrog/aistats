@@ -332,3 +332,27 @@
 "action.pin" = "固定面板";
 "action.unpin" = "取消固定面板";
 "action.pinHelp" = "保持主面板開啟，不自動縮回 HUD";
+
+/* Software updates */
+"update.action" = "更新";
+"update.retry" = "重試";
+"update.check" = "檢查更新…";
+"update.checking" = "正在檢查更新";
+"update.current" = "已是最新版本";
+"update.unavailable" = "連線失敗";
+"update.available" = "有新版本";
+"update.download" = "正在下載";
+"update.offline" = "連線中斷";
+"update.verify" = "正在驗證簽章";
+"update.install" = "正在安裝";
+"update.restart" = "正在重新啟動";
+"update.complete" = "更新完成";
+"update.invalid" = "驗證失敗";
+"update.restored" = "已還原上一版本";
+"update.failed" = "安裝失敗";
+"update.automatic" = "安裝後自動重新啟動。";
+"update.autoRetry" = "正在自動重試";
+"update.location" = "請檢查程式位置與寫入權限。";
+"update.kept" = "繼續使用目前版本。";
+"update.preserved" = "已保留設定與 HUD 位置。";
+"update.autoCheck" = "自動檢查更新";

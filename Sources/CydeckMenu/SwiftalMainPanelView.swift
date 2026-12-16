@@ -187,6 +187,7 @@ struct SwiftalPanelState: Equatable, Sendable {
     var standalone = false
     var bezelless = false
     var hideSharedElements = false
+    var softwareUpdate: UpdateNotice?
     var gitHubStarState: GitHubStarState = .idle
     var transitions = SwiftalPanelTransitions.settled
     // Swiftal resolves bodies on its own queue, outside the caller's task-local scope.
@@ -229,6 +230,7 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.canGoBack == rhs.canGoBack && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
             && lhs.standalone == rhs.standalone && lhs.bezelless == rhs.bezelless
+            && lhs.softwareUpdate == rhs.softwareUpdate
             && lhs.hideSharedElements == rhs.hideSharedElements && lhs.gitHubStarState == rhs.gitHubStarState
             && lhs.transitions == rhs.transitions && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
             && a.screen.launchAtLogin == b.screen.launchAtLogin && a.warnings == b.warnings
@@ -262,6 +264,7 @@ struct SwiftalPanelActions: Sendable {
     var setICEShield: @Sendable (ICEShieldLevel) -> Void = { _ in }
     var setSound: @Sendable (Bool) -> Void = { _ in }
     var openLoginItemsSettings: @Sendable () -> Void = {}
+    var onUpdate: @Sendable () -> Void = {}
     var onStarGitHub: @Sendable () -> Void = {}
     var onClose: (@Sendable () -> Void)? = nil
     var onQuit: @Sendable () -> Void = {}
@@ -337,7 +340,7 @@ struct SwiftalMainPanelView: SwiftalView {
     }
 
     @MainActor func makeHost(context: SwiftalMetalContext) throws -> SwiftalHostView {
-        let host = try SwiftalHostView(root: self, clearColor: Ink.ground.rgba, context: context)
+        let host = try SwiftalHostView(root: self, clearColor: .clear, context: context)
         host.allowsKeyboardFocus = true
         host.frame.size = state.size
         processes.attach(to: host) { state.data.screen.tree }
@@ -403,13 +406,18 @@ struct SwiftalMainPanelView: SwiftalView {
             header
                 .padding(EdgeInsets(top: inset, bottom: gap))
                 .frame(width: width)
-                .background { band }
                 .zIndex(1)
             body(of: state.showSettingsSheet ? nil : state.stratum)
+                .background(Ink.ground.rgba.opacity(state.cutawayHidden && state.theme.options.gutterEffects ? 0.42 : 0))
+            if let notice = state.softwareUpdate {
+                UpdateCard(notice: notice, width: state.contentWidth, install: actions.onUpdate, language: state.language)
+                    .frame(width: width, height: UpdateCard.rowHeight)
+                    .zIndex(1)
+            }
             footer
+                .background(Ink.ground.rgba.opacity(state.theme.options.gutterEffects ? 0.4 : 0))
                 .padding(EdgeInsets(top: gap, bottom: inset))
                 .frame(width: width)
-                .background { band }
                 .zIndex(1)
         }
         .frame(width: width, height: Float(state.size.height)))
@@ -428,7 +436,8 @@ struct SwiftalMainPanelView: SwiftalView {
     private func body(of stratum: PanelStratum?) -> AnySwiftalView {
         let reveal = SwiftalSharedComponents.clamp01(stratum == nil ? state.transitions.settingsReveal
                                                                        : state.transitions.stratumReveal)
-        let height = Self.bodyHeight(panelHeight: Float(state.size.height))
+        let height = max(1, Self.bodyHeight(panelHeight: Float(state.size.height))
+                         - (state.softwareUpdate == nil ? 0 : UpdateCard.rowHeight))
         let body: AnySwiftalView
         switch stratum {
         case .system?: body = systemStratum
@@ -458,7 +467,7 @@ struct SwiftalMainPanelView: SwiftalView {
         AnySwiftalView(stratumScroll(PanelStratum.system.scrollRegion) {
             if state.data.screen.sample != nil {
                 SwiftalMacAnatomySection(state: state, actions: actions, streams: streams)
-                scanGlance
+                scanGlance.background(Ink.ground.rgba.opacity(state.theme.options.gutterEffects ? 0.43 : 0))
             } else {
                 Text(L10n.text("metric.loading")).foregroundColor(Ink.text.rgba)
             }
@@ -495,23 +504,6 @@ struct SwiftalMainPanelView: SwiftalView {
     /// `CFG` utility sheet.
     private var settingsSheet: AnySwiftalView {
         AnySwiftalView(stratumScroll(PanelStratum.settingsScrollRegion) { settings })
-    }
-
-    /// Opaque backdrop of the header / footer bands: the panel fill and the grid exactly as they lie under the
-    /// band, painted above the scroll content. Swiftal 0.8.0 does not intersect a `Surface3D` layer's clip with
-    /// its enclosing `ScrollView` viewport, so the `anatomy.core` / `process.content` planes can render past the
-    /// scroll edges; the bands cover that overdraw. (During a morph the morph backdrop owns the fill.)
-    private var band: some SwiftalView {
-        Canvas { frame, out in
-            guard !state.hideSharedElements else { return }
-            let panel = Rect2D(x: 0, y: 0, width: Float(state.size.width), height: Float(state.size.height))
-            var local = PrimitiveEmitter(bounds: panel)
-            SwiftalBezelFrame.drawFill(&local, bezel(panel))
-            Self.drawGrid(&local, frame: panel, theme: state.theme, animated: state.animated,
-                          pinnedPhase: state.pinnedPhase, rounded: state.hasRoundedFrame,
-                          alpha: PanelSpatial.gridBrightness, heat: state.gridHeat)
-            out.emitTranslated(local, dx: 0, dy: 0, clip: frame)
-        }
     }
 
     /// Oscilloscope grid, gutter shimmer and registration crosshairs (drawn on the `z = -36` stratum, and flat

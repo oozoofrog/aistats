@@ -584,14 +584,10 @@ enum SwiftalBezelFrame {
         var bracketInset: Float
         var bracketArm: Float
         var bracketWidth: Float
-        /// Swiftal `.glassPanel` diagonal specular highlight intensity (`0` under Increase Contrast / Reduce Transparency).
         var specular: Float = 0
-        /// Swiftal `.glassPanel` tint opacity multiplier (`param1`, `0...1`).
         var fillOpacity: Float = 1
-        /// Swiftal 0.9.0 Liquid Glass backdrop blur radius in points (`param2`, `0` when disabled).
         var blurRadius: Float = 0
-        /// Swiftal 0.9.0 Liquid Glass edge refraction displacement in points (`param3`, `0` when disabled).
-        var refraction: Float = 0
+        var refractiveIndex: Float = 1
     }
 
     static let hudBracket = (inset: Float(7.5), arm: Float(5))
@@ -610,7 +606,7 @@ enum SwiftalBezelFrame {
         return load == .normal ? Ink.cyan.rgba.opacity(agentActive ? 1 : 0.35) : load.ink
     }
 
-    /// Resting compact HUD bezel (`expansion = 0`, Swiftal 0.9.0 Liquid Glass with backdrop blur, refraction & pointer glint).
+    /// Resting compact HUD bezel (`expansion = 0`, Swiftal clear window lens).
     static func hud(rect: Rect2D, presentation p: OverlayPresentation, theme: Theme) -> Style {
         let options = theme.options
         let glass = options.gutterEffects && !options.increaseContrast
@@ -619,13 +615,13 @@ enum SwiftalBezelFrame {
                      rim: rimColor(load: DeckLoad(p.strain), agentActive: p.agentActive, options: options),
                      borderWidth: Float(theme.boundary), bracketInset: hudBracket.inset,
                      bracketArm: hudBracket.arm, bracketWidth: 1,
-                     specular: glass ? 0.88 : 0,
-                     fillOpacity: options.gutterEffects ? 0.90 : 1,
-                     blurRadius: glass ? 8 : 0,
-                     refraction: glass ? 5 : 0)
+                     specular: glass ? 0.96 : 0,
+                     fillOpacity: glass ? 0.60 : 1,
+                     blurRadius: glass ? 1.5 : 0,
+                     refractiveIndex: glass ? 1.55 : 1)
     }
 
-    /// Resting Main Panel bezel (`expansion = 1`, Swiftal 0.9.0 obsidian Liquid Glass surface).
+    /// Resting Main Panel bezel (`expansion = 1`, Swiftal clear window lens).
     static func panel(rect: Rect2D, strain: SystemStrain, theme: Theme, alerts: ComponentFault = .none) -> Style {
         let options = theme.options
         let glass = options.gutterEffects && !options.increaseContrast
@@ -633,10 +629,10 @@ enum SwiftalBezelFrame {
                      rim: rimColor(load: DeckLoad(strain, alerts: alerts), options: options),
                      borderWidth: Float(theme.boundary), bracketInset: panelBracket.inset, bracketArm: panelBracket.arm,
                      bracketWidth: 1,
-                     specular: glass ? 0.34 : 0,
-                     fillOpacity: options.gutterEffects ? 0.96 : 1,
-                     blurRadius: glass ? 6 : 0,
-                     refraction: glass ? 3 : 0)
+                     specular: glass ? 0.84 : 0,
+                     fillOpacity: glass ? 0.56 : 1,
+                     blurRadius: glass ? 2 : 0,
+                     refractiveIndex: glass ? 1.48 : 1)
     }
 
     static func interpolated(_ a: Style, _ b: Style, _ t: Float) -> Style {
@@ -649,21 +645,18 @@ enum SwiftalBezelFrame {
                      borderWidth: l(a.borderWidth, b.borderWidth, t), bracketInset: l(a.bracketInset, b.bracketInset, t),
                      bracketArm: l(a.bracketArm, b.bracketArm, t), bracketWidth: l(a.bracketWidth, b.bracketWidth, t),
                      specular: l(a.specular, b.specular, t), fillOpacity: l(a.fillOpacity, b.fillOpacity, t),
-                     blurRadius: l(a.blurRadius, b.blurRadius, t), refraction: l(a.refraction, b.refraction, t))
+                     blurRadius: l(a.blurRadius, b.blurRadius, t), refractiveIndex: l(a.refractiveIndex, b.refractiveIndex, t))
     }
 
-    /// Swiftal 0.9.0 Liquid Glass fill + backdrop blur + edge refraction + pointer specular highlight.
+    /// One clear window lens below all deck content. The CRT pass transforms the lens and chrome together.
     static func drawFill(_ out: inout PrimitiveEmitter, _ style: Style) {
-        out.emit(RenderPrimitive(frame: style.rect, kind: .glassPanel, fill: style.fill,
-                                 cornerRadius: style.cornerRadius,
-                                 param0: style.specular, param1: style.fillOpacity,
-                                 param2: style.blurRadius, param3: style.refraction))
-    }
-
-    /// Flat veil drawn above fading panel chrome during a flight (no duplicate specular highlight).
-    static func drawVeil(_ out: inout PrimitiveEmitter, _ style: Style, opacity: Float) {
-        out.emit(RenderPrimitive(frame: style.rect, kind: .roundedRect, fill: style.fill.opacity(opacity),
-                                 cornerRadius: style.cornerRadius))
+        guard style.fillOpacity < 1 else {
+            out.roundedRect(style.rect, fill: style.fill, cornerRadius: style.cornerRadius)
+            return
+        }
+        let lens = WindowGlass(.clear, refractiveIndex: style.refractiveIndex, blurRadius: style.blurRadius,
+                               tint: style.fill.opacity(style.fillOpacity), specular: style.specular)
+        out.windowGlass(lens, in: style.rect, cornerRadius: style.cornerRadius)
     }
 
     /// Rim and the four interior corner L-brackets.

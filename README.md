@@ -2,12 +2,12 @@
 
 Cydeck is a native Swift macOS menu bar hardware monitor with a local MCP server that keeps every response inside an AI coding agent's token budget.
 
-Free · MIT License · `macOS 14+` · Apple Silicon & Intel Universal · 100% local: zero network calls, zero telemetry, zero cloud accounts · English and Korean app UI (306 keys) · English CLI and MCP server
+Free · MIT License · `macOS 14+` · Apple Silicon & Intel Universal · Local monitoring · No analytics or account required · 11 app languages · English CLI and MCP server
 
 [For humans](#for-humans) | [For coding agents](#for-coding-agents) | [Performance](#performance) | [Build from source](#build-from-source)
 
 <p align="center">
-  <img src="docs/assets/cydeck-demo.gif" alt="Cydeck v1.7.0 demo at 2x Retina: CRT ignition and launch glitch, Mac mini Internal telemetry, Ripperdoc Implants Bay with I/O Matrix, MacBook Pro and Mac Studio cutaways, 3-tier Cyberpsychosis VFX with forked plasma arcs, perimeter embers, and EMP shockwave, GPU-scrolled Process module, and CRT beam collapse" width="380">
+  <img src="docs/assets/cydeck-demo.gif" alt="Cydeck demo at 2x Retina: CRT ignition and launch glitch, Mac mini Internal telemetry, Ripperdoc Implants Bay with I/O Matrix, MacBook Pro and Mac Studio cutaways, 3-tier Cyberpsychosis VFX with forked plasma arcs, perimeter embers, and EMP shockwave, GPU-scrolled Process module, and CRT beam collapse" width="380">
   <br>
   <sub>Rendered with Swiftal 0.6.1 Metal (2× Retina <code>760×1520</code>, 30 fps): CRT ignition → <code>INTERNAL</code> ↔ <code>IMPLANTS (6)</code> → multi-Mac cutaways → 3-tier Cyberpsychosis overload cascade → GPU-scrolled Process &amp; Orphan module → CRT collapse. <a href="docs/assets/cydeck-demo.mp4">Watch the 2× Retina MP4 with Lo-Fi Synth SFX</a></sub>
 </p>
@@ -23,15 +23,23 @@ brew install --cask oozoofrog/tap/cydeck && open -a Cydeck
 
 | Get it | Link |
 |---|---|
-| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.7.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.7.0/Cydeck-1.7.0-universal.dmg) |
+| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.8.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.8.0/Cydeck-1.8.0-universal.dmg) |
 | Landing page | [oozoofrog.dev/cydeck](https://oozoofrog.dev/cydeck/) |
 | Swiftal, the open-source background-layout Metal UI DSL that draws the HUD and charts | [github.com/oozoofrog/Swiftal](https://github.com/oozoofrog/Swiftal) |
 
 Requires macOS 14 or later. Only the current user's processes are readable (others need root).
 
-The app UI follows the macOS system language: English or Korean, 306 localized keys across the Swiftal Metal UI and AppKit menus. The `cydeck` CLI and MCP server are English only.
+The app follows the macOS language setting. It supports English, Korean, Japanese, Simplified and Traditional Chinese, German, French, Spanish, Polish, Brazilian Portuguese and Italian. The `cydeck` CLI and MCP server are English only.
 
 To connect a coding agent, press **Connect** (**연결**) next to the agent in the menu bar panel. Terminal commands are in [For coding agents](#for-coding-agents).
+
+### Updating Cydeck
+
+Starting with v1.8.0, click **Update** in the menu bar alert or above the panel footer. Both show the same download. You can dismiss the alert and follow progress in the panel. Cydeck checks the SHA-256 digest, Developer ID signatures and macOS assessment, then swaps the app and its bundled CLI. The running copy stays alive until the new app confirms startup. If startup fails, Cydeck attempts to restore the previous bundle.
+
+Install Cydeck in a writable Applications folder. An app running from the mounted DMG or a read-only location cannot replace itself. For older releases, upgrade once with Homebrew or install the signed DMG.
+
+Cydeck checks GitHub Releases after launch and every six hours. Hardware readings, process names and agent activity stay on the Mac. To disable automatic requests, right-click the menu bar item and uncheck **Automatically Check for Updates**. **Check for Updates…** is available in the same menu.
 
 ### Surfaces and controls
 
@@ -66,8 +74,8 @@ To connect a coding agent, press **Connect** (**연결**) next to the agent in t
   <sub>Overlay HUD states: X-Ray Card variants, Overdrive, Move Mode, High Contrast, Minimal Strip.</sub>
 </p>
 
-- The Minimal HUD, the Liquid Glass X-Ray Overlay HUD, and the Bezelless Main Panel share one [Swiftal](https://github.com/oozoofrog/Swiftal) 0.10.0 pure-Metal component tree (`SwiftalMetalContext.shared()`).
-- Panel tabs and the HUD telemetry badge use Swiftal’s dark macOS glass profile. Reduce Transparency and Increase Contrast disable backdrop sampling.
+- The Minimal HUD, the Liquid Glass X-Ray Overlay HUD, and the Bezelless Main Panel share one [Swiftal](https://github.com/oozoofrog/Swiftal) 0.12.0 pure-Metal component tree (`SwiftalMetalContext.shared()`).
+- One transparent Swiftal `WindowGlass(.clear)` lens follows the bezel through CRT and HUD transitions. The desktop shows through the tint. Refraction samples only Cydeck’s own scene, without screen capture. Reduce Transparency and Increase Contrast restore an opaque background.
 - On hover, the Mac schematic, spinning GPU fan, strain gauge, and metric cells move directly into their Main Panel slots with zero double-draw.
 
 #### Main Panel: Internal and Implants Bay

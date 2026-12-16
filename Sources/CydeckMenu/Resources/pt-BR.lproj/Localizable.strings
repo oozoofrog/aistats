@@ -332,3 +332,27 @@
 "action.pin" = "Fixar painel";
 "action.unpin" = "Soltar painel";
 "action.pinHelp" = "Mantém o painel principal aberto em vez de voltar ao HUD";
+
+/* Software updates */
+"update.action" = "Atualizar";
+"update.retry" = "Repetir";
+"update.check" = "Buscar atualizações…";
+"update.checking" = "Buscando atualizações";
+"update.current" = "Versão atualizada";
+"update.unavailable" = "Falha na conexão";
+"update.available" = "Nova versão";
+"update.download" = "Baixando";
+"update.offline" = "Sem conexão";
+"update.verify" = "Verificando";
+"update.install" = "Instalando";
+"update.restart" = "Reiniciando";
+"update.complete" = "Atualização concluída";
+"update.invalid" = "Falha na verificação";
+"update.restored" = "Versão restaurada";
+"update.failed" = "Falha na instalação";
+"update.automatic" = "Reinício automático ao instalar.";
+"update.autoRetry" = "Nova tentativa automática";
+"update.location" = "Confira a pasta e as permissões.";
+"update.kept" = "O app atual continua em uso.";
+"update.preserved" = "Ajustes e posição do HUD mantidos.";
+"update.autoCheck" = "Buscar atualizações automaticamente";

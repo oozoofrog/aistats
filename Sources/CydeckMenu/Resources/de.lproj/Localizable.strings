@@ -332,3 +332,27 @@
 "action.pin" = "Panel fixieren";
 "action.unpin" = "Panel lösen";
 "action.pinHelp" = "Hauptpanel offen halten, statt zum HUD zurückzukehren";
+
+/* Software updates */
+"update.action" = "Aktualisieren";
+"update.retry" = "Wiederholen";
+"update.check" = "Nach Updates suchen…";
+"update.checking" = "Suche nach Updates";
+"update.current" = "Auf dem neuesten Stand";
+"update.unavailable" = "Verbindung fehlgeschlagen";
+"update.available" = "Neue Version";
+"update.download" = "Wird geladen";
+"update.offline" = "Verbindung weg";
+"update.verify" = "Signaturprüfung";
+"update.install" = "Installation läuft";
+"update.restart" = "Neustart läuft";
+"update.complete" = "Aktualisiert";
+"update.invalid" = "Prüfung fehlgeschlagen";
+"update.restored" = "Version wiederhergestellt";
+"update.failed" = "Installationsfehler";
+"update.automatic" = "Automatischer Neustart danach.";
+"update.autoRetry" = "Neuer Versuch läuft";
+"update.location" = "Ort und Schreibrechte prüfen.";
+"update.kept" = "Bisherige App bleibt aktiv.";
+"update.preserved" = "Einstellungen und HUD-Position beibehalten.";
+"update.autoCheck" = "Automatisch nach Updates suchen";

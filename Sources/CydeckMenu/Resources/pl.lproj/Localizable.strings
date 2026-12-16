@@ -332,3 +332,27 @@
 "action.pin" = "Przypnij panel";
 "action.unpin" = "Odepnij panel";
 "action.pinHelp" = "Utrzymuj panel główny otwarty zamiast wracać do HUD";
+
+/* Software updates */
+"update.action" = "Aktualizuj";
+"update.retry" = "Ponów";
+"update.check" = "Sprawdź uaktualnienia…";
+"update.checking" = "Sprawdzanie uaktualnień";
+"update.current" = "Wersja aktualna";
+"update.unavailable" = "Błąd połączenia";
+"update.available" = "Nowa wersja";
+"update.download" = "Pobieranie";
+"update.offline" = "Brak połączenia";
+"update.verify" = "Kontrola podpisu";
+"update.install" = "Instalowanie";
+"update.restart" = "Ponowny rozruch";
+"update.complete" = "Zaktualizowano";
+"update.invalid" = "Błąd weryfikacji";
+"update.restored" = "Przywrócono starą wersję";
+"update.failed" = "Błąd instalacji";
+"update.automatic" = "Automatyczny restart aplikacji.";
+"update.autoRetry" = "Ponawianie próby";
+"update.location" = "Sprawdź folder i uprawnienia.";
+"update.kept" = "Obecna wersja nadal działa.";
+"update.preserved" = "Zachowano ustawienia i pozycję HUD.";
+"update.autoCheck" = "Sprawdzaj aktualizacje automatycznie";

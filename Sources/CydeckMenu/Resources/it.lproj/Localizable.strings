@@ -332,3 +332,27 @@
 "action.pin" = "Fissa pannello";
 "action.unpin" = "Rilascia";
 "action.pinHelp" = "Tieni aperto il pannello principale invece di tornare all’HUD";
+
+/* Software updates */
+"update.action" = "Aggiorna";
+"update.retry" = "Riprova";
+"update.check" = "Cerca aggiornamenti…";
+"update.checking" = "Ricerca aggiornamenti";
+"update.current" = "Versione aggiornata";
+"update.unavailable" = "Connessione non riuscita";
+"update.available" = "Nuova versione";
+"update.download" = "Scaricamento";
+"update.offline" = "Disconnesso";
+"update.verify" = "Verifica firma";
+"update.install" = "Installazione";
+"update.restart" = "Riavvio";
+"update.complete" = "Aggiornamento completato";
+"update.invalid" = "Verifica non riuscita";
+"update.restored" = "Versione ripristinata";
+"update.failed" = "Installazione non riuscita";
+"update.automatic" = "Riavvio automatico al termine.";
+"update.autoRetry" = "Nuovo tentativo automatico";
+"update.location" = "Controlla cartella e permessi.";
+"update.kept" = "Resta attiva la versione attuale.";
+"update.preserved" = "Impostazioni e posizione HUD mantenute.";
+"update.autoCheck" = "Cerca aggiornamenti automaticamente";

@@ -332,3 +332,27 @@
 "action.pin" = "Pin panel";
 "action.unpin" = "Unpin panel";
 "action.pinHelp" = "Keep the Main Panel open instead of returning to the HUD";
+
+/* Software updates */
+"update.action" = "Update";
+"update.retry" = "Retry";
+"update.check" = "Check for Updates…";
+"update.checking" = "Checking for updates";
+"update.current" = "Up to date";
+"update.unavailable" = "Connection failed";
+"update.available" = "Update available";
+"update.download" = "Downloading";
+"update.offline" = "Offline";
+"update.verify" = "Verifying signature";
+"update.install" = "Installing";
+"update.restart" = "Restarting";
+"update.complete" = "Updated";
+"update.invalid" = "Verification failed";
+"update.restored" = "Restored previous version";
+"update.failed" = "Install failed";
+"update.automatic" = "Restarts automatically.";
+"update.autoRetry" = "Retrying automatically";
+"update.location" = "Check app write access.";
+"update.kept" = "Current app unchanged.";
+"update.preserved" = "Settings and HUD position kept.";
+"update.autoCheck" = "Automatically Check for Updates";
