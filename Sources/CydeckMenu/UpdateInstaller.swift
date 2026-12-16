@@ -36,15 +36,25 @@ enum UpdateInstaller {
     static func stage(_ release: UpdateRelease, disk: URL, in folder: URL) throws -> URL {
         try release.verifyDigest(disk)
         try verifySignature(disk, identifier: "Cydeck-\(release.version)-universal")
+        try Task.checkCancellation()
         let mount = folder.appendingPathComponent("volume")
         try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: false)
         try run("/usr/bin/hdiutil", ["attach", disk.path, "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount.path])
         defer { try? run("/usr/bin/hdiutil", ["detach", mount.path]) }
+        try Task.checkCancellation()
         let source = mount.appendingPathComponent("Cydeck.app")
         let candidate = folder.appendingPathComponent("Cydeck.app")
         guard try source.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true
         else { throw UpdateFailure.invalid }
         try FileManager.default.copyItem(at: source, to: candidate)
+        try Task.checkCancellation()
+        try verifyCandidate(candidate, for: release)
+        return candidate
+    }
+
+    private static func verifyCandidate(_ candidate: URL, for release: UpdateRelease) throws {
+        guard try candidate.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true
+        else { throw UpdateFailure.invalid }
         try verifySignature(candidate, identifier: bundleID)
         let cli = candidate.appendingPathComponent("Contents/MacOS/cydeck")
         try verifySignature(cli, identifier: bundleID + ".cli")
@@ -55,7 +65,14 @@ enum UpdateInstaller {
               plist["CFBundleShortVersionString"] as? String == release.version,
               (try? run("/usr/sbin/spctl", ["--assess", "--type", "execute", candidate.path])) != nil
         else { throw UpdateFailure.invalid }
-        return candidate
+    }
+
+    private static func verifyUpgrade(_ release: UpdateRelease, installed: URL) throws {
+        try verifySignature(installed, identifier: bundleID)
+        guard let info = NSDictionary(contentsOf: installed.appendingPathComponent("Contents/Info.plist")),
+              let current = info["CFBundleShortVersionString"] as? String,
+              let old = UpdateRelease.components(current), let next = UpdateRelease.components(release.version),
+              old.lexicographicallyPrecedes(next) else { throw UpdateFailure.install }
     }
 
     /// Atomic exchange leaves the last good bundle at candidate, even across a failed relaunch.
@@ -66,19 +83,31 @@ enum UpdateInstaller {
         throw UpdateFailure.restored
     }
 
-    static func install(_ release: UpdateRelease, installed: URL,
-                        report: @escaping @Sendable (UpdatePhase) async -> Void,
-                        launch: @escaping @Sendable () async -> Bool) async throws {
+    struct Prepared: Sendable {
+        let release: UpdateRelease
+        let folder: URL
+        var candidate: URL { folder.appendingPathComponent("Cydeck.app") }
+
+        func discard() async {
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    typealias Progress = @Sendable (UpdatePhase) async -> Void
+
+    /// Leave only the verified bundle on the installation volume. No installed files change here.
+    static func prepare(_ release: UpdateRelease, installed: URL, report: @escaping Progress) async throws -> Prepared {
         let fm = FileManager.default
         let folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: installed, create: true)
-        var preserveBackup = false
-        defer { if !preserveBackup { try? fm.removeItem(at: folder) } }
+        var prepared = false
+        defer { if !prepared { try? fm.removeItem(at: folder) } }
         let disk = folder.appendingPathComponent(release.fileName)
         for attempt in 0...3 {
+            try Task.checkCancellation()
             await report(.downloading(0))
             do {
                 try await release.download(to: disk) { value in
-                    Task { await report(.downloading(value)) }
+                    await report(.downloading(value))
                 }
                 break
             } catch let error as URLError where attempt < 3 && error.code != .cancelled {
@@ -86,18 +115,26 @@ enum UpdateInstaller {
                 try await Task.sleep(for: .seconds(3 << attempt))
             }
         }
-        await report(.verifying)
-        let candidate = try stage(release, disk: disk, in: folder)
-        try verifySignature(installed, identifier: bundleID)
-        // A concurrent external upgrade must not be overwritten by a stale offer.
-        guard let info = NSDictionary(contentsOf: installed.appendingPathComponent("Contents/Info.plist")),
-              let current = info["CFBundleShortVersionString"] as? String,
-              let old = UpdateRelease.components(current), let next = UpdateRelease.components(release.version),
-              old.lexicographicallyPrecedes(next) else { throw UpdateFailure.install }
         try Task.checkCancellation()
-        await report(.installing)
+        await report(.verifying)
+        try Task.checkCancellation()
+        _ = try stage(release, disk: disk, in: folder)
+        try fm.removeItem(at: disk)
+        try verifyUpgrade(release, installed: installed)
+        try Task.checkCancellation()
+        prepared = true
+        return Prepared(release: release, folder: folder)
+    }
+
+    /// Consent may arrive hours later. Revalidate both sides immediately before the exchange.
+    static func commit(_ prepared: Prepared, installed: URL, launch: @escaping @Sendable () async -> Bool) async throws {
+        var preserveBackup = false
+        defer { if !preserveBackup { try? FileManager.default.removeItem(at: prepared.folder) } }
+        try verifyCandidate(prepared.candidate, for: prepared.release)
+        try verifyUpgrade(prepared.release, installed: installed)
+        try Task.checkCancellation()
         do {
-            try await replace(installed: installed, candidate: candidate, launch: launch)
+            try await replace(installed: installed, candidate: prepared.candidate, launch: launch)
         } catch UpdateFailure.recovery {
             preserveBackup = true
             throw UpdateFailure.recovery

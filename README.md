@@ -23,7 +23,7 @@ brew install --cask oozoofrog/tap/cydeck && open -a Cydeck
 
 | Get it | Link |
 |---|---|
-| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.8.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.8.0/Cydeck-1.8.0-universal.dmg) |
+| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.9.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.9.0/Cydeck-1.9.0-universal.dmg) |
 | Landing page | [oozoofrog.dev/cydeck](https://oozoofrog.dev/cydeck/) |
 | Swiftal, the open-source background-layout Metal UI DSL that draws the HUD and charts | [github.com/oozoofrog/Swiftal](https://github.com/oozoofrog/Swiftal) |
 
@@ -35,11 +35,13 @@ To connect a coding agent, press **Connect** (**연결**) next to the agent in t
 
 ### Updating Cydeck
 
-Starting with v1.8.0, click **Update** in the menu bar alert or above the panel footer. Both show the same download. You can dismiss the alert and follow progress in the panel. Cydeck checks the SHA-256 digest, Developer ID signatures and macOS assessment, then swaps the app and its bundled CLI. The running copy stays alive until the new app confirms startup. If startup fails, Cydeck attempts to restore the previous bundle.
+Cydeck downloads new releases in the background and checks the SHA-256 digest, Developer ID signatures and macOS assessment. Follow progress in the menu bar alert or the panel header. Closing the alert leaves the download running. When verification finishes, select **Install & Relaunch** in either place to replace the app and its bundled CLI. On v1.8.0, select **Update** to start the download and installation.
+
+Cydeck rechecks the signed app and the installed version before replacing any files. The running copy stays alive until the new app confirms startup. If startup fails, Cydeck attempts to restore the previous bundle.
 
 Install Cydeck in a writable Applications folder. An app running from the mounted DMG or a read-only location cannot replace itself. For older releases, upgrade once with Homebrew or install the signed DMG.
 
-Cydeck checks GitHub Releases after launch and every six hours. Hardware readings, process names and agent activity stay on the Mac. To disable automatic requests, right-click the menu bar item and uncheck **Automatically Check for Updates**. **Check for Updates…** is available in the same menu.
+Cydeck checks GitHub Releases after launch and every six hours. Hardware readings, process names and agent activity stay on the Mac. To disable automatic requests, right-click the menu bar item and uncheck **Automatically Check for and Download Updates**. **Check for Updates…** in the same menu prepares the latest release on demand.
 
 ### Surfaces and controls
 

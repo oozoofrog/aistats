@@ -334,7 +334,9 @@
 "action.pinHelp" = "자동으로 HUD로 줄어들지 않고 메인 패널을 고정합니다";
 
 /* Software updates */
-"update.action" = "업데이트";
+"update.installAction" = "설치·재실행";
+"update.ready" = "설치 준비 완료";
+"update.source" = "Cydeck 공식 GitHub 릴리스";
 "update.retry" = "다시 시도";
 "update.check" = "업데이트 확인…";
 "update.checking" = "업데이트 확인 중";
@@ -355,4 +357,4 @@
 "update.location" = "앱 위치와 쓰기 권한을 확인하세요.";
 "update.kept" = "기존 앱을 계속 사용합니다.";
 "update.preserved" = "설정과 HUD 위치를 유지했습니다.";
-"update.autoCheck" = "자동으로 업데이트 확인";
+"update.autoCheck" = "업데이트 자동 확인 및 다운로드";

@@ -334,7 +334,9 @@
 "action.pinHelp" = "Garder le panneau principal ouvert au lieu de revenir au HUD";
 
 /* Software updates */
-"update.action" = "Mettre à jour";
+"update.installAction" = "Installer et relancer";
+"update.ready" = "Prêt à installer";
+"update.source" = "Version officielle de Cydeck sur GitHub";
 "update.retry" = "Réessayer";
 "update.check" = "Rechercher des mises à jour…";
 "update.checking" = "Recherche en cours";
@@ -355,4 +357,4 @@
 "update.location" = "Vérifier le dossier et les droits.";
 "update.kept" = "Version actuelle conservée.";
 "update.preserved" = "Réglages et position du HUD conservés.";
-"update.autoCheck" = "Rechercher automatiquement les mises à jour";
+"update.autoCheck" = "Rechercher et télécharger les mises à jour automatiquement";

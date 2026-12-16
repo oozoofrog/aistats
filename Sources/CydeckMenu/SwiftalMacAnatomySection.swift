@@ -365,8 +365,24 @@ struct SwiftalMacAnatomySection: SwiftalView {
     /// cards expanding from the rails, and the aperture frame with its reticle.
     private func drawFocal(_ out: inout PrimitiveEmitter, geo: AnatomyStageGeometry, phases: AnatomyChoreography) {
         let t = phases.t
-        guard t > 0 else { return }
         let k = phases.coreScale
+        // The aperture stays interactive. In the internal view use the space over
+        // the fan so the die labels, faults and ports stay legible underneath.
+        if let phase = state.softwareUpdate?.phase,
+           let echo = UpdateEcho(phase, reduceMotion: options.reduceMotion) {
+            let board = geo.project(geo.board, k: k)
+            let port = geo.project(geo.led(.dock), k: k).y - geo.ledRadius - 3
+            let top = SwiftalSharedComponents.lerp(1, board.y + 2, phases.recess)
+            let side = min(board.width - 4, port - top, board.y + board.height * 0.44)
+            let frame = Rect2D(x: geo.pivot.x - side / 2, y: top, width: side, height: side)
+            if t > 0, state.readings.faults.isEmpty {
+                let shade = Rect2D(x: board.x + 1, y: board.y + 1, width: board.width - 2,
+                                   height: max(0, port - board.y - 1))
+                out.roundedRect(shade, fill: Ink.ground.rgba.opacity(0.91 * phases.recess), cornerRadius: 11)
+            }
+            if side > 0 { echo.draw(&out, in: frame, animated: state.animated) }
+        }
+        guard t > 0 else { return }
         let report = data.screen.externalDevices
         if phases.rails > 0.01, t < 1 {
             let rail = Ink.muted.rgba.opacity(0.55 * phases.rails)

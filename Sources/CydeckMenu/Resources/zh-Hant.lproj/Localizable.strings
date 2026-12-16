@@ -334,7 +334,9 @@
 "action.pinHelp" = "保持主面板開啟，不自動縮回 HUD";
 
 /* Software updates */
-"update.action" = "更新";
+"update.installAction" = "安裝並重新開啟";
+"update.ready" = "已準備好安裝";
+"update.source" = "GitHub 上的 Cydeck 官方版本";
 "update.retry" = "重試";
 "update.check" = "檢查更新…";
 "update.checking" = "正在檢查更新";
@@ -355,4 +357,4 @@
 "update.location" = "請檢查程式位置與寫入權限。";
 "update.kept" = "繼續使用目前版本。";
 "update.preserved" = "已保留設定與 HUD 位置。";
-"update.autoCheck" = "自動檢查更新";
+"update.autoCheck" = "自動檢查並下載更新";

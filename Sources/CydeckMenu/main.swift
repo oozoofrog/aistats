@@ -84,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        updates.replacing ? .terminateCancel : .terminateNow
+        updates.shouldTerminate(sender)
     }
 
     func applicationWillTerminate(_ notification: Notification) { lineage.shutdown() }

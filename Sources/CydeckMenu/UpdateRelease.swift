@@ -55,16 +55,22 @@ struct UpdateRelease: Equatable, Sendable {
         return try decode(data, current: current)
     }
 
-    func download(to destination: URL, progress: @escaping @Sendable (Int) -> Void) async throws {
-        try await withCheckedThrowingContinuation { continuation in
-            let delegate = Transfer(size: bytes, destination: destination, report: progress, finish: continuation)
-            let config = URLSessionConfiguration.ephemeral
-            config.timeoutIntervalForResource = 300
-            let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-            session.downloadTask(with: url).resume()
-            session.finishTasksAndInvalidate()
+    func download(to destination: URL, progress: @Sendable (Int) async -> Void) async throws {
+        try Task.checkCancellation()
+        // Drain progress in order before verification. A late callback must never revive a previous attempt.
+        let (events, sink) = AsyncThrowingStream<Int, Error>.makeStream()
+        let delegate = Transfer(size: bytes, destination: destination, events: sink)
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = 300
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        session.downloadTask(with: url).resume()
+        for try await value in events {
+            try Task.checkCancellation()
+            await progress(value)
         }
-        progress(100)
+        try Task.checkCancellation()
+        await progress(100)
     }
 
     func verifyDigest(_ file: URL) throws {
@@ -78,17 +84,14 @@ struct UpdateRelease: Equatable, Sendable {
     private final class Transfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
         let size: Int64
         let destination: URL
-        let report: @Sendable (Int) -> Void
-        let finish: CheckedContinuation<Void, Error>
+        let events: AsyncThrowingStream<Int, Error>.Continuation
         private var result: Result<Void, Error> = .failure(URLError(.badServerResponse))
         private var last = 0
 
-        init(size: Int64, destination: URL, report: @escaping @Sendable (Int) -> Void,
-             finish: CheckedContinuation<Void, Error>) {
+        init(size: Int64, destination: URL, events: AsyncThrowingStream<Int, Error>.Continuation) {
             self.size = size
             self.destination = destination
-            self.report = report
-            self.finish = finish
+            self.events = events
         }
 
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
@@ -97,7 +100,7 @@ struct UpdateRelease: Equatable, Sendable {
             let value = Int(total * 100 / size)
             guard value > last && value < 100 else { return }
             last = value
-            report(value)
+            events.yield(value)
         }
 
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
@@ -107,8 +110,9 @@ struct UpdateRelease: Equatable, Sendable {
         }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-            if let error { finish.resume(throwing: error) }
-            else { finish.resume(with: result) }
+            if let error { events.finish(throwing: error) }
+            else if case let .failure(failure) = result { events.finish(throwing: failure) }
+            else { events.finish() }
         }
     }
 }

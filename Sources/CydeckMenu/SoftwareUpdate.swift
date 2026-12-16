@@ -2,7 +2,7 @@ import AppKit
 import CydeckCore
 
 enum UpdatePhase: Equatable, Sendable {
-    case checking, current, unavailable, available, downloading(Int), offline, verifying, installing, restarting, complete
+    case checking, current, unavailable, available, downloading(Int), offline, verifying, ready, installing, restarting, complete
     case failed(UpdateFailure)
 
     var title: String {
@@ -15,6 +15,7 @@ enum UpdatePhase: Equatable, Sendable {
         case .downloading: key = "download"
         case .offline: key = "offline"
         case .verifying: key = "verify"
+        case .ready: key = "ready"
         case .installing: key = "install"
         case .restarting: key = "restart"
         case .complete: key = "complete"
@@ -27,7 +28,7 @@ enum UpdatePhase: Equatable, Sendable {
 
     var action: String? {
         switch self {
-        case .available: L10n.text("update.action")
+        case .ready: L10n.text("update.installAction")
         case .failed(.recovery): nil
         case .unavailable, .failed: L10n.text("update.retry")
         default: nil
@@ -36,7 +37,7 @@ enum UpdatePhase: Equatable, Sendable {
 
     var busy: Bool {
         switch self {
-        case .downloading, .verifying, .installing, .restarting, .offline: true
+        case .available, .downloading, .verifying, .installing, .restarting, .offline: true
         default: false
         }
     }
@@ -45,10 +46,12 @@ enum UpdatePhase: Equatable, Sendable {
 struct UpdateNotice: Equatable, Sendable {
     var phase: UpdatePhase
     var release: UpdateRelease?
+    /// Binds a queued UI action to the preparation the user actually saw.
+    var attemptID: UUID? = nil
 
     var detail: String {
         switch phase {
-        case .available: return L10n.text("update.automatic")
+        case .ready: return L10n.text("update.automatic")
         case .downloading(let n):
             let total = Double(release?.bytes ?? 0) / 1_000_000
             return String(format: "%.1f / %.1f MB · %d%%", total * Double(n) / 100, total, n)
@@ -72,18 +75,45 @@ struct UpdateNotice: Equatable, Sendable {
 
 @MainActor
 final class SoftwareUpdate {
+    struct Operations {
+        var latest: @MainActor () async throws -> UpdateRelease? = {
+            try await UpdateRelease.latest(current: CydeckVersion.current)
+        }
+        var prepare: @MainActor (UpdateRelease, @escaping UpdateInstaller.Progress) async throws -> UpdateInstaller.Prepared = {
+            try await UpdateInstaller.prepare($0, installed: Bundle.main.bundleURL, report: $1)
+        }
+        var commit: @MainActor (UpdateInstaller.Prepared, @escaping @Sendable () async -> Bool) async throws -> Void = {
+            try await UpdateInstaller.commit($0, installed: Bundle.main.bundleURL, launch: $1)
+        }
+        var terminate: @MainActor () -> Void = { NSApp.terminate(nil) }
+    }
+
+    private let operations: Operations
+    private let defaults: UserDefaults
     private var offer: UpdateRelease?
-    private var checking = false
-    private var installing = false
+    private var prepared: UpdateInstaller.Prepared?
+    private var attemptID: UUID?
+    private var preparation: Task<Void, Never>?
+    private var automaticPreparation = false
+    private var stopping = false
     private var polling: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
-    private var notice: UpdateNotice?
+    private(set) var notice: UpdateNotice?
     private let alert = UpdateAlert()
     private weak var panel: PanelHost?
     private var anchor: () -> CGRect? = { nil }
+
+    init(operations: Operations = Operations(), defaults: UserDefaults = .standard) {
+        self.operations = operations
+        self.defaults = defaults
+    }
+
     var automaticChecks: Bool {
-        get { !UserDefaults.standard.bool(forKey: "update.disableChecks") }
-        set { UserDefaults.standard.set(!newValue, forKey: "update.disableChecks") }
+        get { !defaults.bool(forKey: "update.disableChecks") }
+        set {
+            defaults.set(!newValue, forKey: "update.disableChecks")
+            if !newValue && automaticPreparation { preparation?.cancel() }
+        }
     }
 
     private static let lastShown = "update.lastNotified"
@@ -95,8 +125,8 @@ final class SoftwareUpdate {
         guard Bundle.main.bundleIdentifier == UpdateInstaller.bundleID else { return }
         self.panel = panel
         self.anchor = anchor
-        panel.onUpdate = { [weak self] in self?.act() }
-        alert.install = { [weak self] in self?.act() }
+        panel.onUpdate = { [weak self] notice in self?.act(notice) }
+        alert.install = { [weak self] notice in self?.act(notice) }
         let args = CommandLine.arguments
         if let index = args.firstIndex(of: Self.launchFlag), index + 1 < args.count,
            let token = UUID(uuidString: args[index + 1]) {
@@ -115,78 +145,161 @@ final class SoftwareUpdate {
     }
 
     func check(manual: Bool = false) async {
-        guard (manual || automaticChecks), !installing, !checking else { return }
-        checking = true
-        defer { checking = false }
-        if manual { offer = nil; show(.checking, notify: true) }
+        // A manual request immediately after opting out must not join the cancelled transfer.
+        if let preparation, preparation.isCancelled { await preparation.value }
+        await beginCheck(manual: manual)?.value
+    }
+
+    private func beginCheck(manual: Bool) -> Task<Void, Never>? {
+        guard !stopping, !replacing, manual || automaticChecks,
+              notice?.phase != .failed(.recovery) else { return nil }
+        if let preparation {
+            if manual, let phase = notice?.phase { show(phase, notify: true) }
+            return preparation
+        }
+        automaticPreparation = !manual
+        let task = Task {
+            defer { preparation = nil }
+            await prepareLatest(manual: manual)
+        }
+        preparation = task
+        return task
+    }
+
+    private func prepareLatest(manual: Bool) async {
+        guard !Task.isCancelled else { return }
+        if manual && prepared == nil {
+            offer = nil
+            attemptID = UUID()
+            show(.checking, notify: true)
+        }
         do {
-            offer = try await UpdateRelease.latest(current: CydeckVersion.current)
-            guard let offer else {
-                show(manual ? .current : nil)
+            let latest = try await operations.latest()
+            try Task.checkCancellation()
+            if let prepared, prepared.release == latest {
+                if manual { show(.ready, notify: true) }
                 return
             }
-            let first = UserDefaults.standard.string(forKey: Self.lastShown) != offer.version
+
+            let obsolete = prepared
+            prepared = nil
+            offer = latest
+            attemptID = UUID()
+            guard let latest else {
+                show(manual ? .current : nil)
+                await obsolete?.discard()
+                return
+            }
+            let first = defaults.string(forKey: Self.lastShown) != latest.version
             show(.available, notify: manual || (first && panel?.isExposed != true))
-            UserDefaults.standard.set(offer.version, forKey: Self.lastShown)
+            defaults.set(latest.version, forKey: Self.lastShown)
+            await obsolete?.discard()
+            try Task.checkCancellation()
+            let id = attemptID
+            let candidate = try await operations.prepare(latest) { [weak self] phase in
+                await self?.progress(phase, attempt: id)
+            }
+            guard !Task.isCancelled else {
+                await candidate.discard()
+                throw CancellationError()
+            }
+            prepared = candidate
+            show(.ready)
         } catch {
-            if manual { show(.unavailable) }
+            if Task.isCancelled {
+                if notice?.phase == .checking || (notice?.phase.busy == true && !replacing) { show(nil) }
+            } else if prepared != nil {
+                // A failed metadata refresh does not invalidate a previous verified download.
+                if manual { show(.ready, notify: true) }
+            } else if let failure = error as? UpdateFailure {
+                show(.failed(failure))
+            } else if manual || notice?.phase.busy == true {
+                show(error is URLError ? .unavailable : .failed(.install))
+            }
         }
     }
 
     private func show(_ phase: UpdatePhase?, notify: Bool = false) {
         expiry?.cancel()
-        notice = phase.map { UpdateNotice(phase: $0, release: offer) }
+        notice = phase.map { UpdateNotice(phase: $0, release: offer, attemptID: attemptID) }
         panel?.softwareUpdate = notice
         guard let notice else { alert.close(); return }
-        if notify || alert.isVisible {
+        if panel != nil && (notify || alert.isVisible) {
             alert.show(notice, under: anchor(), avoiding: panel?.isExposed == true ? panel?.window?.frame : nil)
         }
         if !notice.phase.busy && notice.phase != .checking {
             expiry = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(12)) } catch { return }
-                self?.alert.close()
-                if notice.phase.action == nil || notice.phase == .unavailable { self?.show(nil) }
+                guard let self, self.notice == notice else { return }
+                self.alert.close()
+                switch notice.phase {
+                case .current, .complete, .unavailable: self.show(nil)
+                default: break
+                }
             }
         }
     }
 
     func hideAlert() { alert.close() }
 
-    private func act() {
-        guard !installing, !checking, let phase = notice?.phase, phase.action != nil else { return }
-        guard let offer else {
-            Task { await check(manual: true) }
-            return
-        }
-        installing = true
-        show(.downloading(0))
-        Task {
+    /// The panel and alert must both present the current offer. Retries only prepare another candidate.
+    @discardableResult
+    func act(_ presented: UpdateNotice) -> Task<Void, Never>? {
+        guard !stopping, notice == presented, presented.phase.action != nil else { return nil }
+        guard presented.phase == .ready else { return beginCheck(manual: true) }
+        guard let prepared, prepared.release == presented.release else { return nil }
+        preparation?.cancel() // A background metadata refresh may still be in flight.
+        self.prepared = nil
+        show(.installing)
+        return Task {
             do {
-                let installed = Bundle.main.bundleURL
-                try await UpdateInstaller.install(offer, installed: installed,
-                    report: { phase in await self.progress(phase) },
-                    launch: { await self.relaunch(at: installed) })
+                try await operations.commit(prepared) {
+                    await self.relaunch(at: Bundle.main.bundleURL)
+                }
                 show(nil)
-                NSApp.terminate(nil)
+                operations.terminate()
             } catch let failure as UpdateFailure {
                 show(.failed(failure))
-            } catch is URLError {
-                show(.unavailable)
             } catch {
                 show(.failed(.install))
             }
-            installing = false
         }
     }
 
-    private func progress(_ phase: UpdatePhase) {
-        guard installing else { return }
-        if case let .downloading(next) = phase {
-            if case let .downloading(previous) = notice?.phase {
-                guard next > previous else { return }
-            } else if next != 0 { return }
+    private func progress(_ phase: UpdatePhase, attempt: UUID?) {
+        guard !stopping, attempt == attemptID, !Task.isCancelled else { return }
+        switch (notice?.phase, phase) {
+        case (.available, .downloading(0)), (.offline, .downloading(0)),
+             (.downloading, .offline), (.downloading, .verifying):
+            break
+        case let (.downloading(previous), .downloading(next)) where next > previous:
+            break
+        default: return
         }
         show(phase)
+    }
+
+    func shouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !replacing else { return .terminateCancel }
+        guard prepared != nil || preparation != nil else { return .terminateNow }
+        stopping = true
+        Task {
+            await shutdown()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    func shutdown() async {
+        stopping = true
+        polling?.cancel()
+        expiry?.cancel()
+        preparation?.cancel()
+        await preparation?.value
+        let staged = prepared
+        prepared = nil
+        show(nil)
+        await staged?.discard()
     }
 
     private func relaunch(at installed: URL) async -> Bool {

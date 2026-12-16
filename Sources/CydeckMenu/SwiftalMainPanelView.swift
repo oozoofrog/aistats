@@ -264,7 +264,7 @@ struct SwiftalPanelActions: Sendable {
     var setICEShield: @Sendable (ICEShieldLevel) -> Void = { _ in }
     var setSound: @Sendable (Bool) -> Void = { _ in }
     var openLoginItemsSettings: @Sendable () -> Void = {}
-    var onUpdate: @Sendable () -> Void = {}
+    var onUpdate: @Sendable (UpdateNotice) -> Void = { _ in }
     var onStarGitHub: @Sendable () -> Void = {}
     var onClose: (@Sendable () -> Void)? = nil
     var onQuit: @Sendable () -> Void = {}
@@ -409,11 +409,6 @@ struct SwiftalMainPanelView: SwiftalView {
                 .zIndex(1)
             body(of: state.showSettingsSheet ? nil : state.stratum)
                 .background(Ink.ground.rgba.opacity(state.cutawayHidden && state.theme.options.gutterEffects ? 0.42 : 0))
-            if let notice = state.softwareUpdate {
-                UpdateCard(notice: notice, width: state.contentWidth, install: actions.onUpdate, language: state.language)
-                    .frame(width: width, height: UpdateCard.rowHeight)
-                    .zIndex(1)
-            }
             footer
                 .background(Ink.ground.rgba.opacity(state.theme.options.gutterEffects ? 0.4 : 0))
                 .padding(EdgeInsets(top: gap, bottom: inset))
@@ -436,8 +431,7 @@ struct SwiftalMainPanelView: SwiftalView {
     private func body(of stratum: PanelStratum?) -> AnySwiftalView {
         let reveal = SwiftalSharedComponents.clamp01(stratum == nil ? state.transitions.settingsReveal
                                                                        : state.transitions.stratumReveal)
-        let height = max(1, Self.bodyHeight(panelHeight: Float(state.size.height))
-                         - (state.softwareUpdate == nil ? 0 : UpdateCard.rowHeight))
+        let height = Self.bodyHeight(panelHeight: Float(state.size.height))
         let body: AnySwiftalView
         switch stratum {
         case .system?: body = systemStratum
@@ -561,13 +555,15 @@ struct SwiftalMainPanelView: SwiftalView {
         let showPin = showClose && overlay.isEnabled
         let closeReserve: Float = showPin ? 58 : showClose ? 30 : 0
         let height = Float(S.headerHeight)
+        let badgeWidth = max(40, state.contentWidth - 156 - closeReserve)
         return ZStack(alignment: .topLeading) {
             Canvas { frame, out in
                 let x = frame.x, y = frame.y, w = frame.width
                 out.chamferRect(Rect2D(x: x, y: y, width: w, height: 42), cut: 12, fill: Ink.yellow.rgba)
                 out.text(wordmark, frame: Rect2D(x: x + 12, y: y + 8, width: 128, height: 28),
                          font: FontSpec(family: "Orbitron-Black", size: 21, tracking: 1), color: Ink.ground.rgba)
-                let box = Rect2D(x: x + 144, y: y + 9, width: max(40, w - 156 - closeReserve), height: 24)
+                guard state.softwareUpdate == nil else { return }
+                let box = Rect2D(x: x + 144, y: y + 9, width: badgeWidth, height: 24)
                 out.chamferRect(box, cut: 4, fill: Ink.ground.rgba)
                 let font = FontSpec(size: 10, weight: .medium, monospaced: true)
                 let fits = CoreTextMeasurer.shared.measure(badge, font: font).width <= box.width - 8
@@ -576,6 +572,11 @@ struct SwiftalMainPanelView: SwiftalView {
             }
             .frame(width: state.contentWidth, height: height)
             .accessibility(identifier: "panel.header", label: "CYDECK, \(badge), \(state.stratum.depth) \(title)", role: .header)
+            if let notice = state.softwareUpdate {
+                UpdateCard(notice: notice, width: badgeWidth, install: { actions.onUpdate(notice) },
+                           language: state.language, options: state.theme.options)
+                    .padding(EdgeInsets(top: 9, leading: 144))
+            }
             depthRail
                 .padding(EdgeInsets(top: height - Float(S.railHeight)))
             if showPin {

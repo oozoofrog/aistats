@@ -334,7 +334,9 @@
 "action.pinHelp" = "HUD に戻らず、メインパネルを開いたままにします";
 
 /* Software updates */
-"update.action" = "更新";
+"update.installAction" = "インストール・再起動";
+"update.ready" = "インストールの準備完了";
+"update.source" = "GitHub の Cydeck 公式リリース";
 "update.retry" = "再試行";
 "update.check" = "アップデートを確認…";
 "update.checking" = "更新を確認中";
@@ -355,4 +357,4 @@
 "update.location" = "保存場所と書き込み権限を確認してください。";
 "update.kept" = "現在のアプリを引き続き使用します。";
 "update.preserved" = "設定とHUDの位置を維持しました。";
-"update.autoCheck" = "アップデートを自動確認";
+"update.autoCheck" = "更新を自動確認してダウンロード";

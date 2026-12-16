@@ -104,7 +104,7 @@ final class PanelHost {
     /// Read by the one live surface. Replaced on retire so a retired engine never observes another write.
     private var deckSignal = Signal(SwiftalDeckLayer())
     private(set) var deck = SwiftalDeckLayer()
-    var onUpdate: (@MainActor () -> Void)?
+    var onUpdate: (@MainActor (UpdateNotice) -> Void)?
     var softwareUpdate: UpdateNotice? {
         didSet { if oldValue != softwareUpdate { render() } }
     }
@@ -639,7 +639,7 @@ final class PanelHost {
             setICEShield: { level in run { $0.model.setICEShield(level) } },
             setSound: { enabled in run { $0.model.setSoundEnabled(enabled) } },
             openLoginItemsSettings: { run { $0.model.openLoginItemsSettings() } },
-            onUpdate: { run { $0.onUpdate?() } },
+            onUpdate: { notice in run { $0.onUpdate?(notice) } },
             onStarGitHub: { run { $0.triggerGitHubStar() } },
             onClose: onClose,
             onQuit: { run { _ in NSApp.terminate(nil) } },

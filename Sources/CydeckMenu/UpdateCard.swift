@@ -1,24 +1,25 @@
 import AppKit
+import Combine
 import Swiftal
 
-/// The same notice and action drive the menu-bar alert and the persistent footer.
+/// One shared action in the model badge or at the top of the independent menu alert.
 struct UpdateCard: SwiftalView {
-    static let rowHeight: Float = 54
-    static let alertHeight: Float = 214
+    static let badgeHeight: Float = 24
+    static let alertHeight: Float = 210
     let notice: UpdateNotice
     let width: Float
     let install: @Sendable () -> Void
     var dismiss: (@Sendable () -> Void)? = nil
-
     var language = L10n.language
+    var options = DisplayOptions()
 
     private var alert: Bool { dismiss != nil }
-    private var height: Float { alert ? Self.alertHeight : Self.rowHeight - 4 }
+    private var height: Float { alert ? Self.alertHeight : Self.badgeHeight }
     private var color: ColorRGBA {
         switch notice.phase {
         case .current, .complete: Ink.green.rgba
         case .failed, .offline, .unavailable: Ink.danger.rgba
-        case .available: Ink.yellow.rgba
+        case .ready: Ink.yellow.rgba
         default: Ink.cyan.rgba
         }
     }
@@ -28,13 +29,19 @@ struct UpdateCard: SwiftalView {
     }
 
     private var content: some SwiftalView {
-        let actionWidth: Float = alert ? 128 : width < 300 ? 92 : 104
+        let status = [notice.phase.title, notice.versionLine, notice.detail == notice.versionLine ? "" : notice.detail]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        let actionWidth = alert ? min(167, width - 155) : width
+        let actionHeight: Float = alert ? 32 : Self.badgeHeight
         return ZStack(alignment: .topLeading) {
             Canvas { frame, out in
-                L10n.withLocale(language.rawValue) { draw(&out, frame: frame, actionWidth: actionWidth) }
+                L10n.withLocale(language.rawValue) {
+                    if alert { drawAlert(&out, frame) }
+                    else if notice.phase.action == nil { drawBadge(&out, frame) }
+                }
             }
             .frame(width: width, height: height)
-            .accessibility(identifier: "update.status", label: notice.phase.title + " · " + notice.detail, role: .staticText)
+            .accessibility(identifier: "update.status", label: status, role: .staticText)
             if let dismiss {
                 Canvas { frame, out in
                     out.label("×", frame, FontSpec(size: 19, weight: .bold), Ink.muted.rgba)
@@ -43,94 +50,142 @@ struct UpdateCard: SwiftalView {
                 .focusable(id: "update.dismiss", action: dismiss)
                 .cursor(.pointingHand)
                 .accessibility(identifier: "update.dismiss", label: L10n.text("action.close"), role: .button)
-                .padding(EdgeInsets(top: 3, leading: width - 39))
+                .padding(EdgeInsets(top: 10, leading: width - 39))
             }
             if let action = notice.phase.action {
                 Canvas { frame, out in
-                    out.chamferRect(frame, cut: 6, fill: color)
-                    let label = (notice.phase == .available ? "↑ " : "") + action
-                    out.fitted(label, Rect2D(x: frame.x+5, y: frame.y+8, width: frame.width-10, height: 17),
-                               FontSpec(size: alert ? 14 : 12, weight: .bold), Ink.ground.rgba, alignment: .center)
+                    L10n.withLocale(language.rawValue) { drawAction(&out, frame, action) }
                 }
-                .frame(width: actionWidth, height: 34)
+                .frame(width: actionWidth, height: actionHeight)
                 .focusable(id: "update.install", action: install)
                 .cursor(.pointingHand)
-                .accessibility(identifier: "update.install", label: action, role: .button)
-                .padding(EdgeInsets(top: alert ? height - 50 : 8, leading: width - actionWidth - (alert ? 16 : 9)))
+                .accessibility(identifier: "update.install", label: action, help: status, role: .button)
+                .proximityFocus(id: "update.install", ink: Ink.cyan.rgba, cut: 4, options: options)
+                .padding(EdgeInsets(top: alert ? 10 : 0, leading: alert ? width - actionWidth - 46 : 0))
             }
         }.frame(width: width, height: height)
     }
 
-    private func draw(_ out: inout PrimitiveEmitter, frame f: Rect2D, actionWidth: Float) {
+    private func drawAction(_ out: inout PrimitiveEmitter, _ frame: Rect2D, _ action: String) {
+        let ready = notice.phase == .ready
+        let ink = alert ? Ink.ground.rgba : color
+        out.chamferRect(frame, cut: 4, fill: alert ? color : Ink.ground.rgba)
+        if !options.reduceMotion && !options.increaseContrast && ready {
+            out.effect(.init(kind: .shimmer, speed: 0.48), in: frame,
+                       color: (alert ? Ink.text : Ink.cyan).rgba.opacity(0.28), cornerRadius: 5)
+        }
+        let font = FontSpec(size: alert ? 13 : 11.5, weight: .bold)
+        let chevron = ready && CoreTextMeasurer.shared.measure(action, font: font).width + 23 <= frame.width
+        let inset: Float = chevron ? 18 : 3
+        if chevron {
+            let x = frame.x + 11, y = frame.y + frame.height / 2
+            for offset: Float in [-2, 2] {
+                let mid = Point2D(x: x, y: y + offset - 1.5)
+                for d: Float in [-4, 4] {
+                    out.line(from: Point2D(x: x + d, y: y + offset + 1.5), to: mid,
+                             color: alert ? ink : Ink.cyan.rgba, width: 1.45, glow: 0)
+                }
+            }
+        }
+        let detailFont = FontSpec(size: 8.5)
+        let retryDetail = !ready && !alert && CoreTextMeasurer.shared.measure(notice.phase.title, font: detailFont).width <= frame.width - 6
+        if retryDetail {
+            out.fitted(notice.phase.title, Rect2D(x: frame.x + 3, y: frame.y, width: frame.width - 6, height: 11),
+                       detailFont, Ink.text.rgba, alignment: .center)
+        }
+        fitBadge(&out, action, Rect2D(x: frame.x + inset, y: frame.y + (retryDetail ? 10 : 0),
+                                  width: frame.width - inset - 3, height: frame.height - (retryDetail ? 10 : 0)),
+                   font, ink)
+    }
+
+    /// Use the second line for long translations in the 74 pt model slot.
+    private func fitBadge(_ out: inout PrimitiveEmitter, _ label: String, _ box: Rect2D,
+                          _ font: FontSpec, _ ink: ColorRGBA) {
+        let measurer = CoreTextMeasurer.shared
+        if measurer.measure(label, font: font).width <= box.width {
+            out.label(label, box, font, ink)
+            return
+        }
+        var small = font
+        small.size = 9
+        if box.height >= 20, measurer.measure(label, font: small).width > box.width {
+            let chars = Array(label)
+            let gaps = chars.indices.filter { chars[$0].isWhitespace }
+            let candidates = gaps.isEmpty ? Array(chars.indices.dropFirst()) : gaps
+            if let cut = candidates.min(by: { abs($0 * 2 - chars.count) < abs($1 * 2 - chars.count) }) {
+                let lines = [String(chars[..<cut]), String(chars[cut...].drop(while: { $0.isWhitespace }))]
+                for (index, line) in lines.enumerated() {
+                    var row = box
+                    row.height /= 2
+                    row.y += Float(index) * row.height
+                    out.fitted(line, row, small, ink, alignment: .center)
+                }
+                return
+            }
+        }
+        out.label(label, box, fitting(label, font, width: box.width), ink)
+    }
+
+    private func fitting(_ label: String, _ font: FontSpec, width: Float) -> FontSpec {
+        var fitted = font
+        while fitted.size > 8 && CoreTextMeasurer.shared.measure(label, font: fitted).width > width {
+            fitted.size -= 0.5
+        }
+        return fitted
+    }
+
+    private func drawBadge(_ out: inout PrimitiveEmitter, _ f: Rect2D) {
+        out.chamferRect(f, cut: 4, fill: Ink.ground.rgba)
+        let label: String
+        if case .downloading(let n) = notice.phase {
+            label = f.width < 112 ? "↓  \(n)%" : "\(notice.phase.title)  \(n)%"
+            let track = Rect2D(x: f.x + 5, y: f.maxY - 4, width: f.width - 10, height: 2)
+            out.roundedRect(track, fill: Ink.track.rgba)
+            out.roundedRect(Rect2D(x: track.x, y: track.y, width: track.width * Float(n) / 100, height: 2), fill: color)
+        } else {
+            label = notice.phase.title
+        }
+        fitBadge(&out, label, Rect2D(x: f.x + 3, y: f.y, width: f.width - 6, height: f.height - 2),
+                   FontSpec(size: 11, weight: .bold), color)
+    }
+
+    private func drawAlert(_ out: inout PrimitiveEmitter, _ f: Rect2D) {
         let phase = notice.phase
-        let ink = color
         func rect(_ x: Float, _ y: Float, _ w: Float, _ h: Float) -> Rect2D {
             Rect2D(x: f.x + x, y: f.y + y, width: w, height: h)
         }
         let mono = FontSpec(family: "JetBrainsMono-Bold", size: 11)
-        if alert {
-            out.chamferRect(f, cut: 12, fill: Ink.ground.rgba, border: ink.opacity(0.8), borderWidth: 1)
-            out.roundedRect(rect(13, 1, 110, 2), fill: ink)
-            for i in 0..<5 {
-                let x = f.x + 16 + Float(i * 6)
-                out.line(from: Point2D(x: x, y: f.y + 24), to: Point2D(x: x + 5, y: f.y + 15), color: ink, width: 3)
-            }
-            out.fitted("CYDECK", rect(54, 12, 68, 16), FontSpec(family: "Orbitron-Black", size: 11, tracking: 1), ink)
-            out.fitted("/ UPDATE", rect(130, 12, 92, 16), mono, Ink.muted.rgba)
-            out.chamferRect(rect(22, 55, 48, 48), cut: 8, fill: ink.opacity(0.08), border: ink, borderWidth: 2, glow: 3)
-            for i in 0..<5 {
-                let p = Float(i * 6)
-                for y: Float in [50, 103] { out.roundedRect(rect(33 + p, y, 2, 5), fill: ink) }
-                for x: Float in [17, 70] { out.roundedRect(rect(x, 66 + p, 5, 2), fill: ink) }
-            }
-            let icon: String
-            switch phase {
-            case .available: icon = "↑"
-            case .downloading: icon = "↓"
-            case .complete, .current: icon = "✓"
-            case .failed, .unavailable, .offline: icon = "!"
-            default: icon = "↻"
-            }
-            out.label(icon, rect(23, 59, 46, 39), FontSpec(size: 30, weight: .bold), ink)
-            out.fitted(phase.title, rect(90, 53, width - 106, 24), FontSpec(size: 18, weight: .bold), Ink.text.rgba)
-            out.fitted(notice.versionLine, rect(90, 84, width - 106, 16), mono, ink)
-            let hint = phase.busy && phase != .offline ? L10n.text("update.automatic") : notice.detail
-            if hint != notice.versionLine {
-                out.fitted(hint, rect(16, 122, width - 32, 18), FontSpec(size: 13), Ink.text.rgba)
-            }
-            out.roundedRect(rect(16, 151, width - 32, 1), fill: Ink.track.rgba)
-            if !phase.busy {
-                let status = phase == .available ? notice.downloadSize : phase.title
-                out.fitted(status, rect(16, 173, width - (phase.action == nil ? 32 : actionWidth + 42), 17), mono, ink)
-            }
+        out.chamferRect(f, cut: 12, fill: Ink.ground.rgba, border: color.opacity(0.8), borderWidth: 1)
+        out.roundedRect(rect(13, 1, 90, 2), fill: color)
+        out.fitted("CYDECK", rect(16, 15, 84, 21), FontSpec(family: "Orbitron-Black", size: 13, tracking: 1), color)
+        if let echo = UpdateEcho(phase, reduceMotion: options.reduceMotion) {
+            echo.draw(&out, in: rect(8, 48, 114, 114), animated: !options.reduceMotion)
         } else {
-            out.roundedRect(f, fill: Ink.surface.rgba)
-            out.roundedRect(rect(0, 0, 3, height), fill: ink)
-            if !phase.busy {
-                let space = width - 24 - (phase.action == nil ? 0 : actionWidth + 6)
-                let label = phase == .available ? "v" + (notice.release?.version ?? "") + " · " + notice.downloadSize : phase.title
-                out.fitted(label, rect(12, 6, space, 18), FontSpec(size: 13, weight: .bold), ink)
-                out.fitted(notice.detail, rect(12, 27, space, 16), FontSpec(size: 10.5), Ink.text.rgba)
+            let done = phase == .complete || phase == .current
+            let symbol = done ? "✓" : phase == .checking || phase == .restarting ? "↻" : "!"
+            out.circle(rect(37, 77, 56, 56), fill: color, ringWidth: 1.5)
+            out.label(symbol, rect(37, 77, 56, 56), FontSpec(size: 25, weight: .bold), color)
+        }
+        let space = width - 144
+        let titleFont = fitting(phase.title, FontSpec(size: 18, weight: .bold), width: space)
+        out.fitted(phase.title, rect(128, 69, space, 24), titleFont, Ink.text.rgba)
+        out.fitted(notice.versionLine, rect(128, 98, space, 17), mono, color)
+        if notice.release != nil {
+            out.fitted(notice.downloadSize, rect(128, 120, space, 16), mono, Ink.muted.rgba)
+        }
+        out.roundedRect(rect(16, 164, width - 32, 1), fill: Ink.track.rgba)
+        if case .downloading(let percent) = phase {
+            let space = width - 32
+            let textWidth = min(space * 0.66, CoreTextMeasurer.shared.measure(notice.detail, font: mono).width + 4)
+            let progressWidth = space - textWidth - 10
+            for i in 0..<16 {
+                out.roundedRect(rect(16 + Float(i) * progressWidth / 16, 182, progressWidth / 16 - 2, 8),
+                                fill: i * 100 < 16 * percent ? color : Ink.track.rgba)
             }
-        }
-        guard phase.busy else { return }
-        let y: Float = alert ? 163 : 7
-        let pad: Float = alert ? 16 : 12
-        let w = width - 2 * pad
-        let fraction: Float
-        let right: String
-        switch phase {
-        case .downloading(let n): fraction = Float(n) / 100; right = notice.detail
-        case .verifying: fraction = 0.5; right = "02 / 04"
-        case .installing: fraction = 0.75; right = "03 / 04"
-        case .restarting: fraction = 1; right = "04 / 04"
-        default: fraction = 0; right = L10n.text("update.autoRetry")
-        }
-        out.fitted(phase.title, rect(pad, y, w * 0.44, 17), FontSpec(size: 12, weight: .bold), ink)
-        out.fitted(right, rect(pad + w * 0.45, y, w * 0.55, 17), mono, Ink.text.rgba, alignment: .trailing)
-        for i in 0..<32 {
-            let bar = rect(pad + Float(i) * w / 32, y + 25, w / 32 - 2, 9)
-            out.roundedRect(bar, fill: Float(i + 1) <= fraction * 32 ? ink : Ink.track.rgba)
+            out.fitted(notice.detail, rect(width - textWidth - 16, 177, textWidth, 18), mono, Ink.text.rgba)
+        } else {
+            let hint = notice.detail == notice.versionLine ? L10n.text("update.source") : notice.detail
+            out.fitted(hint, rect(16, 176, width - 32, 19), FontSpec(size: 12), Ink.text.rgba)
         }
     }
 }
@@ -139,7 +194,8 @@ struct UpdateCard: SwiftalView {
 final class UpdateAlert {
     private var window: NSPanel?
     private var state: Signal<UpdateNotice>?
-    var install: (() -> Void)?
+    private var displayChanges: AnyCancellable?
+    var install: ((UpdateNotice) -> Void)?
     var isVisible: Bool { window?.isVisible == true }
 
     func show(_ notice: UpdateNotice, under anchor: CGRect?, avoiding deck: CGRect?) {
@@ -155,10 +211,14 @@ final class UpdateAlert {
         let frame = CGRect(x: max(visible.minX, min(x, visible.maxX - size.width)), y: visible.maxY - size.height,
                            width: size.width, height: size.height)
         let signal = Signal(notice)
-        let act: @Sendable () -> Void = { [weak self] in Task { @MainActor in self?.install?() } }
+        let options = Signal(DisplayOptions.current)
+        let commit: @Sendable (UpdateNotice) -> Void = { [weak self] displayed in
+            Task { @MainActor in self?.install?(displayed) }
+        }
         let close: @Sendable () -> Void = { [weak self] in Task { @MainActor in self?.close() } }
         guard let host = try? SwiftalHostView(clearColor: .clear, context: SwiftalMetalContext.shared(), content: {
-            UpdateCard(notice: signal.value, width: Float(size.width), install: act, dismiss: close)
+            let displayed = signal.value
+            UpdateCard(notice: displayed, width: Float(size.width), install: { commit(displayed) }, dismiss: close, options: options.value)
         }) else { return }
         let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -171,7 +231,12 @@ final class UpdateAlert {
         host.frame = CGRect(origin: .zero, size: size)
         host.acceptsFirstMouseClick = true
         host.allowsKeyboardFocus = true
-        host.frameRatePolicy = .onDemand
+        host.frameRatePolicy = options.value.reduceMotion ? .onDemand : .adaptive(maximum: 30, lowPower: 15)
+        displayChanges = DisplayOptions.observeChanges { [weak host] in
+            let latest = DisplayOptions.current
+            options.value = latest
+            host?.frameRatePolicy = latest.reduceMotion ? .onDemand : .adaptive(maximum: 30, lowPower: 15)
+        }
         host.onEscape = close
         panel.contentView = host
         state = signal
@@ -180,6 +245,7 @@ final class UpdateAlert {
     }
 
     func close() {
+        displayChanges = nil
         window?.orderOut(nil)
         (window?.contentView as? SwiftalHostView)?.retire()
         window?.contentView = nil

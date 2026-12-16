@@ -334,7 +334,9 @@
 "action.pinHelp" = "Mantém o painel principal aberto em vez de voltar ao HUD";
 
 /* Software updates */
-"update.action" = "Atualizar";
+"update.installAction" = "Instalar e reiniciar";
+"update.ready" = "Pronto para instalar";
+"update.source" = "Versão oficial do Cydeck no GitHub";
 "update.retry" = "Repetir";
 "update.check" = "Buscar atualizações…";
 "update.checking" = "Buscando atualizações";
@@ -355,4 +357,4 @@
 "update.location" = "Confira a pasta e as permissões.";
 "update.kept" = "O app atual continua em uso.";
 "update.preserved" = "Ajustes e posição do HUD mantidos.";
-"update.autoCheck" = "Buscar atualizações automaticamente";
+"update.autoCheck" = "Buscar e baixar atualizações automaticamente";
