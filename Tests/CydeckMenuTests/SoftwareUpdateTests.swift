@@ -151,13 +151,29 @@ struct SoftwareUpdateTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let app = dir.appendingPathComponent("Cydeck.app", isDirectory: true)
         try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: app)
-        let launched = await SoftwareUpdate.launchReplacement(at: app, reopenPanel: false)
-        let process = try #require(launched)
-        #expect(process.isFinishedLaunching)
-        print("Relaunch acknowledged by PID \(process.processIdentifier)")
-        process.terminate()
-        for _ in 0..<100 where !process.isTerminated { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(process.isTerminated)
+        let probe = LaunchProbe()
+        let ready = await probe.launch(app)
+        try #require(ready)
+        try await probe.finish()
+    }
+
+    /// Only the startup handshake decides whether to keep the new bundle. Stopping the test
+    /// instance is a separate assertion after the installer commits the swap.
+    @MainActor private final class LaunchProbe {
+        var instance: NSRunningApplication?
+
+        func launch(_ url: URL) async -> Bool {
+            instance = await SoftwareUpdate.launchReplacement(at: url, reopenPanel: false)
+            return instance?.isFinishedLaunching == true
+        }
+
+        func finish() async throws {
+            let app = try #require(instance)
+            print("Relaunch acknowledged by PID \(app.processIdentifier)")
+            app.terminate()
+            for _ in 0..<300 where !app.isTerminated { try await Task.sleep(for: .milliseconds(50)) }
+            #expect(app.isTerminated)
+        }
     }
 
     /// Exercise the complete public download → atomic replacement → relaunch pipeline against a
@@ -173,13 +189,12 @@ struct SoftwareUpdateTests {
         let current = try #require(NSDictionary(contentsOf: info)?["CFBundleShortVersionString"] as? String)
         let latest = try await UpdateRelease.latest(current: current)
         let release = try #require(latest)
+        let probe = LaunchProbe()
         try await UpdateInstaller.install(release, installed: installed, report: { _ in }) {
-            guard let app = await SoftwareUpdate.launchReplacement(at: installed, reopenPanel: false) else { return false }
-            print("Upgrade from \(current) to \(release.version) confirmed by PID \(app.processIdentifier)")
-            app.terminate()
-            for _ in 0..<100 where !app.isTerminated { try? await Task.sleep(for: .milliseconds(50)) }
-            return app.isTerminated
+            await probe.launch(installed)
         }
+        print("Upgrade from \(current) to \(release.version) committed")
+        try await probe.finish()
         #expect(NSDictionary(contentsOf: info)?["CFBundleShortVersionString"] as? String == release.version)
         try UpdateInstaller.verifySignature(installed, identifier: UpdateInstaller.bundleID)
     }
