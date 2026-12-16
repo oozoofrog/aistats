@@ -4,13 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cydeck — macOS Hardware HUD & Local MCP Server for AI Agents</title>
-  <meta name="description" content="Pure-Swift native macOS menu bar hardware monitor with real Mac internal anatomy, live GPU telemetry, CRT transitions, and a 4KB token-budgeted MCP server for Claude Code, Codex, Cursor, and Antigravity.">
+  <meta name="description" content="Free Mac menu bar monitor for CPU, GPU and memory. Trace agent processes and connect a local MCP server to Claude Code, Codex, Cursor, VS Code and more.">
+  <link rel="canonical" href="https://oozoofrog.dev/cydeck/">
+  <meta property="og:url" content="https://oozoofrog.dev/cydeck/">
   <meta property="og:title" content="Cydeck — macOS Hardware HUD & MCP Server for AI Agents">
   <meta property="og:description" content="Free, MIT-licensed, macOS menu bar monitor + MCP server with real Mac internal hardware schematics and GPU telemetry.">
-  <meta property="og:image" content="https://oozoofrog.github.io/cydeck/assets/cydeck-og.png">
+  <meta property="og:image" content="https://oozoofrog.dev/cydeck/assets/cydeck-og.png">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="https://oozoofrog.github.io/cydeck/assets/cydeck-og.png">
+  <meta name="twitter:image" content="https://oozoofrog.dev/cydeck/assets/cydeck-og.png">
   <style>
     :root {
       --ground: #090A15;
@@ -37,7 +39,7 @@
     }
     .wrap { max-width: 1040px; margin: 0 auto; padding: 32px 24px 72px; }
     .topbar {
-      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px;
       background: var(--yellow); color: var(--ground);
       padding: 10px 18px;
       clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
@@ -48,7 +50,7 @@
     .topbar-links a { color: var(--ground); text-decoration: none; }
     .topbar-links a:hover { text-decoration: underline; }
     .hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(300px, 380px); gap: 40px; align-items: center; }
-    @media (max-width: 820px) { .hero { grid-template-columns: 1fr; } }
+    @media (max-width: 820px) { .hero { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
     .eyebrow { color: var(--magenta); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; letter-spacing: 0.12em; margin-bottom: 10px; }
     h1 { margin: 0 0 16px; font-size: clamp(30px, 4.5vw, 44px); line-height: 1.15; letter-spacing: -0.02em; }
     .lead { color: var(--muted); font-size: 16px; margin: 0 0 22px; max-width: 58ch; }
@@ -65,7 +67,18 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px;
       overflow-x: auto;
     }
-    .cmd-box code { white-space: nowrap; color: var(--text); }
+    .cmd-box code { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+    #connect { scroll-margin-top: 24px; }
+    #connect a:not(.btn), .note a { color: var(--cyan); }
+    #connect .card { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; overflow-wrap: anywhere; }
+    #connect .card p + p, #connect .cmd-box { margin-top: 14px; }
+    #connect .card p:last-of-type { margin-bottom: 18px; }
+    #connect .btn { margin-top: auto; color: var(--cyan); border-color: var(--cyan); }
+    #connect .btn:hover, #connect .btn:focus-visible { background: var(--cyan); color: var(--ground); }
+    #connect .cmd-box { font-size: 12px; padding: 10px; }
+    #connect details { margin-top: 18px; font-size: 14px; color: var(--muted); }
+    #connect summary { cursor: pointer; color: var(--cyan); }
+    .copy-btn[hidden] { display: none; }
     .copy-btn {
       flex-shrink: 0; background: var(--yellow); color: var(--ground); border: 0;
       padding: 6px 12px; font-weight: 700; font-size: 12px; cursor: pointer;
@@ -106,6 +119,18 @@
     .menubar-shot { width: 100%; display: block; border: 1px solid var(--border); background: var(--surface); }
     footer { margin-top: 64px; padding-top: 20px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
     footer a { color: var(--cyan); text-decoration: none; }
+    @media (max-width: 520px) {
+      .wrap { padding: 16px 16px 40px; }
+      .topbar { margin-bottom: 22px; padding: 10px 12px; gap: 6px; }
+      .brand { font-size: 15px; letter-spacing: 0.06em; }
+      .topbar-links { font-size: 12px; gap: 12px; }
+      .lead { font-size: 15px; margin-bottom: 16px; }
+      .badge { padding: 3px 6px; font-size: 11px; }
+      .badges { margin-bottom: 14px; }
+      .actions .btn { flex: 1 1 auto; justify-content: center; }
+      .section { margin-top: 36px; }
+      .cmd-box { padding: 10px; font-size: 12px; }
+    }
   </style>
 </head>
 <body>
@@ -121,11 +146,10 @@
     <section class="hero">
       <div>
         <div class="eyebrow">// MACOS HARDWARE HUD + LOCAL MCP SERVER</div>
-        <h1>See your Mac's real anatomy. Let coding agents read it in &lt;4 KiB.</h1>
+        <h1>See what's pushing your Mac to its limits.</h1>
         <p class="lead">
-          Pure Swift native menu bar monitor with live IOKit GPU telemetry, per-model Mac internal schematics,
-          Cyberpsychosis strain gauge &amp; electric overload sparks, 1px pixel-art menu bar HUD, CRT transitions with
-          lo-fi analog synth SFX, and 13 read-only MCP tools for Claude Code, Codex, Cursor, and Antigravity.
+          Watch CPU, GPU and memory in your menu bar. Open the live hardware view to trace a spike
+          to a process, or ask your coding agent which build is using the most memory.
         </p>
         <div class="badges">
           <span class="badge green">Free · MIT</span>
@@ -134,22 +158,17 @@
           <span class="badge">Apple Notarized</span>
         </div>
 
-        <div class="cmd-box">
-          <code id="cmd-brew">brew install --cask oozoofrog/tap/cydeck</code>
-          <button class="copy-btn" data-copy="cmd-brew">COPY</button>
-        </div>
-        <div class="cmd-box">
-          <code id="cmd-mcp">cydeck install claude-code</code>
-          <button class="copy-btn" data-copy="cmd-mcp">COPY</button>
-        </div>
-
-        <div class="actions">
+        <div class="actions" id="install">
           <a class="btn primary" href="https://github.com/oozoofrog/cydeck/releases/download/v1.10.1/Cydeck-1.10.1-universal.dmg">Download v1.10.1 DMG</a>
-          <a class="btn secondary" href="https://github.com/oozoofrog/cydeck">View Source on GitHub</a>
+          <a class="btn secondary" href="#connect">Connect an agent ↓</a>
         </div>
-        <p class="note">
-          The menu bar app supports 11 languages. Cydeck downloads and verifies new releases in the background. Select the rotating cube to install and relaunch. On v1.9.0, select Install &amp; Relaunch. Right-click the menu bar item to manage automatic checks and downloads.
-        </p>
+        <p class="note">Drag Cydeck into Applications, then open it from there. The menu bar app supports 11 languages.</p>
+        <div class="eyebrow">// OR INSTALL WITH HOMEBREW</div>
+        <div class="cmd-box">
+          <code id="cmd-brew">brew install --cask oozoofrog/tap/cydeck &amp;&amp; open -a Cydeck</code>
+          <button class="copy-btn" data-copy="cmd-brew" aria-label="Copy Homebrew command" hidden>COPY</button>
+        </div>
+        <p class="note">Homebrew also puts <code>cydeck</code> on your PATH. <a href="https://github.com/oozoofrog/cydeck#updating-cydeck">How updates work</a></p>
       </div>
 
       <div class="demo-frame">
@@ -159,6 +178,45 @@
           <button class="mute-btn" id="toggle-sound">UNMUTE SFX</button>
         </div>
       </div>
+    </section>
+
+    <section class="section" id="connect">
+      <div class="eyebrow">// LOCAL MCP SERVER</div>
+      <h2>Connect your coding agent</h2>
+      <p class="lead">Choose one method per client. Cydeck runs locally and gives your client access to system metrics and details about your processes.</p>
+      <div class="grid">
+        <div class="card">
+          <h3>From the menu bar</h3>
+          <p>Click the Cydeck menu bar icon and open <strong>AGT</strong>. Select <strong>Connect</strong> next to your client.</p>
+          <p>Works with Claude Code, Codex, Cursor, Claude Desktop and Antigravity.</p>
+          <a class="btn secondary" href="#install">Get the Mac app</a>
+        </div>
+        <div class="card">
+          <h3>VS Code</h3>
+          <p>Install Cydeck in <code>/Applications</code> first. Review the local command in VS Code before adding the server.</p>
+          <a class="btn secondary" id="vscode" href="vscode:mcp/install?%7B%22name%22%3A%22cydeck%22%2C%22command%22%3A%22%2FApplications%2FCydeck.app%2FContents%2FMacOS%2Fcydeck%22%2C%22args%22%3A%5B%22mcp%22%5D%7D">Add to VS Code</a>
+        </div>
+        <div class="card">
+          <h3>Claude Desktop extension</h3>
+          <p>Open the bundle in Claude Desktop for the server alone. History needs the menu bar app.</p>
+          <p>The CLI is Developer ID signed. The extension archive is unsigned. Use AGT instead if your client requires signed extensions.</p>
+          <a class="btn secondary" id="mcpb" href="https://github.com/oozoofrog/cydeck/releases/download/v1.10.1/Cydeck-1.10.1-universal.mcpb">Download MCPB</a>
+        </div>
+      </div>
+      <details>
+        <summary>Terminal and other MCP clients</summary>
+        <p>After a Homebrew install, replace <code>claude-code</code> with <code>codex</code>, <code>cursor</code>, <code>claude-desktop</code> or <code>antigravity</code> as needed.</p>
+        <div class="cmd-box">
+          <code id="cmd-mcp">cydeck install claude-code</code>
+          <button class="copy-btn" data-copy="cmd-mcp" aria-label="Copy registration command" hidden>COPY</button>
+        </div>
+        <p>For other local stdio clients, merge this entry into your existing configuration. Adjust the path if you moved the app.</p>
+        <div class="cmd-box">
+          <code id="mcp-json">{"mcpServers":{"cydeck":{"command":"/Applications/Cydeck.app/Contents/MacOS/cydeck","args":["mcp"]}}}</code>
+          <button class="copy-btn" data-copy="mcp-json" aria-label="Copy MCP configuration" hidden>COPY</button>
+        </div>
+      </details>
+      <p class="note">Restart your client if needed, then ask “Which process is using the most CPU on my Mac?” <a href="https://github.com/oozoofrog/cydeck#mcp-tools">Explore all 14 MCP tools</a>. Each tool call returns at most 4 KiB.</p>
     </section>
 
     <section class="section">
@@ -209,13 +267,20 @@
   </div>
   <script>
     document.querySelectorAll('[data-copy]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const text = document.getElementById(btn.dataset.copy).textContent;
-        navigator.clipboard.writeText(text).then(() => {
-          const prev = btn.textContent;
+      if (!navigator.clipboard) return;
+      btn.hidden = false;
+      let reset;
+      btn.addEventListener('click', async () => {
+        const code = document.getElementById(btn.dataset.copy);
+        try {
+          await navigator.clipboard.writeText(code.textContent);
           btn.textContent = 'COPIED';
-          setTimeout(() => btn.textContent = prev, 1400);
-        });
+        } catch {
+          window.getSelection().selectAllChildren(code);
+          btn.textContent = '⌘C';
+        }
+        clearTimeout(reset);
+        reset = setTimeout(() => btn.textContent = 'COPY', 1800);
       });
     });
     const vid = document.getElementById('demo-video');

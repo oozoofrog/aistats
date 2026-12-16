@@ -1,6 +1,6 @@
 # Cydeck
 
-Cydeck is a native Swift macOS menu bar hardware monitor with a local MCP server that keeps every response inside an AI coding agent's token budget.
+Cydeck (formerly AIStats) is a native Swift macOS menu bar hardware monitor. Its local MCP server limits each tool call response to 4 KiB.
 
 Free · MIT License · `macOS 14+` · Apple Silicon & Intel Universal · Local monitoring · No analytics or account required · 11 app languages · English CLI and MCP server
 
@@ -31,7 +31,7 @@ Requires macOS 14 or later. Only the current user's processes are readable (othe
 
 The app follows the macOS language setting. It supports English, Korean, Japanese, Simplified and Traditional Chinese, German, French, Spanish, Polish, Brazilian Portuguese and Italian. The `cydeck` CLI and MCP server are English only.
 
-To connect a coding agent, press **Connect** (**연결**) next to the agent in the menu bar panel. Terminal commands are in [For coding agents](#for-coding-agents).
+If you downloaded the DMG, drag Cydeck into Applications and open it there. Click the menu bar icon, select **AGT**, then press **Connect** (**연결**) next to your agent. See [connection options](https://oozoofrog.dev/cydeck/#connect) for VS Code, Claude Desktop and other clients.
 
 ### Updating Cydeck
 
@@ -144,6 +144,14 @@ Cydeck checks GitHub Releases after launch and every six hours. Hardware reading
 
 ### Register
 
+Choose one connection method per client. Your client can read local hardware metrics and information about your processes.
+
+- **VS Code** — Install Cydeck in `/Applications`, then select **Add to VS Code** on the [setup page](https://oozoofrog.dev/cydeck/#connect). Review the local command before accepting.
+- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 14+](https://github.com/oozoofrog/cydeck/releases/download/v1.10.1/Cydeck-1.10.1-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
+- **Other stdio clients** — Set the command to `/Applications/Cydeck.app/Contents/MacOS/cydeck` and the arguments to `["mcp"]`. Adjust the path if you moved the app.
+
+Homebrew also installs the CLI on your PATH. To register it from Terminal, run one of the following commands.
+
 ```sh
 cydeck status                    # registration state for every agent
 cydeck install claude-code       # or codex, antigravity, claude-desktop, cursor, all
@@ -159,13 +167,13 @@ cydeck uninstall codex
 | Backup | A byte-exact backup of the configuration is written before every change |
 | Data location | `$CYDECK_HOME`, or `~/Library/Application Support/Cydeck` by default (includes backups) |
 
-Tool listing and quality score: [Glama MCP Directory](https://glama.ai/mcp/servers/oozoofrog/cydeck).
+Restart your client if needed and ask which process is using the most CPU. See the [tool list](#mcp-tools), [official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.oozoofrog%2Fcydeck/versions/latest) and [Glama listing](https://glama.ai/mcp/servers/oozoofrog/cydeck).
 
 ### Runtime and token budget
 
 | Contract | Value |
 |---|---|
-| Response size | Every MCP response stays under `4 KiB` |
+| Response size | Each `tools/call` response is at most 4 KiB. The tool catalog is larger. |
 | Repeated reads | Pass a returned cursor as `since` to get only the changes |
 | Process scope | Current user's processes only (others need root) |
 | Orphans | `get_orphan_processes` is read-only and never signals; termination happens in the app UI after explicit confirmation |
@@ -223,6 +231,10 @@ scripts/smoke-mcp.sh /Applications/Cydeck.app/Contents/MacOS/cydeck
 ```
 
 Open `Package.swift` in Xcode to work with the macOS targets. The Swift smoke driver uses a private temporary directory to exercise the CLI and MCP server. With Accessibility access and a running app, `scripts/check-popover.swift com.oozoofrog.cydeck` checks the menu bar button and panel transition.
+
+### Release assets
+
+`scripts/release-dmg.sh` produces both the notarized DMG and a macOS MCPB containing the same signed Universal CLI. Attach both files when creating the GitHub release. The registry workflow checks the MCPB digest against GitHub and adds the corresponding package to the published metadata. A GitHub-only release can be registered later by running the workflow on its tag.
 
 ## License
 

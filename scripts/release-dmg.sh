@@ -89,5 +89,8 @@ spctl -a -t exec -vv "$MNT/Cydeck.app"
 hdiutil detach "$MNT"
 trap - EXIT
 
-shasum -a 256 "$DMG" | tee "$OUT_DIR/sha256.txt"
-echo "READY: $DMG"
+echo "=== 7. Package the signed CLI for local MCP clients ==="
+python3 scripts/package-mcpb.py "$APP" "$OUT_DIR"
+MCPB="$OUT_DIR/Cydeck-$VER-universal.mcpb"
+shasum -a 256 "$DMG" "$MCPB" | tee "$OUT_DIR/sha256.txt"
+echo "Attach both files to the GitHub release: $DMG $MCPB"
