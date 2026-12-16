@@ -65,6 +65,8 @@ extension PanelLifecycleTests {
         let panel = PanelHost(id: "transitions", model: model, theme: Theme(),
                               starRepository: { completion in Task { @MainActor in completion(.starredViaAPI) } },
                               starDefaults: defaults, clock: { clock.now }, confirm: { _, _ in })
+        // This transition needs a SCAN → TRACE edge even if the last panel closed on TRACE.
+        panel.processController.state.value = SwiftalProcessPanelState(tab: .scan)
         let processes = try PanelFixtures.processScreen()
         var calm = try PanelFixtures.screen()
         calm.tree = processes.tree
