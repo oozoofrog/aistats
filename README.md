@@ -23,7 +23,7 @@ brew install --cask oozoofrog/tap/cydeck && open -a Cydeck
 
 | Get it | Link |
 |---|---|
-| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.10.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.10.0/Cydeck-1.10.0-universal.dmg) |
+| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.10.1-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.10.1/Cydeck-1.10.1-universal.dmg) |
 | Landing page | [oozoofrog.dev/cydeck](https://oozoofrog.dev/cydeck/) |
 | Swiftal, the open-source background-layout Metal UI DSL that draws the HUD and charts | [github.com/oozoofrog/Swiftal](https://github.com/oozoofrog/Swiftal) |
 
@@ -43,7 +43,7 @@ Once verification succeeds, four yellow dots light up around the cube. The text,
 
 The screen dissolves once. The figure grows, and the cube grows faster and glows brighter. The fragments orbit the cube until you select it in the panel or alert. Hidden controls stop responding. You can still use the menu bar.
 
-Selecting the cube installs the update and relaunches Cydeck. When both versions support this transition, the old copy stays on screen until the new copy can draw. The figure dissolves and particles burst from the cube to form the new panel. Reduce Motion keeps the image still. Reduce Transparency and Increase Contrast keep the panel intact.
+Selecting the cube installs the update and relaunches Cydeck. When both versions support this transition, the old copy stays on screen until the new copy can draw. When updating to v1.10.1 or later, the figure turns toward you and extends both hands. The cube grows above the palms, then breaks into uneven streams of particles. Each fragment carries part of the new panel back to its place. Reduce Motion keeps the image still. Reduce Transparency and Increase Contrast keep the panel intact.
 
 With sound effects on, a low rushing sound narrows toward the center as the screen dissolves. The orbit is silent. The new app plays a short stereo burst as the panel reappears.
 
@@ -94,7 +94,7 @@ Cydeck checks GitHub Releases after launch and every six hours. Hardware reading
   <sub>Overlay HUD states: X-Ray Card variants, Overdrive, Move Mode, High Contrast, Minimal Strip.</sub>
 </p>
 
-- The Minimal HUD, the Liquid Glass X-Ray Overlay HUD, and the Bezelless Main Panel share one [Swiftal](https://github.com/oozoofrog/Swiftal) 0.13.1 pure-Metal component tree (`SwiftalMetalContext.shared()`).
+- The Minimal HUD, the Liquid Glass X-Ray Overlay HUD, and the Bezelless Main Panel share one [Swiftal](https://github.com/oozoofrog/Swiftal) 0.14.0 pure-Metal component tree (`SwiftalMetalContext.shared()`).
 - One transparent Swiftal `WindowGlass(.clear)` lens follows the bezel through CRT and HUD transitions. The desktop shows through the tint. Refraction samples only Cydeck’s own scene, without screen capture. Reduce Transparency and Increase Contrast restore an opaque background.
 - On hover, the Mac schematic, spinning GPU fan, strain gauge, and metric cells move directly into their Main Panel slots with zero double-draw.
 

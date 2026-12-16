@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   publish:
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.release.body, '<!-- github-only -->')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

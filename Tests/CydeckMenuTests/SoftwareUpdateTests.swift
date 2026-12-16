@@ -458,42 +458,54 @@ struct SoftwareUpdateTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let app = dir.appendingPathComponent("Cydeck.app", isDirectory: true)
         try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: app)
-        let screen = try #require(NSScreen.main?.visibleFrame)
-        let frame = CGRect(x: screen.maxX - 400, y: screen.maxY - 760, width: 380, height: 760)
-        let request = UpdateHandoff(frame: frame, focus: Point2D(x: 190, y: 210))
-        let storage = try #require(UpdateStorage.live(installed: app.resolvingSymlinksInPath()))
-        defer { try? FileManager.default.removeItem(at: storage.root) }
         let probe = LaunchProbe()
-        var releases: [Double] = []
-        probe.instance = await SoftwareUpdate.launchReplacement(at: app, reopenPanel: true, handoff: request) {
-            releases.append($0)
-        }
-        let confirmed = GPUMotionClock.now()
-        let arrival = storage.load()
-        if probe.instance != nil {
-            try await Task.sleep(for: .seconds(2.8))
-            try await probe.finish()
-        }
-        #expect(probe.instance != nil)
-        #expect(releases.count == 1)
-        let release = try #require(releases.first)
-        #expect(confirmed >= release + 0.65)
-        #expect(arrival?.burstAt != nil && arrival?.geometry == request)
-        #expect(storage.load()?.burstAt == nil && storage.load()?.phase == .complete)
+        try probe.requestHandoff(to: app)
+        let ready = await probe.launch(app)
+        try #require(ready)
+        try await probe.finish()
     }
 
     /// Only the startup handshake decides whether to keep the new bundle. Stopping the test
     /// instance is a separate assertion after the installer commits the swap.
     @MainActor private final class LaunchProbe {
-        var instance: NSRunningApplication?
+        private var instance: NSRunningApplication?
+        private var handoff: UpdateHandoff?
+        private var storage: UpdateStorage?
+        private var releases: [Double] = []
+
+        func requestHandoff(to app: URL) throws {
+            let screen = try #require(NSScreen.main?.visibleFrame)
+            let frame = CGRect(x: screen.maxX - 400, y: screen.maxY - 760, width: 380, height: 760)
+            handoff = UpdateHandoff(frame: frame, focus: Point2D(x: 190, y: 210))
+            let live = try #require(UpdateStorage.live(installed: app.resolvingSymlinksInPath()))
+            storage = live
+        }
 
         func launch(_ url: URL) async -> Bool {
-            instance = await SoftwareUpdate.launchReplacement(at: url, reopenPanel: false)
+            instance = await SoftwareUpdate.launchReplacement(at: url, reopenPanel: handoff != nil,
+                handoff: handoff) { self.releases.append($0) }
+            if let handoff, let storage, instance != nil {
+                let confirmed = GPUMotionClock.now()
+                let arrival = storage.load()
+                #expect(releases.count == 1)
+                if let release = releases.first { #expect(confirmed >= release + 0.65) }
+                #expect(arrival?.burstAt != nil && arrival?.geometry == handoff)
+            }
             return instance?.isFinishedLaunching == true
         }
 
         func finish() async throws {
             let app = try #require(instance)
+            defer { if let storage { try? FileManager.default.removeItem(at: storage.root) } }
+            if let storage {
+                for _ in 0..<90 {
+                    if storage.load()?.burstAt == nil { break }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                let receipt = storage.load()
+                #expect(receipt?.burstAt == nil && receipt?.phase == .complete)
+                print("Handoff received \(releases.count) release signal(s), final state \(String(describing: receipt?.phase))")
+            }
             print("Relaunch acknowledged by PID \(app.processIdentifier)")
             app.terminate()
             for _ in 0..<300 where !app.isTerminated { try await Task.sleep(for: .milliseconds(50)) }
@@ -515,6 +527,9 @@ struct SoftwareUpdateTests {
         let latest = try await UpdateRelease.latest(current: current)
         let release = try #require(latest)
         let probe = LaunchProbe()
+        if ProcessInfo.processInfo.environment["CYDECK_UPDATE_HANDOFF_APP"] != nil {
+            try probe.requestHandoff(to: installed)
+        }
         let storage = UpdateStorage(root: dir.appendingPathComponent("continuity"))
         let first = try await UpdateInstaller.prepare(release, installed: installed, storage: storage, report: { _ in })
         let prepared = try await UpdateInstaller.prepare(release, installed: installed, storage: storage) {

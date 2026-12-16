@@ -80,6 +80,10 @@ struct UpdateRig {
     static let elbow = Point(-24, 82, 6)
     static let wrist = Point(-11.3, 70.4, 21)
 
+    static let rightShoulder = Point(16.5, 42.3, -1.5)
+    static let rightElbow = Point(24, 79, 6)
+    static let rightWrist = Point(11.3, 69.1, 21)
+
     // X follows the metacarpals, Y crosses the palm, Z fans the fingers.
     private static func basis(_ axis: Point, down: Point) -> simd_quatf {
         let x = simd_normalize(axis)
@@ -119,4 +123,42 @@ struct UpdateRig {
     func forearm(_ p: Point) -> Point { elbow + forearmRotation.act(p - Self.elbow) }
     func upperArm(_ p: Point) -> Point { shoulder + armRotation.act(p - Self.shoulder) }
     func body(_ p: Point) -> Point { shoulder + torsoRotation.act(p - Self.shoulder) }
+}
+
+extension UpdateRig {
+    /// Solve the two bones from a shoulder to a palm reaching toward the viewer.
+    /// The elbow pole points down and slightly out on each side.
+    struct OfferingArm {
+        let shoulder, elbow, wrist: Point
+        private let joint, pivot: Point
+        private let upper, lower, palm: simd_quatf
+
+        init(left: Bool) {
+            let side: Float = left ? -1 : 1
+            let base = left ? UpdateRig.shoulder : UpdateRig.rightShoulder
+            joint = left ? UpdateRig.elbow : UpdateRig.rightElbow
+            pivot = left ? UpdateRig.wrist : UpdateRig.rightWrist
+            shoulder = [side * 18, 44.5, 4]
+            wrist = [side * 9.6, left ? 68.6 : 68.2, left ? 50 : 48]
+            let span = wrist - shoulder
+            let axis = simd_normalize(span)
+            let pole = Point(side * 0.35, 1, 0)
+            let down = simd_normalize(pole - axis * simd_dot(axis, pole))
+            let a = simd_distance_squared(base, joint), b = simd_distance_squared(joint, pivot)
+            let along = (a - b + simd_length_squared(span)) / (2 * simd_length(span))
+            elbow = shoulder + axis * along + down * sqrt(max(0, a - along * along))
+            upper = simd_quatf(from: simd_normalize(joint - base), to: simd_normalize(elbow - shoulder))
+            lower = simd_quatf(from: simd_normalize(pivot - joint), to: simd_normalize(wrist - elbow))
+            let rest = Point(-side * 0.49, -0.39, 0.79)
+            let extended = Point(-side * 0.44, -0.18, 0.88)
+            palm = simd_quatf(from: simd_normalize(rest), to: simd_normalize(extended))
+        }
+
+        func skin(_ p: Point, upperArm: Bool, wristWeight: Float) -> Point {
+            if upperArm { return elbow + upper.act(p - joint) }
+            let forearm = elbow + lower.act(p - joint)
+            let hand = wrist + palm.act(p - pivot)
+            return simd_mix(forearm, hand, Point(repeating: wristWeight))
+        }
+    }
 }

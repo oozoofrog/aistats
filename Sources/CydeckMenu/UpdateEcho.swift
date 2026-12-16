@@ -158,7 +158,7 @@ struct UpdateEcho {
         stroke(.body, [6, 42, 7], [11, 41, 6], [13, 41, 5], [16, 43, 3], 0.2, 0.91, 35, 0.6)
         for side: Float in [-1, 1] {
             let n: Float = side < 0 ? 1 : -1
-            let shoulder = side < 0 ? UpdateRig.shoulder : Point(16.5, 42.3, -1.5)
+            let shoulder = side < 0 ? UpdateRig.shoulder : UpdateRig.rightShoulder
             let elbow = Self.elbow(side)
             stroke(.body, shoulder, [side*21, 53, 3], [side*13, 64, 4],
                    [side*13, 80, 3], 2.45, 1.8, 113, 0.56)
@@ -168,7 +168,7 @@ struct UpdateEcho {
                    [side*24, 58, 4], 0.8, 0.5, 66, 0.62)
             // One continuous skin from elbow through wrist to the knuckles.
             // Reserve the original side explicitly, even if a finger crosses X=0.
-            let wrist = side < 0 ? UpdateRig.wrist : Point(11.3, 69.1, 21)
+            let wrist = side < 0 ? UpdateRig.wrist : UpdateRig.rightWrist
             let hand = UpdateRig.restingHand
             func mirror(_ p: Point) -> Point { Point(-side * p.x, p.y, p.z) }
             func skin(_ p: Point, _ length: Float, _ brightness: Float) {
@@ -252,7 +252,7 @@ struct UpdateEcho {
     }()
 
     private static func elbow(_ side: Float) -> Point {
-        side < 0 ? UpdateRig.elbow : Point(24, 79, 6)
+        side < 0 ? UpdateRig.elbow : UpdateRig.rightElbow
     }
 
     func draw(_ out: inout PrimitiveEmitter, in rect: Rect2D, animated: Bool, pose: UpdatePose, rig: UpdateRig) {
@@ -405,22 +405,70 @@ private struct UpdateCube: SwiftalView {
         let axis = SIMD3<Float>(0.34, 0.62, 0.78)
         let divisions = min(7, max(4, Int(scale / 4)))
         let dot = max(side < 30 ? 0.55 : 0.81, scale * 0.030)
-        let initial = simd_quatf(angle: 0.42, axis: [1,0,0]) * simd_quatf(angle: -0.55, axis: [0,1,0])
-        func point(_ p: SIMD3<Float>, corner: Bool, tone: UInt32) {
-            out.spinningPoint(initial.act(p), about: center, axis: axis, rate: animated ? 0.20 : 0,
+        Self.forEachPoint(divisions: divisions) { p, edge in
+            let tone: UInt32 = edge == nil ? 0xe5ffff : edge == 1 ? 0x54baff : 0x6af5ff
+            out.spinningPoint(p * r, about: center, axis: axis, rate: animated ? 0.20 : 0,
                               focalDistance: 9 * r, color: ColorRGBA(hex: tone).opacity(ready ? 1 : 0.64),
-                              diameter: dot * (corner ? 1.58 : 1.05), glow: dot * (ready ? 0.65 : 0.32))
+                              diameter: dot * (edge == nil ? 1.58 : 1.05), glow: dot * (ready ? 0.65 : 0.32))
         }
+    }
+
+    static func forEachPoint(divisions: Int, emit: (SIMD3<Float>, Int?) -> Void) {
+        let tilt = simd_quatf(angle: 0.42, axis: [1,0,0]) * simd_quatf(angle: -0.55, axis: [0,1,0])
         for index in 0..<8 {
-            let vertex = SIMD3<Float>(index & 1 == 0 ? -r : r, index & 2 == 0 ? -r : r, index & 4 == 0 ? -r : r)
-            point(vertex, corner: true, tone: 0xe5ffff)
+            let v = SIMD3<Float>(index & 1 == 0 ? -1 : 1, index & 2 == 0 ? -1 : 1, index & 4 == 0 ? -1 : 1)
+            emit(tilt.act(v), nil)
             for edge in 0..<3 where index & (1 << edge) == 0 {
                 for step in 1..<divisions {
-                    var p = vertex
-                    p[edge] += 2 * r * Float(step) / Float(divisions)
-                    point(p, corner: false, tone: edge == 1 ? 0x54baff : 0x6af5ff)
+                    var p = v
+                    p[edge] += 2 * Float(step) / Float(divisions)
+                    emit(tilt.act(p), edge)
                 }
             }
         }
+    }
+}
+
+extension UpdateEcho {
+    // The receiving process already has the full next frame. Render the same
+    // figure in the particle pass so its ink cannot land on the new controls.
+    private static let offering: ParticleAttraction.BurstSource = {
+        let left = UpdateRig.OfferingArm(left: true), right = UpdateRig.OfferingArm(left: false)
+        let focus = Point(0, 52, 0)
+        let face = simd_quatf(angle: -0.66, axis: [0, 1, 0])
+        let ice = ColorRGBA(hex: 0xa1f6ff)
+        let body = cloud.map { g -> ParticleAttraction.BurstPoint in
+            let limb = g.left ? left : right
+            var p = g.p
+            switch g.part {
+            case .upperArm, .hand:
+                p = limb.skin(p, upperArm: g.part == .upperArm, wristWeight: g.wristWeight)
+            case .face:
+                let pivot = Point(0, 22, 0)
+                p = pivot + face.act(p - pivot) + [0, -1.6, 3]
+            case .body, .hair:
+                let near = SwiftalSharedComponents.smoothstep(5, 18, abs(p.x))
+                let turn = near * (1 - SwiftalSharedComponents.smoothstep(0, 22, abs(p.y - 45)))
+                p += (limb.shoulder - (g.left ? UpdateRig.shoulder : UpdateRig.rightShoulder)) * turn
+                if g.part == .hair { p.x -= (g.phase - 0.38) * g.drift * 3 }
+            }
+            let tint = SwiftalSharedComponents.lerpColor(g.ink, ice, min(1, g.reflection * 1.14))
+            return .init(from: (g.p - focus) * 0.88, to: p - focus, diameter: g.size * 1.4,
+                         color: tint.opacity(min(1, 1.38 * g.light)))
+        }
+        var cube = [ParticleAttraction.BurstPoint]()
+        UpdateCube.forEachPoint(divisions: 16) { v, edge in
+            let tint = edge == nil ? ColorRGBA(hex: 0xeaffff) : ColorRGBA(hex: 0x46dbff)
+            cube.append(.init(from: v * 4.3, to: v * 9.6, diameter: edge == nil ? 1.14 : 0.62, color: tint))
+        }
+        return .init(emitters: cube, surrounding: body)
+    }()
+
+    static func arrival(at point: Point2D, viewport: Size2D, release: Double) -> ParticleAttraction {
+        var burst = ParticleAttraction(center: point, protectedRadius: 1, strength: 1, pulseStart: release)
+        burst.playback = .burst
+        let scale = min(viewport.width / 100, max(1.8, (point.y - 5) / 53), 3.65)
+        burst.burstSource = offering.scaled(by: scale)
+        return burst
     }
 }

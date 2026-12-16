@@ -382,9 +382,7 @@ struct SwiftalMainPanelView: SwiftalView {
                 if state.holdsUpdate, case .arriving(let origin, let release) = state.softwareUpdate?.transit {
                     Canvas(size: size) { frame, out in
                         let point = Point2D(x: frame.x + origin.x, y: frame.y + origin.y)
-                        var burst = ParticleAttraction(center: point, protectedRadius: 1, strength: 1, pulseStart: release)
-                        burst.playback = .burst
-                        out.attractParticles(burst)
+                        out.attractParticles(UpdateEcho.arrival(at: point, viewport: size, release: release))
                     }
                 }
                 if state.holdsUpdate, let notice = state.softwareUpdate, notice.transit != nil {

@@ -9,7 +9,7 @@ This document preserves Cydeck's graphics architecture, visual language, shared-
 
 ## 1. Non-Negotiable Graphics Invariants
 
-1. **Pure Swiftal 0.13.1 Metal UI**: Both the Main Panel (menu bar dropdown & standalone window) and the X-Ray Overlay HUD render inside `SwiftalHostView` backed by the single shared `SwiftalMetalContext.shared()`. Do not reintroduce SwiftUI panels, `NSHostingController` panel shells, or per-widget offscreen image caches (`PanelHost.swift:334-345`, `OverlayHost.swift:582`).
+1. **Pure Swiftal 0.14.0 Metal UI**: Both the Main Panel (menu bar dropdown & standalone window) and the X-Ray Overlay HUD render inside `SwiftalHostView` backed by the single shared `SwiftalMetalContext.shared()`. Do not reintroduce SwiftUI panels, `NSHostingController` panel shells, or per-widget offscreen image caches (`PanelHost.swift:334-345`, `OverlayHost.swift:582`).
 2. **Zero-Layout GPU Motion**: Continuous motion (fan rotors, CRT scanlines/glitches/transitions, grid/shimmer/hazard/spark procedural effects, vertical scroll, sparkline GPU streams) MUST execute on the GPU via `Swiftal` primitives without triggering layout passes or main-run-loop animation timers.
 3. **Never Shed Animations at 100% CPU**: `HighLoadPolicy` throttles heavy process-table scans (2s/4s/6s backoff) and acquires a latency-critical `ActivityLease` (`HighLoadPolicy.swift:53-65`), but MUST NOT pause or drop UI animations under CPU saturation. Motion pauses only for visibility/occlusion, sleep, or `Reduce Motion`.
 4. **Zero Retained GPU Resources When Hidden**: Closing or hiding a panel/HUD host MUST detach its `SwiftalHostView`, release recreatable Metal resources back to `0 bytes`, and discard snapshots. Guarded by the 100-cycle regression test (`PanelLifecycleTests.swift`).
@@ -28,6 +28,8 @@ The app opts into `GPUMotionClock.usePersistentTimeline()` before creating any h
 ### Update particles and sound
 
 `UpdateProjection.swift` sets one `ParticleAttraction.Vortex` for the deck, alert and both HUD sizes. Inclination and roll use radians. Each cell starts at its original texel. Swiftal projects the moving point from a tilted disk and uses its projected velocity to orient the streak. Nearby particles grow and distant particles darken behind the focus. The shader derives the available radius from the live focus and viewport. The clock and cell coordinates determine the trajectory, so a restored scene needs no particle history or depth buffer.
+
+`UpdateEcho.arrival` supplies the receiving renderer with two poses of the same point cloud and the rotating cube. The new process uses the shared release time so a v1.10.0 sender can trigger the gesture. The hands move forward during the last 1.08 seconds before release. Only the cube emits fragments sampled from the new panel. Spatially correlated delays and velocity changes create uneven plumes. The panel settles before the 3.2-second handoff ends. The figure stays out of the sampled texture.
 
 `SoftwareUpdate` owns a single `UpdateSoundPlayer` across surfaces. The verified timestamp starts a 22-second intake. An early click advances the track to the final swell. Only the receiving process schedules the stereo burst at the shared release timestamp. Restoration seeks to the current offset and skips expired audio. Sound follows the app's sound effects setting and the visibility of the animation.
 
