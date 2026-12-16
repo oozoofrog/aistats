@@ -95,16 +95,47 @@ enum UpdateInstaller {
 
     typealias Progress = @Sendable (UpdatePhase) async -> Void
 
-    /// Leave only the verified bundle on the installation volume. No installed files change here.
-    static func prepare(_ release: UpdateRelease, installed: URL, report: @escaping Progress) async throws -> Prepared {
+    /// A force quit can leave a read-only image mounted while the candidate is being copied.
+    /// Confine cleanup to the staging directory belonging to this digest.
+    private static func clearVerification(_ scratch: URL) throws {
         let fm = FileManager.default
-        let folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: installed, create: true)
+        guard fm.fileExists(atPath: scratch.path) else { return }
+        let mount = scratch.appendingPathComponent("volume")
+        guard try scratch.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw UpdateFailure.invalid
+        }
+        if fm.fileExists(atPath: mount.path) {
+            let info = try mount.resourceValues(forKeys: [.isSymbolicLinkKey, .isVolumeKey])
+            guard info.isSymbolicLink != true else { throw UpdateFailure.invalid }
+            if info.isVolume == true { try run("/usr/bin/hdiutil", ["detach", mount.path]) }
+        }
+        try fm.removeItem(at: scratch)
+    }
+
+    /// Leave the verified bundle in staging. No installed files change here.
+    static func prepare(_ release: UpdateRelease, installed: URL, storage: UpdateStorage? = nil,
+                        report: @escaping Progress) async throws -> Prepared {
+        let fm = FileManager.default
+        guard release.isValid else { throw UpdateFailure.invalid }
+        let folder = try storage?.workspace(for: release) ??
+            fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: installed, create: true)
         var prepared = false
-        defer { if !prepared { try? fm.removeItem(at: folder) } }
+        defer { if !prepared && storage == nil { try? fm.removeItem(at: folder) } }
+        let scratch = folder.appendingPathComponent("verification", isDirectory: true)
+        try clearVerification(scratch)
+        if let staged = storage?.staged(for: release) {
+            await report(.verifying)
+            do { try await revalidate(staged, installed: installed) }
+            catch UpdateFailure.invalid {
+                await staged.discard()
+                throw UpdateFailure.invalid
+            }
+            return staged
+        }
         let disk = folder.appendingPathComponent(release.fileName)
         for attempt in 0...3 {
             try Task.checkCancellation()
-            await report(.downloading(0))
+            await report(.downloading(storage?.downloaded(release) ?? 0))
             do {
                 try await release.download(to: disk) { value in
                     await report(.downloading(value))
@@ -118,23 +149,52 @@ enum UpdateInstaller {
         try Task.checkCancellation()
         await report(.verifying)
         try Task.checkCancellation()
-        _ = try stage(release, disk: disk, in: folder)
-        try fm.removeItem(at: disk)
+        // Publish only the finished, verified candidate with one same-volume rename.
+        try UpdateStorage.directory(scratch)
+        defer { try? clearVerification(scratch) }
+        let verified = try stage(release, disk: disk, in: scratch)
         try verifyUpgrade(release, installed: installed)
         try Task.checkCancellation()
+        try fm.moveItem(at: verified, to: folder.appendingPathComponent("Cydeck.app"))
+        try fm.removeItem(at: disk)
         prepared = true
         return Prepared(release: release, folder: folder)
     }
 
-    /// Consent may arrive hours later. Revalidate both sides immediately before the exchange.
-    static func commit(_ prepared: Prepared, installed: URL, launch: @escaping @Sendable () async -> Bool) async throws {
-        var preserveBackup = false
-        defer { if !preserveBackup { try? FileManager.default.removeItem(at: prepared.folder) } }
+    static func revalidate(_ prepared: Prepared, installed: URL) async throws {
         try verifyCandidate(prepared.candidate, for: prepared.release)
         try verifyUpgrade(prepared.release, installed: installed)
+    }
+
+    /// Consent may arrive hours later. Revalidate both sides immediately before the exchange.
+    static func commit(_ prepared: Prepared, installed: URL, launch: @escaping @Sendable () async -> Bool) async throws {
+        let fm = FileManager.default
+        var preserveBackup = false
+        var local: URL?
+        defer {
+            if !preserveBackup {
+                if let local { try? fm.removeItem(at: local) }
+                try? fm.removeItem(at: prepared.folder)
+            }
+        }
+        var candidate = prepared.candidate
+        try verifyCandidate(candidate, for: prepared.release)
+        try verifyUpgrade(prepared.release, installed: installed)
         try Task.checkCancellation()
+        // RENAME_SWAP requires both bundles to be on the same volume. The user's
+        // Application Support directory can be on a different disk from Applications.
+        let sourceDevice = try fm.attributesOfItem(atPath: candidate.path)[.systemNumber] as? NSNumber
+        let targetDevice = try fm.attributesOfItem(atPath: installed.path)[.systemNumber] as? NSNumber
+        if sourceDevice != targetDevice {
+            let folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: installed, create: true)
+            local = folder
+            candidate = folder.appendingPathComponent("Cydeck.app")
+            try fm.copyItem(at: prepared.candidate, to: candidate)
+            try verifyCandidate(candidate, for: prepared.release)
+            try Task.checkCancellation()
+        }
         do {
-            try await replace(installed: installed, candidate: prepared.candidate, launch: launch)
+            try await replace(installed: installed, candidate: candidate, launch: launch)
         } catch UpdateFailure.recovery {
             preserveBackup = true
             throw UpdateFailure.recovery

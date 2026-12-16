@@ -2,7 +2,8 @@ import AppKit
 import Combine
 import Swiftal
 
-/// One shared action in the model badge or at the top of the independent menu alert.
+/// Keep retries and status in the badge. A verified package owns the install action
+/// whenever the alert or system view can show the signal.
 struct UpdateCard: SwiftalView {
     static let badgeHeight: Float = 24
     static let alertHeight: Float = 210
@@ -12,6 +13,8 @@ struct UpdateCard: SwiftalView {
     var dismiss: (@Sendable () -> Void)? = nil
     var language = L10n.language
     var options = DisplayOptions()
+
+    private var signalWidth: Float { min(166, width * 0.446) }
 
     private var alert: Bool { dismiss != nil }
     private var height: Float { alert ? Self.alertHeight : Self.badgeHeight }
@@ -25,12 +28,16 @@ struct UpdateCard: SwiftalView {
     }
 
     var body: some SwiftalView {
-        L10n.withLocale(language.rawValue) { content }
+        L10n.withLocale(language.rawValue) {
+            if alert {
+                return AnySwiftalView(Viewport3D(id: "update.alert", depthBuffer: .off) { content })
+            }
+            return AnySwiftalView(content)
+        }
     }
 
     private var content: some SwiftalView {
-        let status = [notice.phase.title, notice.versionLine, notice.detail == notice.versionLine ? "" : notice.detail]
-            .filter { !$0.isEmpty }.joined(separator: " · ")
+        let status = notice.spokenStatus
         let actionWidth = alert ? min(167, width - 155) : width
         let actionHeight: Float = alert ? 32 : Self.badgeHeight
         return ZStack(alignment: .topLeading) {
@@ -50,9 +57,17 @@ struct UpdateCard: SwiftalView {
                 .focusable(id: "update.dismiss", action: dismiss)
                 .cursor(.pointingHand)
                 .accessibility(identifier: "update.dismiss", label: L10n.text("action.close"), role: .button)
+                .inert(notice.holdsScreen(options))
                 .padding(EdgeInsets(top: 10, leading: width - 39))
             }
-            if let action = notice.phase.action {
+            if alert, let echo = UpdateEcho(notice.phase, reduceMotion: options.reduceMotion, transit: notice.transit) {
+                let pose = UpdatePose(focus: Point2D(x: width / 2, y: height / 2), spread: signalWidth * 1.16,
+                                      side: signalWidth * UpdateEcho.package.width / 150)
+                UpdateSignal(echo: echo, pose: pose, size: Size2D(width: width, height: height), options: options,
+                             animated: !options.reduceMotion, install: install, language: language, pulse: notice.verifiedAt,
+                             versionLine: notice.versionLine)
+            }
+            if !(alert && notice.phase == .ready), let action = notice.phase.action {
                 Canvas { frame, out in
                     L10n.withLocale(language.rawValue) { drawAction(&out, frame, action) }
                 }
@@ -136,16 +151,7 @@ struct UpdateCard: SwiftalView {
 
     private func drawBadge(_ out: inout PrimitiveEmitter, _ f: Rect2D) {
         out.chamferRect(f, cut: 4, fill: Ink.ground.rgba)
-        let label: String
-        if case .downloading(let n) = notice.phase {
-            label = f.width < 112 ? "↓  \(n)%" : "\(notice.phase.title)  \(n)%"
-            let track = Rect2D(x: f.x + 5, y: f.maxY - 4, width: f.width - 10, height: 2)
-            out.roundedRect(track, fill: Ink.track.rgba)
-            out.roundedRect(Rect2D(x: track.x, y: track.y, width: track.width * Float(n) / 100, height: 2), fill: color)
-        } else {
-            label = notice.phase.title
-        }
-        fitBadge(&out, label, Rect2D(x: f.x + 3, y: f.y, width: f.width - 6, height: f.height - 2),
+        fitBadge(&out, notice.phase.title, Rect2D(x: f.x + 3, y: f.y, width: f.width - 6, height: f.height - 2),
                    FontSpec(size: 11, weight: .bold), color)
     }
 
@@ -158,20 +164,22 @@ struct UpdateCard: SwiftalView {
         out.chamferRect(f, cut: 12, fill: Ink.ground.rgba, border: color.opacity(0.8), borderWidth: 1)
         out.roundedRect(rect(13, 1, 90, 2), fill: color)
         out.fitted("CYDECK", rect(16, 15, 84, 21), FontSpec(family: "Orbitron-Black", size: 13, tracking: 1), color)
-        if let echo = UpdateEcho(phase, reduceMotion: options.reduceMotion) {
-            echo.draw(&out, in: rect(8, 48, 114, 114), animated: !options.reduceMotion)
+        let hasSignal = UpdateEcho(phase, reduceMotion: options.reduceMotion, transit: notice.transit) != nil
+        if hasSignal {
+            let line = notice.versionLine + (notice.release == nil ? "" : "  ·  " + notice.downloadSize)
+            out.fitted(line, rect(99, 15, width - 144, 21), mono, Ink.muted.rgba, alignment: .center)
         } else {
             let done = phase == .complete || phase == .current
             let symbol = done ? "✓" : phase == .checking || phase == .restarting ? "↻" : "!"
             out.circle(rect(37, 77, 56, 56), fill: color, ringWidth: 1.5)
             out.label(symbol, rect(37, 77, 56, 56), FontSpec(size: 25, weight: .bold), color)
-        }
-        let space = width - 144
-        let titleFont = fitting(phase.title, FontSpec(size: 18, weight: .bold), width: space)
-        out.fitted(phase.title, rect(128, 69, space, 24), titleFont, Ink.text.rgba)
-        out.fitted(notice.versionLine, rect(128, 98, space, 17), mono, color)
-        if notice.release != nil {
-            out.fitted(notice.downloadSize, rect(128, 120, space, 16), mono, Ink.muted.rgba)
+            let space = width - 144
+            let titleFont = fitting(phase.title, FontSpec(size: 18, weight: .bold), width: space)
+            out.fitted(phase.title, rect(128, 69, space, 24), titleFont, Ink.text.rgba)
+            out.fitted(notice.versionLine, rect(128, 98, space, 17), mono, color)
+            if notice.release != nil {
+                out.fitted(notice.downloadSize, rect(128, 120, space, 16), mono, Ink.muted.rgba)
+            }
         }
         out.roundedRect(rect(16, 164, width - 32, 1), fill: Ink.track.rgba)
         if case .downloading(let percent) = phase {
@@ -183,6 +191,9 @@ struct UpdateCard: SwiftalView {
                                 fill: i * 100 < 16 * percent ? color : Ink.track.rgba)
             }
             out.fitted(notice.detail, rect(width - textWidth - 16, 177, textWidth, 18), mono, Ink.text.rgba)
+        } else if hasSignal {
+            out.fitted(phase.action ?? phase.title, rect(16, 173, width - 32, 24),
+                       FontSpec(size: 14, weight: .bold), color, alignment: .center)
         } else {
             let hint = notice.detail == notice.versionLine ? L10n.text("update.source") : notice.detail
             out.fitted(hint, rect(16, 176, width - 32, 19), FontSpec(size: 12), Ink.text.rgba)
@@ -192,11 +203,14 @@ struct UpdateCard: SwiftalView {
 
 @MainActor
 final class UpdateAlert {
+    var onDismiss: (() -> Void)?
     private var window: NSPanel?
     private var state: Signal<UpdateNotice>?
     private var displayChanges: AnyCancellable?
     var install: ((UpdateNotice) -> Void)?
     var isVisible: Bool { window?.isVisible == true }
+    var isExposed: Bool { isVisible && window?.occlusionState.contains(.visible) == true }
+    var visibleFrame: CGRect? { isVisible ? window?.frame : nil }
 
     func show(_ notice: UpdateNotice, under anchor: CGRect?, avoiding deck: CGRect?) {
         if let state { state.value = notice; return }
@@ -215,7 +229,7 @@ final class UpdateAlert {
         let commit: @Sendable (UpdateNotice) -> Void = { [weak self] displayed in
             Task { @MainActor in self?.install?(displayed) }
         }
-        let close: @Sendable () -> Void = { [weak self] in Task { @MainActor in self?.close() } }
+        let close: @Sendable () -> Void = { [weak self] in Task { @MainActor in self?.onDismiss?() ?? self?.close() } }
         guard let host = try? SwiftalHostView(clearColor: .clear, context: SwiftalMetalContext.shared(), content: {
             let displayed = signal.value
             UpdateCard(notice: displayed, width: Float(size.width), install: { commit(displayed) }, dismiss: close, options: options.value)
@@ -223,6 +237,7 @@ final class UpdateAlert {
         let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        panel.hasShadow = false
         panel.level = .popUpMenu
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false

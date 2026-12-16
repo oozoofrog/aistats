@@ -12,6 +12,10 @@ struct MorphTargets: Equatable, Sendable {
     let schematicRect: Rect2D
     let metricRects: [MetricID: Rect2D]
 
+    static var stageTop: Float {
+        Float(S.panelInset + S.headerHeight + S.sectionGap + S.xs + 24 + S.rowGap)
+    }
+
     static func extract(from scene: RenderScene?, panelSize: CGSize) -> MorphTargets {
         let size = Size2D(width: Float(panelSize.width), height: Float(panelSize.height))
         let inset = Float(S.panelInset)
@@ -21,7 +25,6 @@ struct MorphTargets: Equatable, Sendable {
         let columns = MacAnatomyLayout.columns(for: CGFloat(contentWidth))
         // `Z0 SYS` at rest with zero scroll: header (CYDECK slab + Z-depth rail), the stratum scroll's top inset,
         // then the INTERNAL ↔ IMPLANTS mode bar.
-        let stageTop = inset + headerHeight + Float(S.sectionGap) + Float(S.xs) + 24 + Float(S.rowGap)
         let stageH = Float(MacAnatomyLayout.stageHeight)
         let fallbackGauge = Rect2D(x: inset, y: stageTop, width: Float(columns.gauge), height: stageH)
 
@@ -93,14 +96,15 @@ struct HUDElementGeometry: Equatable, Sendable {
 
     /// Computes exact top-down HUD internal rects inside `hudRect`, uniformly scaled by `scale`
     /// (`1.0` at rest; `1.07` when handing off directly from compact HUD hover bloom so zero pixels jump).
-    static func compute(presentation p: OverlayPresentation, hudRect: Rect2D, scale: Float = 1) -> HUDElementGeometry {
+    static func compute(presentation p: OverlayPresentation, hudRect: Rect2D, scale: Float = 1,
+                        hasUpdate: Bool = false) -> HUDElementGeometry {
         let s = CGFloat(max(0.5, scale))
         let xray = p.style == .xray
         let w = CGFloat(hudRect.width) / s
         let ox = CGFloat(hudRect.x), oy = CGFloat(hudRect.y)
         let right = w - (xray ? 12 : 17)
         let badgeWidth: CGFloat = p.showsAgentBadge ? p.badgeWidth - (xray ? 10 : 0) : 0
-        let x: CGFloat = xray ? 90 : 17
+        let x = gaugeX(xray: xray, hasUpdate: hasUpdate)
         let y: CGFloat = xray ? 26 : 24
 
         let schematicRect: Rect2D? = xray
@@ -108,7 +112,7 @@ struct HUDElementGeometry: Equatable, Sendable {
             : nil
         let gaugeBounds = Rect2D(ox + x * s, oy + (y - 16) * s, 15 * s, 34 * s)
 
-        let start = x + (xray ? 16 : 22)
+        let start = x + (xray || hasUpdate ? 16 : 22)
         let reserved = xray ? 0 : badgeWidth
         var metricSlots: [MetricID: MetricSlot] = [:]
         if !p.cells.isEmpty {
@@ -134,6 +138,10 @@ struct HUDElementGeometry: Equatable, Sendable {
                                   metricSlots: metricSlots, telemetryRect: telemetryRect,
                                   footerRight: ox + footerRight * s, footerY: oy + (xray ? 63 : 24) * s,
                                   badgeWidth: badgeWidth * s, telemetryWidth: pillWidth * s)
+    }
+
+    static func gaugeX(xray: Bool, hasUpdate: Bool) -> CGFloat {
+        xray ? 90 : (hasUpdate ? 49 : 17)
     }
 
     /// Converts AppKit bottom-up screen rects into Swiftal top-down coordinates inside `panelFrame`.
@@ -188,6 +196,14 @@ struct SwiftalMorphState: Sendable {
     var startScale: Float = 1
     /// The deck's `expansion`: `0.0` = compact HUD layout, `1.0` = expanded Main Panel layout.
     var progress: Float = 0
+    var update: UpdateNotice?
+    var landing: UpdatePose?
+
+    var updatePose: UpdatePose? {
+        guard let landing else { return nil }
+        return UpdatePose.compact(xray: hud.style == .xray, bounds: hudRectInPanel, scale: startScale)
+            .toward(landing, at: geometry)
+    }
 
     var panelBounds: Rect2D { Rect2D(x: 0, y: 0, width: targets.panelSize.width, height: targets.panelSize.height) }
 
@@ -281,6 +297,21 @@ struct SwiftalMorphView: SwiftalView {
                 drawMovingCards(&out)
             }
             .zIndex(1)
+            if let pose = state.updatePose, let notice = state.update, let phase = notice.signalPhase,
+               let echo = UpdateEcho(phase, reduceMotion: state.theme.options.reduceMotion, transit: notice.transit) {
+                let t = state.geometry
+                let clip = state.containerRect().rect
+                let gain: Float = state.hud.worstFault == .none ? 1 : t
+                Viewport3D(id: "update.flight", depthBuffer: .off) {
+                    UpdateArtwork(echo: echo, pose: pose.moved(x: -clip.x, y: -clip.y), size: clip.size,
+                                  animated: true, gain: state.theme.options.gutterEffects ? gain : 0,
+                                  pulse: notice.verifiedAt)
+                }
+                .frame(width: clip.width, height: clip.height)
+                .clipped()
+                .padding(EdgeInsets(top: clip.y, leading: clip.x))
+                .zIndex(2)
+            }
         }
         .frame(width: state.targets.panelSize.width, height: state.targets.panelSize.height)
         .zIndex(10)
@@ -288,7 +319,8 @@ struct SwiftalMorphView: SwiftalView {
 
     private func drawBase(_ out: inout PrimitiveEmitter) {
         let t = state.geometry
-        let hudGeo = HUDElementGeometry.compute(presentation: state.hud, hudRect: state.hudRectInPanel, scale: state.startScale)
+        let hudGeo = HUDElementGeometry.compute(presentation: state.hud, hudRect: state.hudRectInPanel,
+                                                 scale: state.startScale, hasUpdate: state.landing != nil)
         let options = state.theme.options
         let detail = (options.increaseContrast ? Ink.text : Ink.muted).rgba
 
@@ -328,7 +360,8 @@ struct SwiftalMorphView: SwiftalView {
 
     private func drawMovingCards(_ out: inout PrimitiveEmitter) {
         let t = state.geometry
-        let hudGeo = HUDElementGeometry.compute(presentation: state.hud, hudRect: state.hudRectInPanel, scale: state.startScale)
+        let hudGeo = HUDElementGeometry.compute(presentation: state.hud, hudRect: state.hudRectInPanel,
+                                                 scale: state.startScale, hasUpdate: state.landing != nil)
         let options = state.theme.options
         let detail = (options.increaseContrast ? Ink.text : Ink.muted).rgba
 
@@ -580,7 +613,9 @@ struct SwiftalDeckView: SwiftalView {
                                  selectedMetric: state.selectedMetric, selectedImplant: state.selectedImplant,
                                  implantBlend: state.implantBlend,
                                  startScale: layer.startScale,
-                                 progress: SwiftalSharedComponents.clamp01(layer.expansion))
+                                 progress: SwiftalSharedComponents.clamp01(layer.expansion),
+                                 update: state.softwareUpdate,
+                                 landing: state.softwareUpdate?.signalPhase == nil ? nil : state.updatePose())
     }
 
     var body: some SwiftalView {

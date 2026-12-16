@@ -506,6 +506,13 @@ import Testing
         let bodies = Body.allCases
         for cycle in 0..<100 {
             let body = bodies[cycle % bodies.count]
+            // Exercise all three layouts independently of the last tab a previous test opened.
+            // Write the in-memory signal only, leaving persisted preferences untouched.
+            if body == .processes {
+                let tabs = ProcessTab.allCases
+                let tab = tabs[(cycle / bodies.count) % tabs.count]
+                panel.processController.state.value = SwiftalProcessPanelState(tab: tab)
+            }
             // Each cycle is a synchronous open/render/close burst on the main actor; yield between bursts so
             // timing-sensitive tests in parallel suites (hover dwell, transition polls) keep getting turns.
             try await Task.sleep(for: .milliseconds(20))
@@ -523,7 +530,13 @@ import Testing
                 _ = try host.metalView.renderer.renderOffscreen(scene: scene, screenEffect: .off)
                 let live = host.resourceSnapshot()
                 try #require(live.geometryBufferBytes > 0 && live.glyphBufferBytes > 0)
-                #expect(scene.meshes3D.isEmpty && live.depthTextureBytes == 0 && live.meshBufferBytes == 0, "\(body)")
+                #expect(scene.meshes3D.isEmpty && live.depthTextureBytes == 0, "\(body)")
+                // Swiftal 0.10 reports the spatial transform table under meshBufferBytes.
+                // Its 80-byte entries are inline up to 4 KiB. Only TRACE exceeds that
+                // limit in this fixture. No other allocation is expected, even while live.
+                let tableBytes = (scene.viewports3D.count + scene.spatialLayers.count) * 80
+                let trace = body == .processes && panel.processController.state.peek().tab == .trace
+                #expect(live.meshBufferBytes == (trace && tableBytes > 4096 ? tableBytes : 0), "\(body)")
                 panel.close()
             }
             // Every byte comes back; only the shared pipeline cache may warm up (it is never per panel).

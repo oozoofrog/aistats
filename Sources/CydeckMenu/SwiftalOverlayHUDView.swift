@@ -19,6 +19,13 @@ struct SwiftalOverlayState: Equatable, Sendable {
     var availableWidth: CGFloat?
     var fanRotors: [GPURotor] = []
     var sparkPhaseOverride: Double? = nil
+    var updatePhase: UpdatePhase?
+    var updateVerifiedAt: Double?
+    var updateTransit: UpdateTransit?
+
+    var updateEcho: UpdateEcho? {
+        updatePhase.flatMap { UpdateEcho($0, reduceMotion: theme.options.reduceMotion, transit: updateTransit) }
+    }
 
     var proceduralSparks: Bool {
         presentation.sparkPhase != nil && sparkPhaseOverride == nil && !theme.options.reduceMotion
@@ -59,10 +66,11 @@ struct SwiftalOverlayHUDView: SwiftalView {
         let pillWidth = telemetry.isEmpty ? 0 : min(available, CGFloat(telemetry.count * 6 + 12))
         let footerRight = xray ? (90 + right + pillWidth + badgeWidth) / 2 : right
         let summary = ([L10n.text("hud.label")] + p.cells.map(\.spoken)).joined(separator: ", ")
+            + (state.updatePhase.map { ", " + $0.title } ?? "")
         let size = state.viewport
-        let x: CGFloat = xray ? 90 : 17
+        let x = HUDElementGeometry.gaugeX(xray: xray, hasUpdate: state.updateEcho != nil)
         let y: CGFloat = xray ? 26 : 24
-        let start = x + (xray ? 16 : 22)
+        let start = x + (xray || state.updateEcho != nil ? 16 : 22)
         let reserved = xray ? 0 : badgeWidth
         let cellWidth = p.cells.isEmpty ? 0 : (right - reserved - start) / CGFloat(p.cells.count)
         let cellTop = Float(max(2, y - 19))
@@ -74,6 +82,12 @@ struct SwiftalOverlayHUDView: SwiftalView {
                 }
                 if xray {
                     xrayCutawayLayer
+                }
+                if let echo = state.updateEcho {
+                    let pose = UpdatePose.compact(xray: xray, bounds: Rect2D(width: size.width, height: size.height))
+                    UpdateArtwork(echo: echo, pose: pose, size: size, animated: true,
+                                  gain: options.gutterEffects && p.worstFault == .none ? 1 : 0,
+                                  pulse: state.updateVerifiedAt)
                 }
                 gaugeLayer(originX: x, originY: y)
                 if p.cells.isEmpty {

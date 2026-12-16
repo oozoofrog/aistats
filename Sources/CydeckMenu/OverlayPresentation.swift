@@ -149,7 +149,7 @@ struct CutawayReadings: Equatable {
 }
 
 /// Maintains phase-continuous `GPURotor` state for every fan slot in a Mac chassis.
-struct FanRotorBank: Equatable, Sendable {
+struct FanRotorBank: Equatable, Sendable, Codable {
     private(set) var rotors: [GPURotor] = []
 
     var isSpinning: Bool { rotors.contains { $0.isSpinning } }

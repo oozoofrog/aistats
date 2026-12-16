@@ -1,0 +1,1535 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Cydeck × Swiftal — Spatial 3D Depth Studio (INTERNAL ↔ IMPLANTS)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Orbitron:wght@700;900&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --ground: #090A15;
+    --surface: #111631;
+    --cyan: #35F6FF;
+    --amber: #FFB000;
+    --green: #39FFAA;
+    --magenta: #FF63BF;
+    --yellow: #FCEE09;
+    --danger: #FF858A;
+    --fury: #FF2A3D;
+    --blue: #607FFF;
+    --text: #E2E6FF;
+    --muted: #B5C1E3;
+    --track: #353761;
+    --font-display: 'Orbitron', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 22% 18%, #151c3f 0%, #070812 62%, #04050b 100%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+    min-height: 100vh;
+    padding: 24px 28px 40px;
+    overflow-x: hidden;
+  }
+
+  .studio-header {
+    max-width: 1320px;
+    margin: 0 auto 20px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    border-bottom: 1px solid rgba(53,246,255,0.22);
+    padding-bottom: 14px;
+  }
+  .studio-title {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .studio-kicker {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    color: var(--cyan);
+    text-transform: uppercase;
+  }
+  .studio-title h1 {
+    font-family: var(--font-display);
+    font-size: 20px;
+    letter-spacing: 0.06em;
+    color: var(--yellow);
+  }
+  .studio-sub {
+    font-size: 12.5px;
+    color: var(--muted);
+    max-width: 680px;
+    line-height: 1.45;
+  }
+
+  .studio-grid {
+    max-width: 1320px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: 396px minmax(0, 1fr);
+    gap: 28px;
+    align-items: start;
+  }
+
+  /* Control Dock */
+  .right-col {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .control-card {
+    background: rgba(17, 22, 49, 0.86);
+    border: 1px solid rgba(53,246,255,0.28);
+    border-radius: 12px;
+    padding: 16px 18px;
+    backdrop-filter: blur(12px);
+  }
+  .section-label {
+    font-family: var(--font-display);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    color: var(--cyan);
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .section-label span.hint {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+  }
+
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .pill-btn {
+    background: var(--ground);
+    color: var(--muted);
+    border: 1px solid rgba(96,127,255,0.4);
+    border-radius: 7px;
+    padding: 8px 11px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    text-align: left;
+    flex: 1 1 160px;
+  }
+  .pill-btn strong {
+    display: block;
+    font-family: var(--font-display);
+    font-size: 10.5px;
+    letter-spacing: 0.05em;
+    color: var(--text);
+    margin-bottom: 2px;
+  }
+  .pill-btn:hover { border-color: var(--cyan); color: var(--text); }
+  .pill-btn.active {
+    background: rgba(53,246,255,0.13);
+    border-color: var(--cyan);
+    color: var(--text);
+    box-shadow: 0 0 14px rgba(53,246,255,0.22);
+  }
+  .pill-btn.active strong { color: var(--cyan); }
+  .pill-btn.magenta.active {
+    background: rgba(255,99,191,0.14);
+    border-color: var(--magenta);
+    box-shadow: 0 0 14px rgba(255,99,191,0.24);
+  }
+  .pill-btn.magenta.active strong { color: var(--magenta); }
+
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 6px;
+  }
+  .slider-row input[type="range"] {
+    flex: 1;
+    accent-color: var(--cyan);
+    cursor: pointer;
+  }
+  .slider-val {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--yellow);
+    width: 112px;
+    text-align: right;
+  }
+
+  .toggle-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .chip-toggle {
+    background: var(--ground);
+    border: 1px solid rgba(181,193,227,0.28);
+    color: var(--muted);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    cursor: pointer;
+    transition: 0.15s;
+  }
+  .chip-toggle.on {
+    border-color: var(--yellow);
+    color: var(--yellow);
+    background: rgba(252,238,9,0.1);
+  }
+  .chip-toggle.danger.on {
+    border-color: var(--fury);
+    color: var(--fury);
+    background: rgba(255,42,61,0.14);
+  }
+
+  /* 380pt Live Cydeck Panel */
+  .panel-shell {
+    width: 380px;
+    border-radius: 12px;
+    background: var(--ground);
+    border: 1px solid rgba(53,246,255,0.42);
+    box-shadow: 0 24px 64px rgba(0,0,0,0.68), 0 0 24px rgba(53,246,255,0.14);
+    padding: 16px;
+    position: relative;
+    overflow: hidden;
+    background-image:
+      linear-gradient(rgba(53,246,255,0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(53,246,255,0.035) 1px, transparent 1px);
+    background-size: 20px 20px;
+  }
+  .panel-shell.overdrive {
+    border-color: rgba(255,42,61,0.78);
+    box-shadow: 0 24px 64px rgba(0,0,0,0.74), inset 0 0 38px rgba(255,42,61,0.24), 0 0 26px rgba(255,42,61,0.25);
+  }
+
+  .panel-header-bar {
+    height: 42px;
+    background: var(--yellow);
+    clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px 0 12px;
+    margin-bottom: 6px;
+  }
+  .wordmark {
+    font-family: var(--font-display);
+    font-weight: 900;
+    font-size: 20px;
+    color: var(--ground);
+    letter-spacing: 0.06em;
+  }
+  .hw-badge {
+    background: var(--ground);
+    color: var(--yellow);
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    padding: 5px 10px;
+    clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 4px, 100% 100%, 4px 100%, 0 calc(100% - 4px));
+  }
+
+  .sub-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    margin-bottom: 10px;
+  }
+  .sub-header .sys {
+    color: var(--cyan);
+    font-weight: 700;
+    font-family: var(--font-mono);
+  }
+  .sub-header .depth-readout {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+
+  /* Sliding Depth Mode Bar */
+  .mode-bar {
+    position: relative;
+    height: 26px;
+    background: var(--surface);
+    border: 1px solid rgba(53,246,255,0.4);
+    border-radius: 5px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-bottom: 10px;
+    overflow: hidden;
+    cursor: pointer;
+    user-select: none;
+  }
+  .mode-pill {
+    position: absolute;
+    top: 1px; bottom: 1px; left: 1px;
+    width: calc(50% - 2px);
+    background: var(--cyan);
+    border-radius: 4px;
+    transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), background 0.34s ease;
+    pointer-events: none;
+  }
+  .mode-btn {
+    position: relative;
+    z-index: 2;
+    background: transparent;
+    border: none;
+    font-family: var(--font-display);
+    font-size: 9.5px;
+    letter-spacing: 0.05em;
+    color: var(--cyan);
+    cursor: pointer;
+    transition: color 0.25s;
+  }
+  .mode-btn.right { color: var(--magenta); }
+  .mode-btn.active { color: var(--ground); }
+
+  /* 3D Spatial Viewport */
+  .spatial-viewport {
+    position: relative;
+    width: 348px;
+    height: 214px;
+    perspective: 720px;
+    perspective-origin: 50% 50%;
+    margin-bottom: 10px;
+    transition: height 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .spatial-viewport.tall {
+    height: 268px;
+  }
+  .spatial-world {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transform-style: preserve-3d;
+    transition: transform 0.14s ease-out;
+  }
+  canvas#spatialCanvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+
+  /* Inspector Card */
+  .inspector-card {
+    background: var(--surface);
+    border: 1.5px solid var(--cyan);
+    border-radius: 8px;
+    padding: 11px 12px;
+    margin-bottom: 10px;
+    transition: border-color 0.25s ease;
+  }
+  .insp-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    margin-bottom: 5px;
+  }
+  .insp-tag {
+    font-family: var(--font-display);
+    font-size: 11px;
+    color: var(--cyan);
+  }
+  .insp-meta {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .insp-value {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 17px;
+    color: var(--text);
+    margin-bottom: 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .insp-detail {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .heatbar {
+    display: grid;
+    grid-template-columns: repeat(20, 1fr);
+    gap: 2px;
+    height: 5px;
+  }
+  .heatbar span {
+    background: var(--track);
+    border-radius: 1px;
+  }
+  .heatbar span.lit { background: var(--cyan); }
+
+  /* Footer hint inside panel */
+  .panel-hint {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    padding-top: 4px;
+    border-top: 1px solid rgba(53,55,97,0.7);
+  }
+
+  /* Comparison Matrix (3x variants at a glance) */
+  .matrix-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .mini-card {
+    background: var(--ground);
+    border: 1px solid rgba(96,127,255,0.34);
+    border-radius: 10px;
+    padding: 10px;
+    cursor: pointer;
+    transition: border-color 0.18s, transform 0.18s;
+  }
+  .mini-card:hover {
+    border-color: var(--cyan);
+    transform: translateY(-2px);
+  }
+  .mini-card.selected {
+    border-color: var(--yellow);
+    box-shadow: 0 0 18px rgba(252,238,9,0.16);
+  }
+  .mini-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+  .mini-card-title {
+    font-family: var(--font-display);
+    font-size: 10.5px;
+    color: var(--yellow);
+  }
+  .mini-card-badge {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--cyan);
+    background: rgba(53,246,255,0.12);
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  .mini-canvas {
+    width: 100%;
+    height: 162px;
+    display: block;
+    border-radius: 6px;
+    background: #070914;
+    margin-bottom: 7px;
+  }
+  .mini-desc {
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+
+  /* Swiftal 3D API callout */
+  .api-box {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.5;
+    background: #070812;
+    border: 1px solid rgba(255,99,191,0.3);
+    border-radius: 8px;
+    padding: 12px 14px;
+    color: #c8d2ff;
+    overflow-x: auto;
+  }
+  .api-box .kw { color: var(--magenta); }
+  .api-box .ty { color: var(--cyan); }
+  .api-box .num { color: var(--yellow); }
+  .api-box .cm { color: #6e7aa8; }
+
+  @media (max-width: 1080px) {
+    .studio-grid { grid-template-columns: 1fr; }
+    .panel-shell { margin: 0 auto; }
+    .matrix-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <header class="studio-header">
+    <div class="studio-title">
+      <div class="studio-kicker">Cydeck v1.2 Spatial Layer Prototype · Swiftal Pure-Metal 3D Camera</div>
+      <h1>INTERNAL ↔ IMPLANTS — SPATIAL DEPTH ZOOM STUDIO</h1>
+      <div class="studio-sub">
+        탭 전환 대신 <strong>카메라가 Z축으로 줌아웃</strong>하며 <code>INTERNAL</code>이 중앙 라이브 코어로 축소되고, 그 바깥 공간으로 외장 기기들이 나타나는 9가지 조합(중앙 코어 3안 × 외장 배치 3안)을 직접 조작해 비교할 수 있습니다.
+      </div>
+    </div>
+  </header>
+
+  <main class="studio-grid">
+    <!-- LEFT: Interactive 380pt Panel -->
+    <section class="panel-shell" id="panelShell">
+      <div class="panel-header-bar">
+        <span class="wordmark">CYDECK</span>
+        <span class="hw-badge">MAC MINI · M4 PRO</span>
+      </div>
+      <div class="sub-header">
+        <span class="sys" id="sysLabel">// SYSTEM  INTERNAL LAYER</span>
+        <span class="depth-readout" id="depthReadout">Z: 0.00 · 1.00×</span>
+      </div>
+
+      <div class="mode-bar" id="modeBar" title="Click to toggle spatial zoom">
+        <div class="mode-pill" id="modePill"></div>
+        <button class="mode-btn left active" id="btnInternal">▸ INTERNAL (1.0×)</button>
+        <button class="mode-btn right" id="btnImplants">IMPLANTS · ZOOM OUT (6)</button>
+      </div>
+
+      <div class="spatial-viewport" id="spatialViewport">
+        <div class="spatial-world" id="spatialWorld">
+          <canvas id="spatialCanvas" width="696" height="428"></canvas>
+        </div>
+      </div>
+
+      <div class="inspector-card" id="inspectorCard">
+        <div class="insp-top">
+          <span class="insp-tag" id="inspTag">CPU  Processor</span>
+          <span class="insp-meta" id="inspMeta">Apple M4 Pro · 12 CORE</span>
+        </div>
+        <div class="insp-value" id="inspValue">24.8%</div>
+        <div class="insp-detail" id="inspDetail">P-cores 18% (8C) · E-cores 28% (4C) · Temp 67.8°C · 1545 RPM</div>
+        <div class="heatbar" id="inspBar"></div>
+      </div>
+
+      <div class="panel-hint">
+        <span id="hintLeft">Tip: 줌아웃 상태에서 중앙 Mac 클릭 → 줌인</span>
+        <span id="hintRight">0 layout passes · GPU timeline</span>
+      </div>
+    </section>
+
+    <!-- RIGHT: Controls + 3x3 Live Comparison -->
+    <section class="right-col">
+      <div class="control-card">
+        <div class="section-label">
+          <span>1. SPATIAL CAMERA DEPTH</span>
+          <span class="hint">버튼 클릭 또는 슬라이더로 연속 Z-축 줌 확인</span>
+        </div>
+        <div class="slider-row">
+          <button class="chip-toggle on" id="quickToggle">▶ 줌아웃 전환 (INTERNAL ↔ IMPLANTS)</button>
+          <input type="range" id="zoomSlider" min="0" max="100" value="0" />
+          <span class="slider-val" id="sliderVal">0% (INTERNAL)</span>
+        </div>
+        <div class="toggle-strip">
+          <button class="chip-toggle on" id="toggleTilt">3D 원근 틸트 ON</button>
+          <button class="chip-toggle danger" id="toggleOverdrive">과부하(Overdrive) 시뮬레이션 OFF</button>
+          <button class="chip-toggle" id="toggleVacant">빈 슬롯 2개 시뮬레이션 OFF</button>
+          <button class="chip-toggle" id="toggleReduceMotion">Reduce Motion OFF</button>
+        </div>
+      </div>
+
+      <div class="control-card">
+        <div class="section-label">
+          <span>2. CENTRAL CORE VARIANT (축소된 INTERNAL 표현 — A1)</span>
+          <span class="hint">줌아웃 시 중앙에 남는 Mac 본체 표현</span>
+        </div>
+        <div class="btn-row" id="coreButtons">
+          <button class="pill-btn active" data-core="live">
+            <strong>C1 · 라이브 미니 코어 + 수치 배지</strong>
+            회전 팬·열 글로우 + 하단 <code>25% · 61% · 68°C</code> 요약
+          </button>
+          <button class="pill-btn" data-core="hub">
+            <strong>C2 · 순수 Mac 허브 + 포트 LED</strong>
+            수치 접고 5포트 LED와 케이블 전류 펄스 극대화
+          </button>
+          <button class="pill-btn" data-core="minimap">
+            <strong>C3 · 6-슬롯 미니맵 전체 축소</strong>
+            내부 6개 슬롯까지 초소형 그리드로 원근 축소
+          </button>
+        </div>
+
+        <div class="section-label" style="margin-top:8px;">
+          <span>3. PERIPHERAL LAYOUT VARIANT (외장 기기 배치 — A2)</span>
+          <span class="hint">축소된 Mac 주변 공간 활용 방식</span>
+        </div>
+        <div class="btn-row" id="layoutButtons">
+          <button class="pill-btn magenta active" data-layout="orbital">
+            <strong>L1 · 좌 3 + 우 3 오비탈 (0pt 변화)</strong>
+            기존 196pt 높이 유지, 외장 6장이 바깥에서 슬라이드 인
+          </button>
+          <button class="pill-btn magenta" data-layout="desk">
+            <strong>L2 · 책상형 상·하·좌·우 토폴로지</strong>
+            상단 4K 모니터, 좌·우 독/SSD, 하단 오디오·링크 입체 배치
+          </button>
+          <button class="pill-btn magenta" data-layout="dynamic">
+            <strong>L3 · 연결 기기만 동적 노드 확대</strong>
+            연결된 기기는 큰 카드로 강조, 빈 포트는 소형 포트 점 축약
+          </button>
+        </div>
+      </div>
+
+      <div class="control-card">
+        <div class="section-label">
+          <span>4. 3 PRESET COMBINATIONS SIDE-BY-SIDE (클릭하면 좌측 패널에 즉시 적용)</span>
+          <span class="hint">줌아웃 상태(100%) 실시간 프리뷰</span>
+        </div>
+        <div class="matrix-grid">
+          <div class="mini-card selected" data-preset="live:orbital">
+            <div class="mini-card-head">
+              <span class="mini-card-title">PRESET A · C1 + L1</span>
+              <span class="mini-card-badge">0pt 시프트</span>
+            </div>
+            <canvas class="mini-canvas" id="miniA" width="520" height="324"></canvas>
+            <div class="mini-desc">라이브 미니 Mac 코어 + 좌·우 3+3 오비탈. 기존 380pt 패널 높이를 1pt도 바꾸지 않으면서 3D 깊이감을 구현.</div>
+          </div>
+          <div class="mini-card" data-preset="hub:desk">
+            <div class="mini-card-head">
+              <span class="mini-card-title">PRESET B · C2 + L2</span>
+              <span class="mini-card-badge">책상 토폴로지</span>
+            </div>
+            <canvas class="mini-canvas" id="miniB" width="520" height="324"></canvas>
+            <div class="mini-desc">순수 Mac 허브 + 상단 모니터 / 좌·우 독·SSD / 하단 오디오·링크. 물리적 책상 위 연결 구조를 그대로 시각화.</div>
+          </div>
+          <div class="mini-card" data-preset="minimap:dynamic">
+            <div class="mini-card-head">
+              <span class="mini-card-title">PRESET C · C3 + L3</span>
+              <span class="mini-card-badge">미니맵 + 동적 노드</span>
+            </div>
+            <canvas class="mini-canvas" id="miniC" width="520" height="324"></canvas>
+            <div class="mini-desc">축소된 6-슬롯 미니맵 + 연결 기기만 대형 노드 표시. 빈 슬롯 노이즈를 없애고 내부·외부 상태를 동시 파악.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="control-card">
+        <div class="section-label">
+          <span>5. SWIFTAL 3D SPATIAL LAYER API PREVIEW (개념 스케치)</span>
+          <span class="hint">GPU 4×4 투영 · 0 레이아웃 패스</span>
+        </div>
+        <pre class="api-box"><span class="ty">SpatialStage</span>(camera: state.camera, perspective: <span class="num">720</span>) {
+    <span class="ty">InternalAnatomyLayer</span>(state)
+        .<span class="kw">spatialLayer</span>(id: <span class="num">"internal"</span>, z: <span class="num">-180</span> * zoom, scale: lerp(<span class="num">1.0</span>, <span class="num">0.46</span>, zoom))
+        .<span class="kw">onTap</span> { actions.zoomTo(<span class="num">.internal</span>) }  <span class="cm">// 역투영 히트테스트로 축소 Mac 클릭 → 줌인</span>
+    <span class="ty">ImplantTopologyLayer</span>(devices)
+        .<span class="kw">spatialLayer</span>(id: <span class="num">"implants"</span>, z: lerp(<span class="num">+140</span>, <span class="num">0</span>, zoom), opacity: smoothstep(<span class="num">0.2</span>, <span class="num">0.9</span>, zoom))
+}</pre>
+      </div>
+    </section>
+  </main>
+
+<script>
+(() => {
+  const INK = {
+    ground: '#090A15', surface: '#111631', cyan: '#35F6FF', amber: '#FFB000',
+    green: '#39FFAA', magenta: '#FF63BF', yellow: '#FCEE09', danger: '#FF858A',
+    fury: '#FF2A3D', blue: '#607FFF', text: '#E2E6FF', muted: '#B5C1E3', track: '#353761'
+  };
+
+  const METRICS = [
+    { id: 'cpu', tag: 'CPU', name: 'Processor', val: '24%', ovr: '96%', frac: 0.25, ovrFrac: 0.96, col: 'left', row: 0, detail: 'P-cores 18% (8C) · E-cores 28% (4C) · 67.8°C · 1545 RPM', ovrDetail: 'P-cores 98% (8C) · Temp 99.1°C · 4980 RPM · OVERLOAD' },
+    { id: 'gpu', tag: 'GPU', name: 'Graphics', val: '46%', ovr: '94%', frac: 0.46, ovrFrac: 0.94, col: 'left', row: 1, detail: 'Apple M4 Pro · 4.0 / 8.0 GB VRAM · 61.3°C', ovrDetail: 'Apple M4 Pro · 7.6 / 8.0 GB VRAM · 94.3°C · CRITICAL' },
+    { id: 'net', tag: 'NET', name: 'Network', val: '↓1.2M', ovr: '↓916M', frac: 0.22, ovrFrac: 0.91, col: 'left', row: 2, detail: 'en0 · ↑84 KB/s · Active ports: 3', ovrDetail: 'en0 · ↑172 MB/s · Saturated link' },
+    { id: 'mem', tag: 'MEM', name: 'Memory', val: '61%', ovr: '94%', frac: 0.61, ovrFrac: 0.94, col: 'right', row: 0, detail: '19.5 / 32 GB · Pressure Normal · Swap 0 B', ovrDetail: '30.1 / 32 GB · Pressure CRITICAL · Swap 2.0 GB' },
+    { id: 'disk', tag: 'DISK', name: 'Disk', val: '104 GB', ovr: '4.0 GB', frac: 0.72, ovrFrac: 0.98, col: 'right', row: 1, detail: 'Read 78 MB/s · Write 9.8 MB/s · 55.6°C', ovrDetail: 'Write 368 MB/s · 4.0 GB free · 74.5°C' },
+    { id: 'pwr', tag: 'PWR', name: 'Power', val: '22W', ovr: '94W', frac: 0.28, ovrFrac: 0.95, col: 'right', row: 2, detail: 'CPU 12.4W · GPU 4.2W · ANE 0.1W · DRAM 1.7W', ovrDetail: 'CPU 44.8W · GPU 31.5W · ANE 3.6W · Thermal Limit' }
+  ];
+
+  const IMPLANTS = [
+    { id: 'dock', tag: 'TB5 DOCK', badge: 'TB5', name: 'UGREEN TBT5 Dock', detail: '1 hub · Depth 1 · Bus: TB5 / USB4 · Vendor: UGREEN', color: INK.magenta, frac: 0.65, col: 'left', row: 0, connected: true, portIdx: 0 },
+    { id: 'optics', tag: 'OPTICS', badge: '4K 60Hz', name: 'LS32D80xU', detail: '3840×2160 @ 60Hz · DisplayPort over TB5', color: INK.cyan, frac: 0.85, col: 'left', row: 1, connected: true, portIdx: 1 },
+    { id: 'audio', tag: 'AUDIO', badge: 'USB', name: 'USB PnP Audio', detail: '48 kHz · 2ch Output · Transport: USB', color: INK.blue, frac: 0.45, col: 'left', row: 2, connected: true, portIdx: 4 },
+    { id: 'storage', tag: 'STORAGE', badge: '1.88T', name: '3 EXT VOLS', detail: 'medias (525 GB) · datas (480 GB) · InternalFast', color: INK.yellow, frac: 0.74, col: 'right', row: 0, connected: true, portIdx: 2 },
+    { id: 'link', tag: 'LINK', badge: 'USB-C', name: 'Apple iPad', detail: 'USB3.1 · 5 Gbps · Sidecar / Debug', color: INK.green, frac: 0.55, col: 'right', row: 1, connected: true, portIdx: 3 },
+    { id: 'uplink', tag: 'UPLINK', badge: 'GbE', name: 'AX88179A', detail: '1000BASE-T Gigabit Ethernet · ASIX', color: INK.green, frac: 0.60, col: 'right', row: 2, connected: true, portIdx: 3 }
+  ];
+
+  const state = {
+    zoom: 1,
+    targetZoom: 1,
+    core: 'live',     // 'live' | 'hub' | 'minimap'
+    layout: 'orbital',// 'orbital' | 'desk' | 'dynamic'
+    tilt: true,
+    overdrive: false,
+    simulateVacant: false,
+    reduceMotion: false,
+    selectedMetric: 'cpu',
+    selectedImplant: 'dock',
+    hoverX: 0,
+    hoverY: 0,
+    time: 0,
+    hitZones: []
+  };
+
+  const clamp01 = v => Math.max(0, Math.min(1, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smoothstep = (e0, e1, x) => {
+    const u = clamp01((x - e0) / Math.max(1e-5, e1 - e0));
+    return u * u * (3 - 2 * u);
+  };
+  const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+
+  function chamferPath(ctx, x, y, w, h, cut) {
+    const c = Math.min(cut, w * 0.3, h * 0.3);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + w - c, y);
+    ctx.lineTo(x + w, y + c);
+    ctx.lineTo(x + w, y + h);
+    ctx.lineTo(x + c, y + h);
+    ctx.lineTo(x, y + h - c);
+    ctx.closePath();
+  }
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, rad);
+  }
+
+  function activeImplants(simVacant) {
+    return IMPLANTS.map((d, idx) => ({
+      ...d,
+      connected: simVacant ? (idx !== 2 && idx !== 5) : true
+    }));
+  }
+
+  function drawMacChassis(ctx, cx, cy, size, fanAngle, opts) {
+    const { overdrive, showPortBar, portHighlight, coreMode, zoom, t } = opts;
+    const x = cx - size / 2;
+    const y = cy - size / 2;
+    const r = size * 0.16;
+
+    ctx.save();
+    // Thermal glow behind SoC
+    if (overdrive || coreMode === 'live') {
+      const heatAlpha = overdrive ? 0.42 + 0.14 * Math.sin(t * 5) : 0.14;
+      const grad = ctx.createRadialGradient(cx, cy + size * 0.04, size * 0.05, cx, cy, size * 0.72);
+      grad.addColorStop(0, overdrive ? `rgba(255,42,61,${heatAlpha})` : `rgba(53,246,255,${heatAlpha})`);
+      grad.addColorStop(1, 'rgba(9,10,21,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, size * 0.72, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Outer Mac mini chassis
+    roundRectPath(ctx, x, y, size, size, r);
+    ctx.fillStyle = 'rgba(17, 22, 49, 0.94)';
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.2, size * 0.018);
+    ctx.strokeStyle = overdrive ? INK.fury : (zoom > 0.5 ? INK.cyan : INK.blue);
+    ctx.stroke();
+
+    // Inner bevel
+    const inset = size * 0.045;
+    roundRectPath(ctx, x + inset, y + inset, size - inset * 2, size - inset * 2, Math.max(2, r - inset));
+    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = 'rgba(96,127,255,0.45)';
+    ctx.stroke();
+
+    // Spinning GPU Fan
+    const fanCx = cx;
+    const fanCy = coreMode === 'hub' && zoom > 0.5 ? cy - size * 0.14 : cy - size * 0.18;
+    const fanR = size * (coreMode === 'hub' && zoom > 0.5 ? 0.19 : 0.22);
+    ctx.beginPath();
+    ctx.arc(fanCx, fanCy, fanR, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(9,10,21,0.85)';
+    ctx.fill();
+    ctx.strokeStyle = overdrive ? INK.fury : INK.amber;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    const blades = 15;
+    ctx.save();
+    ctx.translate(fanCx, fanCy);
+    ctx.rotate(fanAngle);
+    for (let i = 0; i < blades; i++) {
+      const a = (i / blades) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * fanR * 0.25, Math.sin(a) * fanR * 0.25);
+      ctx.lineTo(Math.cos(a + 0.35) * fanR * 0.9, Math.sin(a + 0.35) * fanR * 0.9);
+      ctx.strokeStyle = overdrive ? '#FF6368' : 'rgba(255,176,0,0.82)';
+      ctx.lineWidth = Math.max(0.8, size * 0.014);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Center dies OR hub badge
+    if (coreMode === 'hub' && zoom > 0.55) {
+      const bx = cx - size * 0.36, by = cy + size * 0.08, bw = size * 0.72, bh = size * 0.19;
+      roundRectPath(ctx, bx, by, bw, bh, 3);
+      ctx.fillStyle = 'rgba(9,10,21,0.92)';
+      ctx.fill();
+      ctx.strokeStyle = INK.yellow;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = INK.yellow;
+      ctx.font = `700 ${Math.max(6.5, size * 0.09)}px Orbitron, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('M4 PRO HUB', cx, by + bh / 2 + 0.5);
+    } else {
+      // SoC P/E + GPU dies
+      const dieW = size * 0.34, dieH = size * 0.16;
+      const sx = cx - dieW / 2, sy = cy + size * 0.07;
+      ctx.fillStyle = overdrive ? 'rgba(255,42,61,0.28)' : 'rgba(53,246,255,0.2)';
+      ctx.strokeStyle = overdrive ? INK.fury : INK.cyan;
+      ctx.lineWidth = 1;
+      ctx.fillRect(sx, sy, dieW, dieH);
+      ctx.strokeRect(sx, sy, dieW, dieH);
+      if (size > 68) {
+        ctx.fillStyle = INK.text;
+        ctx.font = `700 ${Math.max(6, size * 0.085)}px JetBrains Mono, monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('P·E·GPU', cx, sy + dieH / 2 + 0.5);
+      }
+      // Side MEM/SSD micro dies
+      ctx.strokeStyle = overdrive ? INK.amber : 'rgba(96,127,255,0.75)';
+      ctx.strokeRect(x + size * 0.11, sy, size * 0.14, dieH * 1.15);
+      ctx.strokeRect(x + size * 0.75, sy, size * 0.14, dieH * 1.15);
+    }
+
+    // Overdrive micro-sparks on the Mac core (always alive even when shrunk!)
+    if (overdrive) {
+      for (let i = 0; i < 6; i++) {
+        const ang = (i * 1.13 + Math.floor(t * 10) * 0.7);
+        const r0 = size * 0.24;
+        const r1 = size * (0.44 + ((i * 7) % 3) * 0.08);
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+        ctx.lineTo(cx + Math.cos(ang + 0.18) * ((r0 + r1) * 0.55), cy + Math.sin(ang + 0.18) * ((r0 + r1) * 0.55));
+        ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+        ctx.strokeStyle = i % 2 === 0 ? INK.cyan : INK.fury;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+    }
+
+    // Rear Port Bar (5 LEDs)
+    if (showPortBar) {
+      const pbW = size * 0.68, pbH = Math.max(7, size * 0.12);
+      const pbX = cx - pbW / 2, pbY = y + size - pbH - size * 0.07;
+      roundRectPath(ctx, pbX, pbY, pbW, pbH, 3);
+      ctx.fillStyle = INK.ground;
+      ctx.fill();
+      ctx.strokeStyle = portHighlight ? INK.green : 'rgba(57,255,170,0.55)';
+      ctx.lineWidth = portHighlight ? 1.3 : 0.8;
+      ctx.stroke();
+      const portColors = [INK.magenta, INK.cyan, INK.yellow, INK.green, INK.blue];
+      portColors.forEach((col, i) => {
+        const px = pbX + ((i + 0.5) / 5) * pbW;
+        const py = pbY + pbH / 2;
+        if (portHighlight) {
+          ctx.fillStyle = col + '44';
+          ctx.beginPath();
+          ctx.arc(px, py, Math.max(3.5, pbH * 0.48), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(1.8, pbH * 0.24), 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    // Live 1-line compact telemetry pill under C1 shrunk core
+    if (coreMode === 'live' && zoom > 0.35) {
+      const a = smoothstep(0.35, 0.85, zoom);
+      ctx.globalAlpha = a;
+      const pillW = Math.min(opts.maxCoreW || 110, Math.max(76, size * 1.24));
+      const pillH = opts.isMini ? 13 : 16;
+      const px = cx - pillW / 2, py = y + size + 5;
+      roundRectPath(ctx, px, py, pillW, pillH, 4);
+      ctx.fillStyle = 'rgba(9,10,21,0.92)';
+      ctx.fill();
+      ctx.strokeStyle = overdrive ? INK.fury : 'rgba(53,246,255,0.6)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = overdrive ? INK.fury : INK.text;
+      ctx.font = `700 ${opts.isMini ? 6.5 : 8}px JetBrains Mono, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(overdrive ? '96% · 94% · 99°C' : '25% · 61% · 68°C', cx, py + pillH / 2 + 0.5);
+      if (!opts.isMini || opts.layout !== 'desk') {
+        ctx.fillStyle = 'rgba(53,246,255,0.82)';
+        ctx.font = `700 ${opts.isMini ? 6.2 : 7.2}px Orbitron, sans-serif`;
+        ctx.fillText('⊕ INTERNAL', cx, y - 6);
+      }
+    }
+
+    if (coreMode === 'hub' && zoom > 0.4 && !opts.isMini) {
+      ctx.globalAlpha = smoothstep(0.4, 0.9, zoom);
+      ctx.fillStyle = 'rgba(252,238,9,0.85)';
+      ctx.font = '700 7.2px Orbitron, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('⊕ CLICK TO ZOOM IN', cx, y - 7);
+    }
+
+    ctx.restore();
+    return { x, y, w: size, h: size, portY: y + size - size * 0.13 };
+  }
+
+  function drawMetricCard(ctx, rect, m, opts) {
+    const { alpha, selected, overdrive, compact } = opts;
+    if (alpha <= 0.01) return;
+    const isHot = overdrive && m.id !== 'pwr';
+    const col = isHot ? INK.fury : (m.id === 'pwr' && overdrive ? INK.amber : INK.cyan);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    chamferPath(ctx, rect.x, rect.y, rect.w, rect.h, compact ? 3 : 6);
+    ctx.fillStyle = INK.surface;
+    ctx.fill();
+    ctx.lineWidth = selected ? 1.8 : 1;
+    ctx.strokeStyle = selected ? col : (isHot ? INK.fury : 'rgba(53,246,255,0.52)');
+    ctx.stroke();
+
+    if (compact) {
+      ctx.fillStyle = col;
+      ctx.font = '700 6.5px JetBrains Mono, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(m.tag, rect.x + 3, rect.y + 2);
+      ctx.fillStyle = INK.text;
+      ctx.textAlign = 'right';
+      ctx.fillText(overdrive ? m.ovr : m.val, rect.x + rect.w - 3, rect.y + 2);
+      const bw = rect.w - 6;
+      ctx.fillStyle = INK.track;
+      ctx.fillRect(rect.x + 3, rect.y + rect.h - 4, bw, 2);
+      ctx.fillStyle = col;
+      ctx.fillRect(rect.x + 3, rect.y + rect.h - 4, bw * (overdrive ? m.ovrFrac : m.frac), 2);
+    } else {
+      ctx.fillStyle = col;
+      ctx.font = '700 9px JetBrains Mono, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText((selected ? '▸' : '') + m.tag, rect.x + 7, rect.y + 6);
+      ctx.fillStyle = INK.muted;
+      ctx.font = '400 8.5px -apple-system, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(m.name, rect.x + rect.w - 7, rect.y + 6);
+
+      ctx.fillStyle = isHot ? INK.danger : INK.cyan;
+      ctx.font = '700 14.5px JetBrains Mono, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText((isHot ? 'ϟ ' : '') + (overdrive ? m.ovr : m.val), rect.x + 7, rect.y + 22);
+
+      const bw = rect.w - 14;
+      ctx.fillStyle = INK.track;
+      ctx.fillRect(rect.x + 7, rect.y + rect.h - 9, bw, 3);
+      ctx.fillStyle = col;
+      ctx.fillRect(rect.x + 7, rect.y + rect.h - 9, bw * (overdrive ? m.ovrFrac : m.frac), 3);
+    }
+    ctx.restore();
+  }
+
+  function drawImplantCard(ctx, rect, d, opts) {
+    const { alpha, selected, large } = opts;
+    if (alpha <= 0.01) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    const col = d.connected ? d.color : INK.muted;
+    const narrow = rect.w < 84;
+    chamferPath(ctx, rect.x, rect.y, rect.w, rect.h, large ? 7 : 5);
+    ctx.fillStyle = d.connected ? 'rgba(17,22,49,0.95)' : 'rgba(13,16,35,0.68)';
+    ctx.fill();
+    ctx.lineWidth = selected ? 2 : (d.connected ? 1.15 : 0.8);
+    ctx.strokeStyle = selected ? col : (d.connected ? col + 'aa' : 'rgba(181,193,227,0.3)');
+    ctx.stroke();
+
+    const pad = narrow ? 4 : 6;
+    ctx.fillStyle = col;
+    ctx.font = `700 ${narrow ? 6.4 : (large ? 8.8 : 7.6)}px Orbitron, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    const tagStr = (selected ? '▸' : '') + (narrow && d.tag === 'TB5 DOCK' ? 'TB5' : d.tag);
+    ctx.fillText(tagStr, rect.x + pad, rect.y + 5);
+
+    if (rect.w >= 68) {
+      ctx.fillStyle = INK.muted;
+      ctx.font = `600 ${narrow ? 6.2 : (large ? 8 : 7)}px JetBrains Mono, monospace`;
+      ctx.textAlign = 'right';
+      ctx.fillText(d.connected ? d.badge : 'EMPTY', rect.x + rect.w - pad, rect.y + 5);
+    }
+
+    ctx.fillStyle = d.connected ? INK.text : INK.muted;
+    ctx.font = `700 ${narrow ? 8 : (large ? 11.2 : 9.6)}px JetBrains Mono, monospace`;
+    ctx.textAlign = 'left';
+    const maxChars = Math.max(7, Math.floor((rect.w - pad * 2) / (narrow ? 5.2 : 6.1)));
+    const rawLabel = d.connected ? d.name : 'Vacant Slot';
+    const label = rawLabel.length > maxChars ? rawLabel.slice(0, maxChars - 1) + '…' : rawLabel;
+    ctx.fillText(label, rect.x + pad, rect.y + (rect.h > 48 ? 21 : 17));
+
+    const bw = rect.w - pad * 2;
+    ctx.fillStyle = INK.track;
+    ctx.fillRect(rect.x + pad, rect.y + rect.h - 7, bw, 2.5);
+    if (d.connected) {
+      ctx.fillStyle = col;
+      ctx.fillRect(rect.x + pad, rect.y + rect.h - 7, bw * d.frac, 2.5);
+    }
+    ctx.restore();
+  }
+
+  function drawCable(ctx, p0, p1, color, alpha, t, phaseOffset, active) {
+    if (alpha <= 0.01) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    const midX = lerp(p0.x, p1.x, 0.5);
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.bezierCurveTo(midX, p0.y, midX, p1.y, p1.x, p1.y);
+    ctx.strokeStyle = INK.ground;
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.bezierCurveTo(midX, p0.y, midX, p1.y, p1.x, p1.y);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = active ? 1.8 : 1.1;
+    ctx.stroke();
+
+    // Traveling energy pulse along cubic bezier
+    const u = (t * 0.65 + phaseOffset) % 1;
+    const inv = 1 - u;
+    const bx = inv*inv*inv*p0.x + 3*inv*inv*u*midX + 3*inv*u*u*midX + u*u*u*p1.x;
+    const by = inv*inv*inv*p0.y + 3*inv*inv*u*p0.y + 3*inv*u*u*p1.y + u*u*u*p1.y;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 7;
+    ctx.beginPath();
+    ctx.arc(bx, by, active ? 2.4 : 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function renderStage(canvas, cfg, recordHits = false) {
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width / 2;
+    const H = canvas.height / 2;
+    ctx.save();
+    ctx.scale(2, 2);
+    ctx.clearRect(0, 0, W, H);
+
+    const z = clamp01(cfg.zoom);
+    const ez = easeOutCubic(z);
+    const t = cfg.time;
+    const fanAngle = cfg.reduceMotion ? 0.4 : t * (cfg.overdrive ? 14 : 4.2);
+    const devices = activeImplants(cfg.simulateVacant);
+    const hits = [];
+
+    // Subtle spatial perspective depth grid that zooms outward with camera!
+    ctx.save();
+    const gridScale = lerp(1.0, 0.68, ez);
+    const step = 20 * gridScale;
+    ctx.strokeStyle = `rgba(53,246,255,${lerp(0.05, 0.11, ez)})`;
+    ctx.lineWidth = 0.6;
+    const cx = W / 2, cy = H / 2;
+    for (let x = cx % step; x < W; x += step) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    }
+    for (let y = cy % step; y < H; y += step) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+    // Depth-ring orbit circle emerging on zoom-out
+    if (ez > 0.08) {
+      const ringA = smoothstep(0.08, 0.75, ez) * 0.28;
+      ctx.strokeStyle = `rgba(255,99,191,${ringA})`;
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + (cfg.layout === 'desk' ? 4 : 0), W * 0.31 * (0.7 + 0.3 * ez), H * 0.38 * (0.7 + 0.3 * ez), 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+
+    // PSY vertical gauge on far left (always anchored, scales slightly subtly on desk mode)
+    const gaugeW = 22;
+    const gaugeH = H - 12;
+    const gx = 3, gy = 6;
+    chamferPath(ctx, gx, gy, gaugeW, gaugeH, 4);
+    ctx.fillStyle = INK.surface;
+    ctx.fill();
+    ctx.strokeStyle = cfg.overdrive ? INK.fury : INK.cyan;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = cfg.overdrive ? INK.fury : INK.cyan;
+    ctx.font = '700 6.5px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(cfg.overdrive ? 'OVR' : 'PSY', gx + gaugeW / 2, gy + 12);
+    const segs = 7, lit = cfg.overdrive ? 7 : 3;
+    const pitch = (gaugeH - 36) / 7;
+    for (let i = 0; i < segs; i++) {
+      const sy = gy + 18 + (6 - i) * pitch;
+      ctx.fillStyle = i < lit ? (i >= 5 ? INK.fury : i === 4 ? INK.yellow : INK.cyan) : INK.track;
+      ctx.fillRect(gx + 4, sy, gaugeW - 8, Math.max(3, pitch - 3));
+    }
+    ctx.fillStyle = cfg.overdrive ? INK.fury : INK.cyan;
+    ctx.fillText(cfg.overdrive ? '95' : '44', gx + gaugeW / 2, gy + gaugeH - 6);
+
+    // Working stage right of PSY gauge
+    const stageX = gaugeW + 8;
+    const stageW = W - stageX - 4;
+    const stageCx = stageX + stageW / 2;
+    const stageCy = H / 2;
+
+    // 1) Central Mac Core geometry (shrinks along Z from ~92pt -> ~56-64pt!)
+    const isMini = W < 290;
+    const macSizeStart = Math.min(96, stageW * 0.31);
+    const macSizeEnd = cfg.core === 'minimap'
+      ? (isMini ? 34 : 44)
+      : (cfg.layout === 'desk' ? (isMini ? 48 : 62) : (isMini ? 52 : 66));
+    const macSize = lerp(macSizeStart, macSizeEnd, ez);
+    const macCy = lerp(stageCy, cfg.layout === 'desk' ? stageCy + 2 : (cfg.core === 'live' ? stageCy - 5 : stageCy), ez);
+
+    // 2) INTERNAL 6 Metric Slots — recede toward center core as camera zooms out!
+    const colW = Math.min(98, stageW * 0.315);
+    const slotH = Math.min(58, (H - 28) / 3);
+    const slotGap = 7;
+    const totalSlotsH = 3 * slotH + 2 * slotGap;
+    const slotTop = (H - totalSlotsH) / 2;
+
+    const internalKeepMinimap = cfg.core === 'minimap';
+    const intFade = internalKeepMinimap ? lerp(1, 0.92, ez) : (1 - smoothstep(0.06, 0.62, ez));
+
+    METRICS.forEach((m) => {
+      const baseX = m.col === 'left' ? stageX : stageX + stageW - colW;
+      const baseY = slotTop + m.row * (slotH + slotGap);
+      let rect;
+      if (internalKeepMinimap) {
+        // Shrinks cohesively into a mini 2-col cluster flanking the tiny Mac core!
+        const miniW = isMini ? 24 : 34, miniH = isMini ? 13 : 16, miniGap = 2.5;
+        const miniX = m.col === 'left' ? (stageCx - macSize / 2 - miniW - 3) : (stageCx + macSize / 2 + 3);
+        const miniY = (macCy - (3 * miniH + 2 * miniGap) / 2) + m.row * (miniH + miniGap);
+        rect = {
+          x: lerp(baseX, miniX, ez),
+          y: lerp(baseY, miniY, ez),
+          w: lerp(colW, miniW, ez),
+          h: lerp(slotH, miniH, ez)
+        };
+      } else {
+        // Recedes into the central Mac core (Z-axis dolly out!)
+        const scale = lerp(1.0, 0.34, ez);
+        const targetX = stageCx + (m.col === 'left' ? -18 : 18) - (colW * scale) / 2;
+        const targetY = macCy + (m.row - 1) * 14 - (slotH * scale) / 2;
+        rect = {
+          x: lerp(baseX, targetX, ez),
+          y: lerp(baseY, targetY, ez),
+          w: colW * scale,
+          h: slotH * scale
+        };
+      }
+
+      // Internal leader lines when zoomed in
+      const leaderAlpha = 1 - smoothstep(0.05, 0.5, ez);
+      if (leaderAlpha > 0.02) {
+        const lx0 = m.col === 'left' ? rect.x + rect.w : rect.x;
+        const ly0 = rect.y + rect.h / 2;
+        const lx1 = stageCx + (m.col === 'left' ? -macSize * 0.42 : macSize * 0.42);
+        const ly1 = macCy + (m.row - 1) * macSize * 0.24;
+        ctx.save();
+        ctx.globalAlpha = leaderAlpha;
+        ctx.strokeStyle = m.id === cfg.selectedMetric ? INK.cyan : 'rgba(53,246,255,0.45)';
+        ctx.lineWidth = m.id === cfg.selectedMetric ? 1.6 : 1;
+        ctx.beginPath();
+        ctx.moveTo(lx0, ly0);
+        ctx.lineTo(lerp(lx0, lx1, 0.45), ly0);
+        ctx.lineTo(lx1, ly1);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      drawMetricCard(ctx, rect, m, {
+        alpha: intFade,
+        selected: m.id === cfg.selectedMetric && z < 0.5,
+        overdrive: cfg.overdrive,
+        compact: internalKeepMinimap && ez > 0.55
+      });
+
+      if (recordHits && z < 0.5) {
+        hits.push({ kind: 'metric', id: m.id, ...rect });
+      }
+    });
+
+    // 3) Compute IMPLANT outer positions based on layout variant (L1 / L2 / L3)
+    const impAlpha = smoothstep(0.18, 0.88, ez);
+    const macBox = drawMacChassis(ctx, stageCx, macCy, macSize, fanAngle, {
+      overdrive: cfg.overdrive,
+      showPortBar: true,
+      portHighlight: ez > 0.35,
+      coreMode: cfg.core,
+      zoom: ez,
+      t,
+      isMini,
+      layout: cfg.layout,
+      maxCoreW: stageW * 0.34
+    });
+
+    if (recordHits && z >= 0.35) {
+      hits.push({ kind: 'core', id: 'internal', x: macBox.x - 6, y: macBox.y - 12, w: macBox.w + 12, h: macBox.h + 30 });
+    }
+
+    if (impAlpha > 0.01) {
+      const portAnchor = (portIdx) => ({
+        x: macBox.x + macBox.w * (0.18 + (portIdx / 4) * 0.64),
+        y: macBox.portY
+      });
+
+      const rects = [];
+      if (cfg.layout === 'orbital') {
+        // L1: Left 3 + Right 3 sliding in from outer Z perimeter!
+        const w = cfg.core === 'minimap' ? Math.min(82, stageW * 0.26) : colW;
+        devices.forEach((d) => {
+          const endX = d.col === 'left' ? stageX : stageX + stageW - w;
+          const endY = slotTop + d.row * (slotH + slotGap);
+          const startX = endX + (d.col === 'left' ? -44 : 44);
+          const startY = endY + (d.row - 1) * 16;
+          rects.push({
+            d,
+            rect: { x: lerp(startX, endX, ez), y: lerp(startY, endY, ez), w, h: slotH },
+            large: false,
+            dotOnly: false
+          });
+        });
+      } else if (cfg.layout === 'desk') {
+        // L2: True Desk Topology — OPTICS on top, DOCK/STORAGE flanks, AUDIO/LINK/UPLINK bottom!
+        const topW = Math.min(168, stageW * 0.54), topH = 46;
+        const sideW = Math.min(92, stageW * 0.295), sideH = 54;
+        const botW = (stageW - 10) / 3, botH = 44;
+        const positions = {
+          optics:  { x: stageCx - topW / 2, y: 8, w: topW, h: topH, ox: 0, oy: -34 },
+          dock:    { x: stageX, y: stageCy - sideH / 2 + 2, w: sideW, h: sideH, ox: -38, oy: 0 },
+          storage: { x: stageX + stageW - sideW, y: stageCy - sideH / 2 + 2, w: sideW, h: sideH, ox: 38, oy: 0 },
+          audio:   { x: stageX, y: H - botH - 6, w: botW, h: botH, ox: -24, oy: 34 },
+          link:    { x: stageX + botW + 5, y: H - botH - 6, w: botW, h: botH, ox: 0, oy: 34 },
+          uplink:  { x: stageX + (botW + 5) * 2, y: H - botH - 6, w: botW, h: botH, ox: 24, oy: 34 }
+        };
+        devices.forEach((d) => {
+          const p = positions[d.id];
+          rects.push({
+            d,
+            rect: { x: lerp(p.x + p.ox, p.x, ez), y: lerp(p.y + p.oy, p.y, ez), w: p.w, h: p.h },
+            large: d.id === 'optics',
+            dotOnly: false
+          });
+        });
+      } else {
+        // L3: Connected-only big dynamic nodes + tiny recessed port dots for vacant slots!
+        const connected = devices.filter(d => d.connected);
+        const vacant = devices.filter(d => !d.connected);
+        const leftList = connected.filter((_, i) => i % 2 === 0);
+        const rightList = connected.filter((_, i) => i % 2 === 1);
+        const w = cfg.core === 'minimap'
+          ? Math.min(isMini ? 62 : 84, stageW * 0.27)
+          : Math.min(104, stageW * 0.33);
+        const placeCol = (list, side) => {
+          const count = Math.max(1, list.length);
+          const ch = Math.min(68, (H - 18 - (count - 1) * 8) / count);
+          const totalH = count * ch + (count - 1) * 8;
+          const top = (H - totalH) / 2;
+          list.forEach((d, idx) => {
+            const endX = side === 'left' ? stageX : stageX + stageW - w;
+            const endY = top + idx * (ch + 8);
+            const startX = endX + (side === 'left' ? -42 : 42);
+            rects.push({
+              d,
+              rect: { x: lerp(startX, endX, ez), y: endY, w, h: ch },
+              large: count <= 2,
+              dotOnly: false
+            });
+          });
+        };
+        placeCol(leftList, 'left');
+        placeCol(rightList, 'right');
+        vacant.forEach((d, idx) => {
+          const dotX = stageCx + (idx === 0 ? -24 : 24);
+          const dotY = H - 14;
+          rects.push({ d, rect: { x: dotX - 24, y: dotY - 8, w: 48, h: 16 }, large: false, dotOnly: true });
+        });
+      }
+
+      // Draw animated cables from Mac port bar to each outer implant card FIRST
+      rects.forEach(({ d, rect, dotOnly }, i) => {
+        if (dotOnly || !d.connected) return;
+        const p0 = portAnchor(d.portIdx);
+        let p1;
+        if (rect.y + rect.h < macBox.y) {
+          p1 = { x: rect.x + rect.w / 2, y: rect.y + rect.h };
+        } else if (rect.y > macBox.y + macBox.h) {
+          p1 = { x: rect.x + rect.w / 2, y: rect.y };
+        } else {
+          p1 = { x: rect.x + rect.w / 2 < stageCx ? rect.x + rect.w : rect.x, y: rect.y + rect.h / 2 };
+        }
+        drawCable(ctx, p0, p1, d.color, impAlpha * 0.92, cfg.reduceMotion ? 0.3 : t, i * 0.17, d.id === cfg.selectedImplant);
+      });
+
+      // Draw implant cards / vacant dots
+      rects.forEach(({ d, rect, large, dotOnly }) => {
+        if (dotOnly) {
+          ctx.save();
+          ctx.globalAlpha = impAlpha * 0.72;
+          roundRectPath(ctx, rect.x, rect.y, rect.w, rect.h, 8);
+          ctx.fillStyle = 'rgba(17,22,49,0.75)';
+          ctx.fill();
+          ctx.setLineDash([2, 2]);
+          ctx.strokeStyle = 'rgba(181,193,227,0.45)';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = INK.muted;
+          ctx.font = '600 7px JetBrains Mono, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('○ ' + d.tag, rect.x + rect.w / 2, rect.y + rect.h / 2 + 0.5);
+          ctx.restore();
+        } else {
+          drawImplantCard(ctx, rect, d, { alpha: impAlpha, selected: d.id === cfg.selectedImplant, large });
+        }
+        if (recordHits && z >= 0.45) {
+          hits.push({ kind: 'implant', id: d.id, ...rect });
+        }
+      });
+    }
+
+    ctx.restore();
+    if (recordHits) state.hitZones = hits;
+  }
+
+  function syncInspector() {
+    const card = document.getElementById('inspectorCard');
+    const tag = document.getElementById('inspTag');
+    const meta = document.getElementById('inspMeta');
+    const val = document.getElementById('inspValue');
+    const detail = document.getElementById('inspDetail');
+    const bar = document.getElementById('inspBar');
+
+    let color, frac;
+    if (state.zoom >= 0.5) {
+      const devices = activeImplants(state.simulateVacant);
+      const d = devices.find(x => x.id === state.selectedImplant) || devices[0];
+      color = d.connected ? d.color : INK.muted;
+      tag.textContent = '◈ ' + d.tag;
+      tag.style.color = color;
+      meta.textContent = d.connected ? 'ONLINE · 0 TCC' : 'VACANT PORT';
+      val.textContent = d.connected ? d.name : 'No Device Linked';
+      val.style.color = d.connected ? color : INK.muted;
+      detail.textContent = d.connected ? d.detail : 'Connect Thunderbolt / USB-C peripheral to populate slot';
+      frac = d.connected ? d.frac : 0;
+    } else {
+      const m = METRICS.find(x => x.id === state.selectedMetric) || METRICS[0];
+      const hot = state.overdrive && m.id !== 'pwr';
+      color = hot ? INK.fury : INK.cyan;
+      tag.textContent = m.tag + '  ' + m.name;
+      tag.style.color = color;
+      meta.textContent = 'Apple M4 Pro · 12 CORE';
+      val.textContent = state.overdrive ? m.ovr : m.val;
+      val.style.color = hot ? INK.danger : INK.cyan;
+      detail.textContent = state.overdrive ? m.ovrDetail : m.detail;
+      frac = state.overdrive ? m.ovrFrac : m.frac;
+    }
+    card.style.borderColor = color;
+    bar.innerHTML = '';
+    const litCount = Math.round(frac * 20);
+    for (let i = 0; i < 20; i++) {
+      const s = document.createElement('span');
+      if (i < litCount) {
+        s.className = 'lit';
+        s.style.background = color;
+      }
+      bar.appendChild(s);
+    }
+  }
+
+  function syncChrome() {
+    const z = state.zoom;
+    const pill = document.getElementById('modePill');
+    pill.style.transform = `translateX(${z * 100}%)`;
+    pill.style.background = z < 0.5 ? INK.cyan : INK.magenta;
+    document.getElementById('btnInternal').classList.toggle('active', z < 0.5);
+    document.getElementById('btnImplants').classList.toggle('active', z >= 0.5);
+    document.getElementById('sysLabel').textContent = z < 0.5
+      ? '// SYSTEM  INTERNAL LAYER'
+      : '// SYSTEM  IMPLANTS TOPOLOGY';
+    document.getElementById('depthReadout').textContent = `Z: ${(-1.8 * z).toFixed(2)} · ${(1 - 0.54 * z).toFixed(2)}×`;
+    document.getElementById('sliderVal').textContent = `${Math.round(z * 100)}% (${z < 0.5 ? 'INTERNAL' : 'IMPLANTS'})`;
+    document.getElementById('zoomSlider').value = Math.round(z * 100);
+    document.getElementById('panelShell').classList.toggle('overdrive', state.overdrive);
+
+    const vp = document.getElementById('spatialViewport');
+    const isTall = state.layout === 'desk' && z > 0.15;
+    vp.classList.toggle('tall', isTall);
+    const canvas = document.getElementById('spatialCanvas');
+    const desiredH = isTall ? 536 : 428;
+    if (canvas.height !== desiredH) canvas.height = desiredH;
+
+    // Subtle 3D perspective tilt on spatialWorld
+    const world = document.getElementById('spatialWorld');
+    if (state.tilt && !state.reduceMotion) {
+      const rx = -state.hoverY * 7 + (z * 4 * (1 - z) * 4);
+      const ry = state.hoverX * 9;
+      world.style.transform = `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+    } else {
+      world.style.transform = 'none';
+    }
+    syncInspector();
+  }
+
+  // Event bindings
+  const setZoomTarget = (v) => {
+    state.targetZoom = v;
+    if (state.reduceMotion) { state.zoom = v; syncChrome(); }
+  };
+
+  document.getElementById('btnInternal').addEventListener('click', () => setZoomTarget(0));
+  document.getElementById('btnImplants').addEventListener('click', () => setZoomTarget(1));
+  document.getElementById('quickToggle').addEventListener('click', () => setZoomTarget(state.targetZoom < 0.5 ? 1 : 0));
+  document.getElementById('zoomSlider').addEventListener('input', (e) => {
+    state.zoom = state.targetZoom = Number(e.target.value) / 100;
+    syncChrome();
+  });
+
+  document.querySelectorAll('#coreButtons .pill-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#coreButtons .pill-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.core = btn.dataset.core;
+      if (state.targetZoom < 0.5) setZoomTarget(1);
+      syncChrome();
+    });
+  });
+
+  document.querySelectorAll('#layoutButtons .pill-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#layoutButtons .pill-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.layout = btn.dataset.layout;
+      if (state.targetZoom < 0.5) setZoomTarget(1);
+      syncChrome();
+    });
+  });
+
+  document.querySelectorAll('.mini-card').forEach(card => {
+    card.addEventListener('click', () => {
+      document.querySelectorAll('.mini-card').forEach(c => c.classList.remove('selected'));
+      card.classList.add('selected');
+      const [core, layout] = card.dataset.preset.split(':');
+      state.core = core;
+      state.layout = layout;
+      document.querySelectorAll('#coreButtons .pill-btn').forEach(b => b.classList.toggle('active', b.dataset.core === core));
+      document.querySelectorAll('#layoutButtons .pill-btn').forEach(b => b.classList.toggle('active', b.dataset.layout === layout));
+      setZoomTarget(1);
+      syncChrome();
+    });
+  });
+
+  const bindToggle = (id, key, labelOn, labelOff) => {
+    const el = document.getElementById(id);
+    el.addEventListener('click', () => {
+      state[key] = !state[key];
+      el.classList.toggle('on', state[key]);
+      el.textContent = state[key] ? labelOn : labelOff;
+      syncChrome();
+    });
+  };
+  bindToggle('toggleTilt', 'tilt', '3D 원근 틸트 ON', '3D 원근 틸트 OFF');
+  bindToggle('toggleOverdrive', 'overdrive', '과부하(Overdrive) 시뮬레이션 ON', '과부하(Overdrive) 시뮬레이션 OFF');
+  bindToggle('toggleVacant', 'simulateVacant', '빈 슬롯 2개 시뮬레이션 ON', '빈 슬롯 2개 시뮬레이션 OFF');
+  bindToggle('toggleReduceMotion', 'reduceMotion', 'Reduce Motion ON', 'Reduce Motion OFF');
+
+  const mainCanvas = document.getElementById('spatialCanvas');
+  mainCanvas.addEventListener('mousemove', (e) => {
+    const r = mainCanvas.getBoundingClientRect();
+    state.hoverX = ((e.clientX - r.left) / r.width - 0.5) * 2;
+    state.hoverY = ((e.clientY - r.top) / r.height - 0.5) * 2;
+  });
+  mainCanvas.addEventListener('mouseleave', () => { state.hoverX = 0; state.hoverY = 0; });
+  mainCanvas.addEventListener('click', (e) => {
+    const r = mainCanvas.getBoundingClientRect();
+    const x = (e.clientX - r.left) * ((mainCanvas.width / 2) / r.width);
+    const y = (e.clientY - r.top) * ((mainCanvas.height / 2) / r.height);
+    for (let i = state.hitZones.length - 1; i >= 0; i--) {
+      const h = state.hitZones[i];
+      if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
+        if (h.kind === 'core') {
+          setZoomTarget(0);
+          return;
+        }
+        if (h.kind === 'metric') {
+          state.selectedMetric = h.id;
+          syncInspector();
+          return;
+        }
+        if (h.kind === 'implant') {
+          state.selectedImplant = h.id;
+          syncInspector();
+          return;
+        }
+      }
+    }
+    // Clicking empty stage toggles zoom
+    setZoomTarget(state.targetZoom < 0.5 ? 1 : 0);
+  });
+
+  // Expose deterministic screenshot hook for headless Chromium
+  window.__setStudioState = (patch) => {
+    Object.assign(state, patch);
+    if (patch.zoom !== undefined) state.targetZoom = patch.zoom;
+    syncChrome();
+    renderAll();
+  };
+
+  const miniA = document.getElementById('miniA');
+  const miniB = document.getElementById('miniB');
+  const miniC = document.getElementById('miniC');
+
+  function renderAll() {
+    renderStage(mainCanvas, state, true);
+    renderStage(miniA, { ...state, zoom: 1, core: 'live', layout: 'orbital' }, false);
+    renderStage(miniB, { ...state, zoom: 1, core: 'hub', layout: 'desk' }, false);
+    renderStage(miniC, { ...state, zoom: 1, core: 'minimap', layout: 'dynamic', simulateVacant: true }, false);
+  }
+
+  let last = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    state.time += dt;
+    if (Math.abs(state.zoom - state.targetZoom) > 0.002) {
+      const speed = state.reduceMotion ? 100 : 7.5;
+      state.zoom += (state.targetZoom - state.zoom) * Math.min(1, dt * speed);
+      if (Math.abs(state.zoom - state.targetZoom) <= 0.003) state.zoom = state.targetZoom;
+      syncChrome();
+    } else if (state.tilt && !state.reduceMotion) {
+      const world = document.getElementById('spatialWorld');
+      const rx = -state.hoverY * 7;
+      const ry = state.hoverX * 9;
+      world.style.transform = `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+    }
+    renderAll();
+    requestAnimationFrame(tick);
+  }
+
+  syncChrome();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

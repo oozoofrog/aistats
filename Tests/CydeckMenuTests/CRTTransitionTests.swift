@@ -12,7 +12,7 @@ struct CRTTransitionTests {
         #expect(steady.clockDriven && steady.glitchIntensity == 0.22)
         let reduced = CRTScreenEffect.overlay(options: .init(reduceMotion: true), launching: true, overdrive: true)
         #expect(!reduced.clockDriven && reduced.glitchIntensity == 0)
-        let duration = CRTMath.transition(.powerOn).timeline.duration + CRTMath.transition(.glitch).timeline.duration
+        let duration = CRTMath.transition(.powerOn).timeline.duration
         #expect(duration == Float(CRTMath.launchDuration))
         #expect(CRTMath.transition(.powerOff).timeline.duration == Float(CRTMath.turnOffDuration))
     }
@@ -190,8 +190,8 @@ struct CRTTransitionTests {
     @Test @MainActor func duplicateClosesKeepOriginalDeadlineAndDrainOnce() {
         #expect(CRTMath.fps == 120)
         #expect(Motion.oneShotFPS == 120)
-        #expect(CRTMath.turnOffDuration == 0.22)
-        #expect(CRTMath.turnOnDuration == 0.28)
+        #expect(CRTMath.turnOffDuration == 0.44)
+        #expect(CRTMath.turnOnDuration == 0.64)
         var now = 100.0
         let controller = CRTController(now: { now }, automaticallySchedules: false)
         #expect(controller.phase == .on)
@@ -203,7 +203,7 @@ struct CRTTransitionTests {
         }
         #expect(controller.isClosing)
         #expect(controller.phase == .turningOff(progress: 0))
-        now += 0.11
+        now += CRTMath.turnOffDuration / 2
         controller.tick(now)
         let halfway = controller.phase
         guard case .turningOff(let progress) = halfway else {
@@ -213,9 +213,9 @@ struct CRTTransitionTests {
         #expect(abs(progress - 0.5) < 1e-10)
         controller.playTurnOff { calls.append(2) }
         #expect(controller.phase == halfway)
-        controller.tick(100.21999)
+        controller.tick(100 + CRTMath.turnOffDuration - 0.00001)
         #expect(calls.isEmpty)
-        controller.tick(100.22)
+        controller.tick(100 + CRTMath.turnOffDuration)
         #expect(calls == [1, 2])
         #expect(!controller.isClosing)
         #expect(controller.frame == .dark)
@@ -230,15 +230,19 @@ struct CRTTransitionTests {
         var calls = 0
         controller.playTurnOff { calls += 1 }
         controller.playTurnOff { calls += 1 }
-        now = 0.11
+        now = CRTMath.turnOffDuration / 2
         controller.tick(now)
         #expect(controller.phase == .turningOff(progress: 0.5))
         controller.playTurnOn()
         #expect(controller.phase == .turningOn(progress: 0))
         #expect(!controller.isClosing)
-        controller.tick(0.25)
-        #expect(controller.phase == .turningOn(progress: 0.5))
-        controller.tick(now + 0.28)
+        controller.tick(now + CRTMath.turnOnDuration / 2)
+        guard case .turningOn(let progress) = controller.phase else {
+            Issue.record("Reopening finished before its deadline")
+            return
+        }
+        #expect(abs(progress - 0.5) < 1e-10)
+        controller.tick(now + CRTMath.turnOnDuration)
         #expect(controller.phase == .on)
         #expect(calls == 0)
         controller.playTurnOff { calls += 1 }
@@ -251,7 +255,7 @@ struct CRTTransitionTests {
         let controller = CRTController(now: { 0 })
         var calls = 0
         controller.playTurnOn()
-        controller.tick(0.14)
+        controller.tick(CRTMath.turnOnDuration / 2)
         #expect(controller.phase == .turningOn(progress: 0.5))
         controller.reduceMotion = true
         #expect(controller.phase == .on)

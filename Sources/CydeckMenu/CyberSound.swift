@@ -110,6 +110,10 @@ enum CyberSynth {
             return Int16((value * Double(Int16.max)).rounded()).littleEndian
         }
 
+        return wave(pcm)
+    }
+
+    private static func wave(_ pcm: [Int16]) -> Data {
         let byteCount = UInt32(pcm.count * 2)
         let blockAlign = UInt16(channels * 2)
         let byteRate = UInt32(sampleRate * Int(blockAlign))
@@ -131,6 +135,59 @@ enum CyberSynth {
         append(byteCount)
         pcm.withUnsafeBytes { data.append(contentsOf: $0) }
         return data
+    }
+
+    /// Long cues stream straight into interleaved PCM. They are generated only for
+    /// a visible update, separately from the cache of short UI clicks.
+    static func updateWave(_ cue: UpdateSound.Cue) -> Data? {
+        let sr = Double(sampleRate)
+        let frames = Int((cue.duration * sr).rounded())
+        var samples = [Int16](repeating: 0, count: frames * 2)
+        var noise = Noise(seed: cue == .absorb ? 0xA57C : 0xC01D)
+        var wind = SVF(), stereo = SVF(), rumble = SVF()
+        var phase = 0.0, spin = 0.0
+        let tau = 2 * Double.pi
+        for i in 0..<frames {
+            if i % 4096 == 0 && Task.isCancelled { return nil }
+            let time = Double(i) / sr
+            let u = time / cue.duration
+            let mid: Double, side: Double
+            let n = noise.next(), diffuse = noise.next()
+            switch cue {
+            case .absorb:
+                // A low turbulent intake with a tightening pitch and narrowing stereo field.
+                let pull = smoothstep(u)
+                let env = smoothstep(time / 1.3) * smoothstep((1-u)/0.105) * (0.027 + 0.050*pull)
+                spin += tau * (0.22 + 1.6*u*u) / sr
+                phase += tau * (46 + 27*pull + 0.65*sin(spin)) / sr
+                let air = wind.step(n, cutoff: 290 + 610*pull, q: 1.7).bp
+                let space = stereo.step(diffuse, cutoff: 770 + 520*pull, q: 1.3).bp
+                let bass = rumble.step(n, cutoff: 85 + 52*pull, q: 1.4).bp
+                let sweep = 0.66 + 0.34*cos(spin)
+                let body = 0.44*sin(phase) + 0.21*sin(2.01*phase) + 0.13*sin(3*phase + 0.5*sin(spin))
+                mid = env * (body*(0.73 + 0.27*sweep) + 2.6*bass + (1.25 + sweep)*air)
+                side = env * (1 - 0.88*pull) * (space + 0.72*air*sin(spin))
+            case .burst:
+                // A centered pressure transient, then a wide, rapidly darkening spray.
+                phase += tau * (43 + 151*exp(-17*time)) / sr
+                let tail = exp(-1.95*time)
+                let shell = exp(-5.3*time)
+                let edge = exp(-27*time)
+                let cutoff = 380 + 3700*exp(-6*time)
+                let crack = wind.step(n, cutoff: cutoff, q: 0.88).bp
+                let spray = stereo.step(diffuse, cutoff: cutoff*1.18, q: 1.1).bp
+                let low = rumble.step(n, cutoff: 128 + 150*shell, q: 1.25).bp
+                let env = smoothstep(time/0.003) * smoothstep((1-u)/0.28)
+                let punch = (0.25*sin(phase) + 0.072*sin(phase*2.01))*exp(-6.7*time)
+                let body = (0.7*low + 0.16*crack)*tail + (0.25*crack + 0.08*n)*edge
+                mid = env * tanh(punch + body)
+                side = env * 0.31*spray*tail*smoothstep(time/0.115)
+            }
+            let fade = smoothstep(Double(frames - 1 - i) / 160)
+            samples[2*i] = Int16(clamping: Int((mid+side)*fade*32767)).littleEndian
+            samples[2*i+1] = Int16(clamping: Int((mid-side)*fade*32767)).littleEndian
+        }
+        return wave(samples)
     }
 
     // MARK: - Analog & Lo-Fi DSP Building Blocks

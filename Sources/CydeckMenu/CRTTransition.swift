@@ -3,6 +3,7 @@ import struct Swiftal.CRTScreenEffect
 import struct Swiftal.CRTTransition
 import enum Swiftal.CRTTransitionKind
 import struct Swiftal.GPUTimeline
+import enum Swiftal.GPUMotionClock
 import SwiftUI
 
 enum CRTPhase: Equatable {
@@ -36,21 +37,20 @@ struct CRTFrame: Equatable {
 }
 
 enum CRTMath {
-    static let turnOnDuration = 0.28
-    static let turnOffDuration = 0.22
+    // 25 fps CRT footage: cold raster lock takes 16 frames, phosphor decay takes 11.
+    static let turnOnDuration = 16.0 / 25
+    static let turnOffDuration = 11.0 / 25
     static let fps = 120.0
-    static let launchDuration = 0.55
+    static let launchDuration = turnOnDuration
     /// One smooth Gaussian phosphor flash. Callers rate-limit it with `CRTImpactLimiter`.
     static let impactDuration = 0.25
 
-    // Swiftal has one CRT timeline per surface. The clock-driven screen glitch
-    // overlaps ignition, then the GPU fades it for the rest of the launch.
     static func transition(_ kind: CRTTransitionKind) -> CRTTransition {
         let duration: Double
         switch kind {
         case .powerOn: duration = turnOnDuration
         case .powerOff: duration = turnOffDuration
-        case .glitch: duration = launchDuration - turnOnDuration
+        case .glitch: duration = 0.27
         case .impact: duration = impactDuration
         }
         return CRTTransition(kind: kind, timeline: GPUTimeline(duration: Float(duration)))
@@ -122,7 +122,7 @@ enum CRTMath {
 
 /// WCAG 2.3.1 flash budget: at most one `.impact` per `Motion.impactCooldown` seconds (≤ 0.5 Hz),
 /// and only on escalation edges into `.critical` faults or the cyberpsychosis tier.
-struct CRTImpactLimiter: Equatable {
+struct CRTImpactLimiter: Equatable, Codable {
     static let cooldown = Motion.impactCooldown
     private(set) var lastFire: Double?
 
@@ -269,7 +269,7 @@ final class CRTController: ObservableObject {
     private var completions: [@MainActor () -> Void] = []
 
     init(now: (() -> Double)? = nil, automaticallySchedules: Bool? = nil) {
-        self.now = now ?? { ProcessInfo.processInfo.systemUptime }
+        self.now = now ?? GPUMotionClock.now
         self.automaticallySchedules = automaticallySchedules ?? (now == nil)
     }
 
@@ -281,11 +281,11 @@ final class CRTController: ObservableObject {
         else { start(.turningOn(progress: 0)) }
     }
 
-    func playTurnOff(completion: @escaping @MainActor () -> Void) {
+    func playTurnOff(startedAt: Double? = nil, completion: @escaping @MainActor () -> Void) {
         completions.append(completion)
         guard !isClosing else { return }
         if reduceMotion || phase == .off { snapClosed() }
-        else { start(.turningOff(progress: 0)) }
+        else { start(.turningOff(progress: 0), startedAt: startedAt) }
     }
 
     func snapOpen() {
@@ -316,14 +316,19 @@ final class CRTController: ObservableObject {
         }
     }
 
-    private func start(_ next: CRTPhase) {
+    private func start(_ next: CRTPhase, startedAt: Double? = nil) {
         stop()
-        started = now()
+        let time = now()
+        started = startedAt ?? time
         phase = next
+        if startedAt != nil {
+            tick(time)
+            guard isClosing else { return }
+        }
         guard automaticallySchedules else { return }
         // The renderer owns intermediate frames. Only the lifecycle deadline needs a callback.
         let duration = isClosing ? CRTMath.turnOffDuration : CRTMath.turnOnDuration
-        let timer = Timer(timeInterval: duration, repeats: false) { [weak self] fired in
+        let timer = Timer(timeInterval: max(0, started + duration - time), repeats: false) { [weak self] fired in
             MainActor.assumeIsolated {
                 guard let self, self.timer === fired else { return }
                 self.tick(self.started + duration)

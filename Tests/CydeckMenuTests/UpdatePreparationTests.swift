@@ -90,6 +90,7 @@ struct UpdatePreparationTests {
         await updates.check()
         let ready = try #require(updates.notice)
         #expect(ready.phase == .ready)
+        #expect(ready.verifiedAt != nil)
         #expect(ready.phase.action != nil)
         #expect(f.commits == 0)
         updates.hideAlert()

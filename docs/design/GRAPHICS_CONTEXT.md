@@ -9,13 +9,27 @@ This document preserves Cydeck's graphics architecture, visual language, shared-
 
 ## 1. Non-Negotiable Graphics Invariants
 
-1. **Pure Swiftal 0.6.0 Metal UI**: Both the Main Panel (menu bar dropdown & standalone window) and the X-Ray Overlay HUD render inside `SwiftalHostView` backed by the single shared `SwiftalMetalContext.shared()`. Do not reintroduce SwiftUI panels, `NSHostingController` panel shells, or per-widget offscreen image caches (`PanelHost.swift:334-345`, `OverlayHost.swift:582`).
+1. **Pure Swiftal 0.13.1 Metal UI**: Both the Main Panel (menu bar dropdown & standalone window) and the X-Ray Overlay HUD render inside `SwiftalHostView` backed by the single shared `SwiftalMetalContext.shared()`. Do not reintroduce SwiftUI panels, `NSHostingController` panel shells, or per-widget offscreen image caches (`PanelHost.swift:334-345`, `OverlayHost.swift:582`).
 2. **Zero-Layout GPU Motion**: Continuous motion (fan rotors, CRT scanlines/glitches/transitions, grid/shimmer/hazard/spark procedural effects, vertical scroll, sparkline GPU streams) MUST execute on the GPU via `Swiftal` primitives without triggering layout passes or main-run-loop animation timers.
 3. **Never Shed Animations at 100% CPU**: `HighLoadPolicy` throttles heavy process-table scans (2s/4s/6s backoff) and acquires a latency-critical `ActivityLease` (`HighLoadPolicy.swift:53-65`), but MUST NOT pause or drop UI animations under CPU saturation. Motion pauses only for visibility/occlusion, sleep, or `Reduce Motion`.
 4. **Zero Retained GPU Resources When Hidden**: Closing or hiding a panel/HUD host MUST detach its `SwiftalHostView`, release recreatable Metal resources back to `0 bytes`, and discard snapshots. Guarded by the 100-cycle regression test (`PanelLifecycleTests.swift`).
-5. **Bezelless Surfaces**: Both the standalone Main Panel (`MainPanelWindow`) and the menu-bar dropdown (`popoverWindow`) are borderless, transparent, rounded (`cornerRadius = 12`), and shadow-cast (`PanelHost.swift:8,335-351`).
+5. **Panel and HUD backgrounds**. Swiftal draws the bezel inside the Metal scene so the CRT shader can transform it together with the controls. See the [archived window glass comparison](experiments/crt-window-glass/README.md).
 
 ---
+
+### Restoring motion after process exit
+
+The app opts into `GPUMotionClock.usePersistentTimeline()` before creating any hosts. The launch epoch comes from the system date. A continuous clock advances it across sleep. Swiftal maps display-link timestamps into that timebase and splits absolute times into 256-second epochs and offsets for the GPU.
+
+`MotionJournal` stores visual state under Application Support, separately for each installed app path. Save the input and start time when an action starts. On restore, evaluate active tracks at the current time, settle expired tracks and skip completed CRT, decode, flash and burst effects. Keep pointer input live. The journal coalesces pending writes and retains no textures or window references.
+
+`UpdateStorage` records the release identity, first verification, install action, arrival geometry and deadlines. Transfer progress comes from the file length. Only a matching staging record and an explicit install action may resume an interrupted exchange. The installer validates the signed candidate and the installed version at exchange time. The receiving app owns the burst once it schedules the handoff.
+
+### Update particles and sound
+
+`UpdateProjection.swift` sets one `ParticleAttraction.Vortex` for the deck, alert and both HUD sizes. Inclination and roll use radians. Each cell starts at its original texel. Swiftal projects the moving point from a tilted disk and uses its projected velocity to orient the streak. Nearby particles grow and distant particles darken behind the focus. The shader derives the available radius from the live focus and viewport. The clock and cell coordinates determine the trajectory, so a restored scene needs no particle history or depth buffer.
+
+`SoftwareUpdate` owns a single `UpdateSoundPlayer` across surfaces. The verified timestamp starts a 22-second intake. An early click advances the track to the final swell. Only the receiving process schedules the stereo burst at the shared release timestamp. Restoration seeks to the current offset and skips expired audio. Sound follows the app's sound effects setting and the visibility of the animation.
 
 ## 2. File & Component Map
 
@@ -28,7 +42,7 @@ This document preserves Cydeck's graphics architecture, visual language, shared-
 | **Process module** | `Sources/CydeckMenu/SwiftalProcessModuleView.swift` | Kiroshi 3-tab module (`SCAN`, `TRACE`, `ORPHAN`), expandable process tree with GPU scroll, and persistent orphan danger card. |
 | **Panel sections & footer** | `Sources/CydeckMenu/SwiftalPanelSections.swift` | Registrations, active agents, recent calls, settings drawer, and footer (`Cydeck v…`, `★ Star` / `★ Starred` button `panel.githubStar`, `Quit ⌘Q`). |
 | **Panel host lifecycle** | `Sources/CydeckMenu/PanelHost.swift` | `MainPanelWindow`, `PanelHost` (single `SwiftalHostView` containing `ZStack` of `SwiftalMainPanelView` + `SwiftalMorphView`), `extractMorphTargets()`, `setHideSharedElements(_:)`, hidden-host GPU purge. |
-| **Overlay HUD host** | `Sources/CydeckMenu/OverlayHost.swift` | Floating click-through X-Ray / Minimal HUD, Liquid Glass / vibrancy backdrop, 0.5s in-place hover bloom (`bloomDuration = 0.5`, compensated for `CAMetalLayer.anchorPoint`), GPU rotor bank. |
+| **Overlay HUD host** | `Sources/CydeckMenu/OverlayHost.swift` | Floating X-Ray / Minimal HUD, transparent Metal host, 0.5s in-place hover bloom (`bloomDuration = 0.5`, compensated for `CAMetalLayer.anchorPoint`), GPU rotor bank. |
 | **Shared-element morph** | `Sources/CydeckMenu/SwiftalMorphOverlay.swift` | `MorphTargets`, `HUDElementGeometry`, `SwiftalMorphState`, `SwiftalMorphView`, `SwiftalMorphController`. Drives masked single-surface morph (`0.36s` expand / `0.28s` collapse in `main.swift:210-211,302-303`) with `setHideSharedElements(true)` preventing double-draw ghosting. |
 | **Menu bar pixel HUD** | `Sources/CydeckMenu/PixelMenuBarRenderer.swift`, `StatusItem.swift` | 1px integer-grid bitmap glyphs, monochrome template in normal state, selective color break on agent pulse or fault badges. |
 | **CRT & procedural SFX** | `Sources/CydeckMenu/CRTTransition.swift`, `CyberSound.swift` | GPU CRT beam/glitch controller and off-MainActor procedural WAV cues (`crtOn`, `crtOff`, `select`, `toggle`, `success`, `warning`). |
@@ -81,3 +95,13 @@ swift scripts/make-icon.swift /Volumes/InternalFast/tmp/cydeck-icon \
 ```
 
 When modifying visual layouts or icons, inspect rendered PNG snapshots (from `SwiftalSnapshot` or `AppIcon.png`) directly before finalizing.
+
+
+## Archived design studies
+
+These are interactive prototypes and comparison captures. The production flow is described above.
+
+- [Update alert and installation](mockups/cydeck-update-flow.html)
+- [Spatial desk](mockups/cydeck-3d-spatial-desk.html), [layered navigation](mockups/cydeck-3d-strata-layers.html) and [implant depth](mockups/spatial-implants-studio.html)
+- [Menu bar matrix](menubar/a-dot-matrix.html), [chip](menubar/b-live-chip.html) and [ticker](menubar/c-tactical-ticker.html)
+- [Process tabs](processes/a-kiroshi-tabs.html), [split view](processes/b-breach-split.html) and [inline console](processes/c-cyberdeck-console.html)

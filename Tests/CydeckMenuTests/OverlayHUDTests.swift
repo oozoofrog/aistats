@@ -397,6 +397,18 @@ struct OverlayHUDTests {
         #expect(metal.layer?.masksToBounds == true && metal.layer?.cornerRadius == 16)
         #expect(model.overlayOptions == saved && acquisitions == 0 && gate.ticket() == nil)
 
+        // The compact deck has no panel root. A live update must reach it
+        // without acquiring panel activity or changing its open-only action.
+        let hudFrame = window.frame
+        deck.panel.softwareUpdate = .init(phase: .ready, release: nil)
+        let notified = metal.engine.buildSceneSync()
+        #expect(notified.spatialLayers.contains { $0.id == "update.cube" })
+        #expect(notified.hitRegions.count == 1 && window.frame == hudFrame)
+        #expect(!notified.accessibilityNodes.contains { $0.identifier == "update.install" })
+        deck.panel.softwareUpdate = nil
+        #expect(!metal.engine.buildSceneSync().spatialLayers.contains { $0.id == "update.cube" })
+        #expect(acquisitions == 0 && gate.ticket() == nil)
+
         var strip = saved
         strip.style = .strip
         model.setOverlayOptions(strip)
@@ -459,6 +471,101 @@ struct OverlayHUDTests {
             #expect(node.label?.hasPrefix(L10n.text("hud.label")) == true)
             #expect(engine.handleTap(at: Point2D(x: 10, y: 10)))
             #expect(taps.value == 1)
+
+            var signal = state
+            signal.updatePhase = .ready
+            signal.updateVerifiedAt = 255.5
+            let notified = SwiftalEngine(root: SwiftalOverlayHUDView(state: signal, onOpenPanel: { taps.value += 1 }),
+                                        viewport: signal.viewport)
+            let preview = notified.buildSceneSync()
+            #expect(preview.hitRegions.count == 1 && preview.hitRegions.first?.frame == hit)
+            #expect(preview.textRuns.map(\.text) == scene.textRuns.map(\.text))
+            #expect(preview.spatialLayers.contains { $0.id == "update.cube" })
+            #expect(!preview.accessibilityNodes.contains { $0.identifier == "update.install" })
+            let center = Point2D(x: style == .xray ? 47 : 27, y: style == .xray ? 35 : 18)
+            let cube = try #require(preview.spatialLayers.first { $0.id == "update.cube" })
+            let attraction = try #require(preview.particleAttraction)
+            #expect(attraction.center == center)
+            #expect(attraction.strength == 1 && attraction.pulseStart == signal.updateVerifiedAt)
+            #expect(attraction.playback == .orbit(commit: nil, release: nil))
+            #expect(attraction.protectedBottomInset == 0 && attraction.protectedRegion == .zero)
+            #expect(attraction.protectedSegment.x < 0 && attraction.protectedSegment.z > 0)
+            #expect(abs(cube.frame.midX - center.x) < 0.1 && abs(cube.frame.midY - center.y) < 0.1)
+            #expect(notified.handleTap(at: center))
+            #expect(taps.value == 2)
+        }
+    }
+
+    @MainActor @Test func updateFollowsOneReversiblePathAndOnlyInstallsAtRest() throws {
+        for style in OverlayStyle.allCases {
+            var screen = try PanelFixtures.screen()
+            screen.overlayOptions.style = style
+            let hud = SwiftalOverlayState(presentation: project(screen), theme: Theme(), updatePhase: .ready)
+            let viewport = Size2D(width: 380, height: 760)
+            let rect = Rect2D(x: viewport.width - hud.viewport.width, y: viewport.height - hud.viewport.height,
+                              width: hud.viewport.width, height: hud.viewport.height)
+            let streams = SwiftalPanelChartStreams(screen)
+            var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 380, height: 760))
+            state.softwareUpdate = UpdateNotice(phase: .ready, verifiedAt: 0)
+            func panel() -> SwiftalMainPanelView { SwiftalMainPanelView(state: state, streams: streams) }
+            let settled = SwiftalEngine(root: panel(), viewport: viewport).buildSceneSync()
+            let hit = try #require(settled.accessibilityNodes.first { $0.identifier == "update.install" })
+            let targets = MorphTargets.extract(from: settled, panelSize: state.size)
+            state.hideSharedElements = true
+            var mid: Rect2D?
+            for t: Float in [0, 0.25, 0.5, 0.75, 1, 0.5] {
+                let layer = SwiftalDeckLayer(expansion: t, hud: hud, hudRectInPanel: rect, targets: targets)
+                let root = SwiftalDeckView(layer: layer, panel: panel())
+                let scene = SwiftalEngine(root: root, viewport: viewport).buildSceneSync()
+                let cubes = scene.spatialLayers.filter { $0.id == "update.cube" }
+                #expect(cubes.count == 1)
+                #expect(!scene.accessibilityNodes.contains { $0.identifier == "update.install" })
+                let box = try #require(cubes.first?.frame)
+                let start = Point2D(x: rect.x + (style == .xray ? 47 : 27), y: rect.y + (style == .xray ? 35 : 18))
+                #expect(abs(box.midX - (start.x + (hit.frame.midX - start.x) * t)) < 0.1)
+                if t == 0 { #expect(abs(box.midY - start.y) < 0.1) }
+                if t == 1 { #expect(abs(box.midY - hit.frame.midY) < 0.1) }
+                if t == 0.5 {
+                    if let mid { #expect(mid == box) }
+                    mid = box
+                }
+            }
+            state.hideSharedElements = false
+            state.transitions.updateFrom = state.updatePose()
+            state.stratum = .processes
+            state.transitions.stratumReveal = 0.5
+            let turning = SwiftalEngine(root: panel(), viewport: viewport).buildSceneSync()
+            let cube = try #require(turning.spatialLayers.first { $0.id == "update.cube" })
+            #expect(cube.frame.midY > hit.frame.midY && cube.frame.midY < viewport.height / 2)
+            #expect(!turning.accessibilityNodes.contains { $0.identifier == "update.install" })
+            let interrupted = state.updatePose()
+            state.transitions.updateFrom = interrupted
+            state.transitions.settingsReveal = 0
+            state.showSettingsSheet = true
+            #expect(state.updatePose() == interrupted)
+        }
+    }
+
+    @MainActor @Test func compactHandStaysLeftOfMetricCells() throws {
+        for style in OverlayStyle.allCases {
+            for count in 1...MenuBarMetric.allCases.count {
+                for badge in [false, true] {
+                    var screen = try PanelFixtures.screen()
+                    if !badge { screen.agents = [] }
+                    screen.menuBarOptions = MenuBarOptions(metrics: Array(MenuBarMetric.allCases.prefix(count)))
+                    screen.overlayOptions.style = style
+                    let state = SwiftalOverlayState(presentation: project(screen), theme: Theme(), updatePhase: .ready)
+                    let scene = SwiftalEngine(root: SwiftalOverlayHUDView(state: state), viewport: state.viewport).buildSceneSync()
+                    let cube = try #require(scene.spatialLayers.first { $0.id == "update.cube" })
+                    let tags = state.presentation.cells.map { $0.metric.tag }
+                    let metrics = scene.textRuns.filter { run in run.frame.maxY <= 21 && tags.contains { run.text.hasPrefix($0) } }
+                    #expect(metrics.count == count)
+                    for run in metrics {
+                        #expect(run.frame.x >= cube.frame.maxX)
+                        #expect(run.frame.width >= 30, "\(style) \(count) \(badge) \(run.text) \(run.frame)")
+                    }
+                }
+            }
         }
     }
 
@@ -564,6 +671,22 @@ struct OverlayHUDTests {
         try send(.leftMouseUp, center)
         #expect(deck.mode == .compact)
         deck.setModalSuspended(false)
+    }
+
+    @MainActor @Test func dissolvingDeckDropsItsWindowShadowUntilTheOfferClears() throws {
+        let fixture = try DeckFixture(options: OverlayHUDOptions(isEnabled: true, style: .xray))
+        defer { fixture.tearDown() }
+        let window = TestHUDPanel()
+        let deck = DeckHost(model: fixture.model, theme: Theme(), window: window)
+        deck.restore()
+        defer { deck.hide(); window.orderOut(nil) }
+        deck.panel.softwareUpdate = UpdateNotice(phase: .ready, verifiedAt: 0)
+        #expect(!window.hasShadow)
+        deck.expand()
+        deck.completeFlight()
+        #expect(!window.hasShadow)
+        deck.panel.softwareUpdate = nil
+        #expect(window.hasShadow)
     }
 
     @MainActor @Test func animatedFlightKeepsOneWindowFrameAndHandsOffWithoutShadowThrash() async throws {
@@ -845,15 +968,21 @@ struct OverlayHUDTests {
         #expect(host.transition == .powerOn)
         await view.engine.waitUntilIdle()
         let reopened = view.engine.layoutPassCount
-        try await Task.sleep(for: .milliseconds(360))
-        #expect(panel.isVisible && host.transition == .glitch)
+        try await Task.sleep(for: .seconds(CRTMath.turnOnDuration / 2))
+        #expect(panel.isVisible && host.transition == .powerOn)
+        for _ in 0..<100 where host.transition == .powerOn {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(panel.isVisible && host.transition == nil)
         #expect(host.hostingView === view && view.window === panel)
         #expect(view.engine.layoutPassCount == reopened)
         let live = view.resourceSnapshot()
         #expect(live.intermediateTextureBytes > 0 && live.geometryBufferBytes > 0 && live.glyphBufferBytes > 0)
         model.setOverlayOptions(OverlayHUDOptions())
         #expect(host.isMotionRunning && host.transition == .powerOff)
-        try await Task.sleep(for: .milliseconds(300))
+        for _ in 0..<100 where panel.isVisible {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(view.engine.layoutPassCount == reopened)
         #expect(!panel.isVisible && !host.isMotionRunning)
 

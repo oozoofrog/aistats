@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>A · 키로시 3-탭 + 위험 카드</title>
+<style>
+  :root {
+    --ground: #090A15; --surface: #111631; --elev: #182046;
+    --cyan: #35F6FF; --yellow: #FCEE09; --amber: #FFB000;
+    --danger: #FF3B5C; --magenta: #FF63BF; --green: #39FFAA;
+    --text: #E2E6FF; --muted: #B5C1E3; --track: #353761;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 18px; background: #05060D; color: var(--text); font: 12px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  .toolbar button { background: var(--surface); color: var(--text); border: 1px solid var(--track); padding: 5px 10px; font: 700 11px ui-monospace, monospace; cursor: pointer; clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px)); }
+  .toolbar button.active { background: var(--cyan); color: var(--ground); border-color: var(--cyan); }
+  .panel { width: 380px; background: var(--ground); border: 1px solid var(--track); padding: 14px 16px; transition: width .15s ease; }
+  .panel.narrow { width: 320px; }
+  .sec-head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 8px; gap: 8px; }
+  .latin { font: 900 10px ui-monospace, monospace; letter-spacing: 1.4px; color: var(--magenta); }
+  .ko { font: 700 13px -apple-system, sans-serif; }
+  .sort-rail { display: flex; gap: 3px; }
+  .chip { padding: 3px 7px; font: 700 10px ui-monospace, monospace; background: var(--track); color: var(--text); border: 0; cursor: pointer; clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 4px, 100% 100%, 4px 100%, 0 calc(100% - 4px)); }
+  .chip.on { background: var(--cyan); color: var(--ground); }
+  .card { position: relative; background: var(--surface); border: 1px solid rgba(53,246,255,.45); padding: 10px; clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px)); }
+  .card::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(135deg, var(--cyan) 0 8px, transparent 8px) top left / 14px 14px no-repeat; opacity: .55; }
+  .tab-rail { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 10px; }
+  .tab { background: #1A2042; color: var(--muted); border: 1px solid var(--track); padding: 6px 4px; font: 700 11px ui-monospace, monospace; cursor: pointer; text-align: center; clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 5px 100%, 0 calc(100% - 5px)); }
+  .tab.active { background: var(--yellow); color: var(--ground); border-color: var(--yellow); }
+  .tab .badge { display: inline-block; margin-left: 4px; padding: 0 4px; background: var(--danger); color: #fff; font-size: 9px; }
+  .scan-row { background: rgba(9,10,21,.7); border: 1px solid var(--track); padding: 8px 9px; margin-bottom: 6px; cursor: pointer; clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px)); }
+  .scan-row.crit { border-color: var(--danger); background: rgba(255,59,92,.09); }
+  .scan-row.warn { border-color: var(--amber); }
+  .row-top { display: flex; align-items: center; gap: 6px; }
+  .row-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+  .fault-tag { font: 800 9px ui-monospace, monospace; padding: 1px 5px; background: var(--danger); color: #fff; clip-path: polygon(0 0, calc(100% - 3px) 0, 100% 3px, 100% 100%, 3px 100%, 0 calc(100% - 3px)); }
+  .fault-tag.warn { background: var(--amber); color: var(--ground); }
+  .cpu-val { font: 800 14px ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--yellow); }
+  .scan-row.crit .cpu-val { color: var(--danger); }
+  .row-bot { display: flex; align-items: center; gap: 8px; margin-top: 5px; font: 11px ui-monospace, monospace; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .heat { flex: 1; display: grid; grid-template-columns: repeat(14, 1fr); gap: 2px; height: 5px; }
+  .heat i { display: block; background: var(--track); }
+  .heat i.lit { background: var(--cyan); }
+  .heat i.warn { background: var(--amber); }
+  .heat i.crit { background: var(--danger); }
+  .alert-strip { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; background: rgba(9,10,21,.75); border: 1px solid var(--track); margin-bottom: 8px; font: 11px ui-monospace, monospace; }
+  .stepper { display: flex; align-items: center; gap: 4px; }
+  .stepper button { width: 20px; height: 20px; background: var(--track); color: var(--text); border: 0; cursor: pointer; font-weight: 900; }
+  .stepper .num { padding: 2px 7px; background: var(--ground); color: var(--amber); font-weight: 800; font-variant-numeric: tabular-nums; border: 1px solid var(--amber); }
+  .tree-list { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; font: 11px ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  .tree-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; cursor: pointer; border-left: 2px solid transparent; }
+  .tree-row.sel { background: rgba(53,246,255,.15); border-left-color: var(--cyan); }
+  .tree-row .tname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tree-row .ag { color: var(--green); }
+  .tree-row .hot { color: var(--danger); }
+  .tree-row .own { width: 42px; text-align: right; color: var(--muted); }
+  .panel.narrow .tree-row .own { display: none; }
+  .tree-row .tot { width: 46px; text-align: right; font-weight: 700; }
+  .tree-bar { width: 34px; display: grid; grid-template-columns: repeat(6, 1fr); gap: 1px; height: 4px; }
+  .tree-bar i { background: var(--track); } .tree-bar i.on { background: var(--cyan); } .tree-bar i.hot { background: var(--danger); }
+  .insp { background: rgba(9,10,21,.85); border: 1px solid var(--danger); padding: 8px; font: 11px ui-monospace, monospace; }
+  .insp .route { color: var(--cyan); margin: 4px 0; word-break: break-all; }
+  .insp .grid3 { display: grid; grid-template-columns: 36px 82px 1fr; gap: 4px 6px; align-items: center; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .danger-card { margin-top: 10px; background: #1B0E1A; border: 1px solid var(--danger); padding: 0 0 10px; clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px)); }
+  .hazard { height: 5px; background: repeating-linear-gradient(-45deg, var(--danger) 0 7px, var(--ground) 7px 14px); }
+  .danger-inner { padding: 8px 10px 0; }
+  .orphan-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 8px; margin-top: 6px; background: rgba(9,10,21,.75); border: 1px solid rgba(255,59,92,.45); }
+  .kill-btn { background: transparent; color: var(--danger); border: 1px solid var(--danger); padding: 4px 8px; font: 700 11px -apple-system, sans-serif; cursor: pointer; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <button id="w380" class="active" onclick="setW(false)">380pt 기본</button>
+    <button id="w320" onclick="setW(true)">320pt 좁은 폭</button>
+    <button id="stCrit" class="active" onclick="setAlert(true)">과부하·고아 2개</button>
+    <button id="stNorm" onclick="setAlert(false)">정상 상태</button>
+  </div>
+
+  <section class="panel" id="panel">
+    <div class="sec-head">
+      <div><div class="latin">// PROCESSES</div><div class="ko">프로세스</div></div>
+      <div class="sort-rail">
+        <button class="chip on" onclick="pickSort(this)">CPU</button>
+        <button class="chip" onclick="pickSort(this)">MEM</button>
+        <button class="chip" onclick="pickSort(this)">DISK</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="tab-rail">
+        <button class="tab active" data-tab="scan" onclick="pickTab('scan')">SCAN 상위</button>
+        <button class="tab" data-tab="trace" onclick="pickTab('trace')">TRACE 출처</button>
+        <button class="tab" data-tab="orphan" onclick="pickTab('orphan')">ORPHAN <span class="badge" id="tabBadge">2</span></button>
+      </div>
+
+      <div id="pane-scan">
+        <div class="scan-row crit" id="rowCulprit" onclick="pickTab('trace')">
+          <div class="row-top">
+            <span class="row-name">▸ 프로세스 이름이 긴 Fixture</span>
+            <span class="fault-tag" id="culpritTag">⚡원인</span>
+            <span class="cpu-val">132.5%</span>
+          </div>
+          <div class="row-bot">
+            <span>PID 1 · 931 MB</span>
+            <div class="heat"><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i></i><i></i><i></i><i></i></div>
+            <span>/12C</span>
+          </div>
+        </div>
+        <div class="scan-row warn" onclick="pickTab('trace')">
+          <div class="row-top">
+            <span class="row-name">swift-frontend</span>
+            <span class="fault-tag warn">! 주의</span>
+            <span class="cpu-val" style="color:var(--amber)">88.4%</span>
+          </div>
+          <div class="row-bot">
+            <span>PID 9104 · 1.2 GB</span>
+            <div class="heat"><i class="warn"></i><i class="warn"></i><i class="warn"></i><i class="warn"></i><i class="warn"></i><i class="warn"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <span>/12C</span>
+          </div>
+        </div>
+        <div class="scan-row" onclick="pickTab('trace')">
+          <div class="row-top">
+            <span class="row-name">WindowServer</span>
+            <span class="cpu-val">12.3%</span>
+          </div>
+          <div class="row-bot">
+            <span>PID 2 · 535 MB</span>
+            <div class="heat"><i class="lit"></i><i class="lit"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <span>/12C</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="pane-trace" class="hidden">
+        <div class="alert-strip">
+          <span style="color:var(--muted)">ALERT</span>
+          <div class="stepper">
+            <button onclick="stepVal(-5)">◂</button>
+            <span class="num" id="stepNum">85 %</span>
+            <button onclick="stepVal(5)">▸</button>
+          </div>
+          <label style="display:flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" checked> 도달 시 알림</label>
+        </div>
+        <div class="tree-list">
+          <div class="tree-row"><span class="tname ag">▾ ◆ Claude Code</span><span class="own">2.1%</span><span class="tot">148%</span><div class="tree-bar"><i class="hot"></i><i class="hot"></i><i class="hot"></i><i class="hot"></i><i class="hot"></i><i></i></div></div>
+          <div class="tree-row sel"><span class="tname hot">├─⚡ 프로세스 이름이 긴 Fixture</span><span class="own">132%</span><span class="tot">132%</span><div class="tree-bar"><i class="hot"></i><i class="hot"></i><i class="hot"></i><i class="hot"></i><i class="hot"></i><i></i></div></div>
+          <div class="tree-row"><span class="tname">└─ ▣ zsh · PID 4120</span><span class="own">0.2%</span><span class="tot">15.8%</span><div class="tree-bar"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></div></div>
+          <div class="tree-row"><span class="tname ag">▾ ◆ Codex</span><span class="own">1.4%</span><span class="tot">89.8%</span><div class="tree-bar"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div></div>
+        </div>
+        <div class="insp">
+          <div style="display:flex;justify-content:space-between"><strong>◆ 프로세스 이름이 긴 Fixture</strong><span style="color:var(--muted)">PID 1 · ⚡원인</span></div>
+          <div class="route">ROUTE  Claude Code ▸ zsh ▸ Fixture</div>
+          <div style="color:var(--muted)">UP 3분 12초 · ORIGIN Claude Code (PID 77)</div>
+          <div class="grid3">
+            <span>CPU</span><span>132.5% / 132.5%</span><div class="heat"><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i class="crit"></i><i></i><i></i><i></i><i></i></div>
+            <span>MEM</span><span>931 MB / 1.4 GB</span><div class="heat"><i class="lit"></i><i class="lit"></i><i class="lit"></i><i class="lit"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="pane-orphan" class="hidden">
+        <div style="color:var(--muted);margin-bottom:8px;font-size:11px">12월 14일 00:40 이후 기록 기준 · 기록 공백 0회</div>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;padding:6px;background:rgba(9,10,21,.6);border:1px solid var(--track)">
+          <input type="checkbox" checked> 패널을 닫아도 계보 기록 유지
+        </label>
+      </div>
+    </div>
+
+    <div class="danger-card" id="dangerCard">
+      <div class="hazard"></div>
+      <div class="danger-inner">
+        <div style="display:flex;align-items:center;gap:6px">
+          <span class="latin" style="color:var(--danger)">// ORPHANS</span>
+          <span class="fault-tag">2</span>
+          <span style="font-size:11px;color:var(--muted)">종료된 세션이 남긴 프로세스</span>
+        </div>
+        <div class="orphan-row">
+          <div>
+            <div style="font:700 11px ui-monospace,monospace">▲ node-server · PID 4821</div>
+            <div style="font-size:10px;color:var(--muted)">claude-7f3a · 종료 4분 전 · 412 MB · CPU 12초</div>
+          </div>
+          <button class="kill-btn">⊗ 종료…</button>
+        </div>
+        <div class="orphan-row">
+          <div>
+            <div style="font:700 11px ui-monospace,monospace">▲ python3 · PID 5192</div>
+            <div style="font-size:10px;color:var(--muted)">codex-a10c · 종료 9분 전 · 120 MB · CPU 4초</div>
+          </div>
+          <button class="kill-btn">⊗ 종료…</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+<script>
+let thresh = 85;
+function pickTab(name) {
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  ['scan','trace','orphan'].forEach(k => document.getElementById('pane-'+k).classList.toggle('hidden', k !== name));
+}
+function pickSort(el) {
+  el.parentElement.querySelectorAll('.chip').forEach(c => c.classList.remove('on'));
+  el.classList.add('on');
+}
+function stepVal(d) {
+  thresh = Math.max(5, Math.min(1600, thresh + d));
+  document.getElementById('stepNum').textContent = thresh + ' %';
+}
+function setW(n) {
+  document.getElementById('panel').classList.toggle('narrow', n);
+  document.getElementById('w380').classList.toggle('active', !n);
+  document.getElementById('w320').classList.toggle('active', n);
+}
+function setAlert(on) {
+  document.getElementById('dangerCard').classList.toggle('hidden', !on);
+  document.getElementById('tabBadge').classList.toggle('hidden', !on);
+  document.getElementById('culpritTag').classList.toggle('hidden', !on);
+  document.getElementById('rowCulprit').classList.toggle('crit', on);
+  document.getElementById('stCrit').classList.toggle('active', on);
+  document.getElementById('stNorm').classList.toggle('active', !on);
+}
+</script>
+</body>
+</html>

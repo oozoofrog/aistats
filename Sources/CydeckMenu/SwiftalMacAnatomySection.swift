@@ -259,6 +259,15 @@ struct SwiftalMacAnatomySection: SwiftalView {
                 out.emitTranslated(local, dx: frame.x, dy: frame.y)
             }
             .frame(width: size.width, height: size.height)
+            // Above the core return and die targets, below the slot previews.
+            if !state.hideSharedElements, !state.holdsUpdate, state.transitions.updateFrom == nil, let notice = state.softwareUpdate,
+               let phase = notice.signalPhase, let echo = UpdateEcho(phase, reduceMotion: options.reduceMotion) {
+                let pose = UpdatePose.device(geo, blend: state.implantBlend)
+                UpdateSignal(echo: echo, pose: pose, size: size, options: options, animated: state.animated,
+                             install: { actions.onUpdate(notice) }, language: state.language,
+                             pulse: notice.verifiedAt)
+                    .zIndex(1)
+            }
             if !state.hideSharedElements && state.implantBlend >= 0.5 {
                 for slot in ImplantSlotID.left + ImplantSlotID.right {
                     implantPreviewOverlay(slot: slot, geo: geo, phases: phases)
@@ -366,22 +375,6 @@ struct SwiftalMacAnatomySection: SwiftalView {
     private func drawFocal(_ out: inout PrimitiveEmitter, geo: AnatomyStageGeometry, phases: AnatomyChoreography) {
         let t = phases.t
         let k = phases.coreScale
-        // The aperture stays interactive. In the internal view use the space over
-        // the fan so the die labels, faults and ports stay legible underneath.
-        if let phase = state.softwareUpdate?.phase,
-           let echo = UpdateEcho(phase, reduceMotion: options.reduceMotion) {
-            let board = geo.project(geo.board, k: k)
-            let port = geo.project(geo.led(.dock), k: k).y - geo.ledRadius - 3
-            let top = SwiftalSharedComponents.lerp(1, board.y + 2, phases.recess)
-            let side = min(board.width - 4, port - top, board.y + board.height * 0.44)
-            let frame = Rect2D(x: geo.pivot.x - side / 2, y: top, width: side, height: side)
-            if t > 0, state.readings.faults.isEmpty {
-                let shade = Rect2D(x: board.x + 1, y: board.y + 1, width: board.width - 2,
-                                   height: max(0, port - board.y - 1))
-                out.roundedRect(shade, fill: Ink.ground.rgba.opacity(0.91 * phases.recess), cornerRadius: 11)
-            }
-            if side > 0 { echo.draw(&out, in: frame, animated: state.animated) }
-        }
         guard t > 0 else { return }
         let report = data.screen.externalDevices
         if phases.rails > 0.01, t < 1 {
@@ -446,10 +439,11 @@ struct SwiftalMacAnatomySection: SwiftalView {
 
     /// Razor 1 pt aperture brackets around the recessed core, side ticks, and the return reticle label.
     private func aperture(_ out: inout PrimitiveEmitter, geo: AnatomyStageGeometry, phases: AnatomyChoreography) {
+        let projecting = state.softwareUpdate?.signalPhase != nil
         let a = phases.aperture
         let r = geo.aperture(k: phases.coreScale)
         let contrast = options.increaseContrast
-        let ink = (contrast ? Ink.focus : Ink.cyan).rgba.opacity((contrast ? 1 : 0.9) * a)
+        let ink = (contrast ? Ink.focus : Ink.cyan).rgba.opacity((contrast ? 1 : projecting ? 0.16 : 0.9) * a)
         let lineWidth: Float = contrast ? 2 : 1
         let arm: Float = 9
         for (c, sx, sy) in [(SIMD2(r.x, r.y), Float(1), Float(1)), (SIMD2(r.maxX, r.y), -1, 1),
@@ -462,8 +456,9 @@ struct SwiftalMacAnatomySection: SwiftalView {
                        (SIMD2(r.x, mid.y), SIMD2<Float>(1, 0)), (SIMD2(r.maxX, mid.y), SIMD2<Float>(-1, 0))] {
             Self.trace(&out, [p, p + d * 3.5], tick, 0.75)
         }
-        let box = Self.reticleBox(geo: geo, aperture: r)
-        if options.gutterEffects && !contrast && a > 0.05 {
+        var box = Self.reticleBox(geo: geo, aperture: r)
+        if projecting { box.y = 1 }
+        if options.gutterEffects && !contrast && !projecting && a > 0.05 {
             let pill = Rect2D(x: box.x - 4, y: box.y - 1.5, width: box.width + 8, height: box.height + 3)
             SwiftalSharedComponents.glassControl(&out, frame: pill, fill: Ink.ground.rgba,
                                                  radius: 5, specular: 0.72, tint: 0.44,
@@ -473,8 +468,10 @@ struct SwiftalMacAnatomySection: SwiftalView {
         let title = L10n.withLocale(state.language.rawValue) { L10n.text("anatomy.coreReturn") }
         out.emit(TextRun(text: title, frame: box, font: Self.reticleFont(title, width: box.width),
                          color: detail.opacity(a), alignment: .center, lineLimit: 1))
-        let y = box.maxY + 1.5
-        Self.trace(&out, [SIMD2(mid.x, y), SIMD2(mid.x, r.y - 1)], tick, 0.75)
+        if !projecting {
+            let y = box.maxY + 1.5
+            Self.trace(&out, [SIMD2(mid.x, y), SIMD2(mid.x, r.y - 1)], tick, 0.75)
+        }
         drawApertureInternalReadout(&out, geo: geo, phases: phases, alpha: a)
     }
 

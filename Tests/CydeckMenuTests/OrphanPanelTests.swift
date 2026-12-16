@@ -181,7 +181,7 @@ private func row(endedAt: Date?, endedAfter: Date?) -> OrphanReport.Row {
     let dialog = try #require(ReplacementConsent(target: .codex, row: row)).dialog
     #expect(dialog.destructiveLabel == "덮어쓰기")
     #expect(dialog.details == [.init(label: "현재 항목: ", value: "명령"), .init(label: "항목 지문: ", value: "0123456789ab")])
-    #expect(dialog.message == "이미 등록된 명령을 이 앱의 cydeck로 덮어씁니다.")
+    #expect(dialog.message == "이미 등록된 명령을 이 앱의 cydeck으로 덮어씁니다.")
 }
 
 @Test(KoreanUI()) @MainActor func confirmedTerminationSignalsOnceAndShowsTheResult() async throws {

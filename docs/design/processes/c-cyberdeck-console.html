@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>C · 사이버덱 인라인 드로어</title>
+<style>
+  :root {
+    --ground: #080912; --surface: #101325; --elev: #191E3A;
+    --pink: #FF63BF; --yellow: #FCEE09; --cyan: #35F6FF;
+    --danger: #FF4D6D; --green: #39FFAA; --text: #ECEEFF; --muted: #A8B2D8; --border: #2C3054;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 18px; background: #04050B; color: var(--text); font: 13px/1.45 -apple-system, BlinkMacSystemFont, sans-serif; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .toolbar { display: flex; gap: 8px; }
+  .toolbar button { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; font: 700 11px ui-monospace, monospace; cursor: pointer; }
+  .toolbar button.active { background: var(--pink); color: var(--ground); border-color: var(--pink); }
+  .panel { width: 380px; background: var(--ground); border-radius: 14px; padding: 14px; border: 1px solid rgba(255,99,191,.28); transition: width .15s ease; }
+  .panel.narrow { width: 320px; }
+  .head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
+  .head h2 { margin: 0; font-size: 14px; letter-spacing: .3px; }
+  .head span { font: 700 10px ui-monospace, monospace; color: var(--pink); }
+  .pills { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 8px; }
+  .pill { border: 0; background: var(--surface); color: var(--muted); border-radius: 999px; padding: 4px 10px; font: 700 11px -apple-system, sans-serif; cursor: pointer; white-space: nowrap; }
+  .pill.on { background: var(--pink); color: var(--ground); }
+  .pill.warn { background: rgba(255,77,109,.18); color: var(--danger); }
+  .stream { display: flex; flex-direction: column; gap: 8px; }
+  .item { background: var(--surface); border-radius: 12px; padding: 10px 12px; cursor: pointer; }
+  .item.open { background: var(--elev); }
+  .item.orphan { background: rgba(255,77,109,.12); }
+  .line { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--cyan); flex-shrink: 0; }
+  .dot.crit { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+  .dot.ag { background: var(--green); }
+  .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .num { font: 700 13px ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  .mem { font: 11px ui-monospace, monospace; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .drawer { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.08); font-size: 11.5px; display: none; flex-direction: column; gap: 6px; }
+  .item.open .drawer { display: flex; }
+  .crumbs { font: 11px ui-monospace, monospace; color: var(--cyan); }
+  .bar-wrap { display: flex; align-items: center; gap: 8px; font: 11px ui-monospace, monospace; color: var(--muted); }
+  .bar { flex: 1; height: 6px; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 999px; background: var(--pink); }
+  .kill { align-self: flex-end; background: var(--danger); color: #fff; border: 0; border-radius: 8px; padding: 5px 12px; font: 700 11px -apple-system, sans-serif; cursor: pointer; }
+  .dock { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--surface); display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; }
+  .dock .step { font: 700 12px ui-monospace, monospace; color: var(--yellow); }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <button id="c380" class="active" onclick="setW(false)">380pt</button>
+    <button id="c320" onclick="setW(true)">320pt</button>
+  </div>
+  <section class="panel" id="panel">
+    <div class="head"><h2>프로세스 스트림</h2><span>// INLINE DECK</span></div>
+    <div class="pills">
+      <button class="pill on" onclick="flt('all',this)">전체 5</button>
+      <button class="pill" onclick="flt('crit',this)">⚡ 원인 2</button>
+      <button class="pill" onclick="flt('agent',this)">◆ 에이전트</button>
+      <button class="pill warn" onclick="flt('orphan',this)">▲ 고아 2</button>
+    </div>
+    <div class="stream" id="stream">
+      <article class="item open" data-tags="all crit agent" onclick="this.classList.toggle('open')">
+        <div class="line"><span class="dot crit"></span><span class="title">프로세스 이름이 긴 Fixture</span><span class="num" style="color:var(--danger)">132.5%</span><span class="mem">931M</span></div>
+        <div class="drawer">
+          <div class="crumbs">Claude Code ▸ zsh ▸ Fixture (PID 1)</div>
+          <div class="bar-wrap"><span>CPU /12C</span><div class="bar"><i style="width:76%;background:var(--danger)"></i></div><span>3분 12초</span></div>
+          <div class="bar-wrap"><span>MEM</span><div class="bar"><i style="width:28%;background:var(--cyan)"></i></div><span>931 MB</span></div>
+        </div>
+      </article>
+      <article class="item orphan open" data-tags="all crit orphan" onclick="this.classList.toggle('open')">
+        <div class="line"><span class="dot crit"></span><span class="title">▲ node-server (고아)</span><span class="num" style="color:var(--danger)">412M</span><span class="mem">4분 전</span></div>
+        <div class="drawer">
+          <div class="crumbs">종료된 세션 claude-7f3a · PID 4821 · CPU 12초</div>
+          <button class="kill" onclick="event.stopPropagation()">SIGTERM 종료…</button>
+        </div>
+      </article>
+      <article class="item" data-tags="all agent" onclick="this.classList.toggle('open')">
+        <div class="line"><span class="dot ag"></span><span class="title">swift-frontend</span><span class="num" style="color:var(--yellow)">88.4%</span><span class="mem">1.2G</span></div>
+        <div class="drawer">
+          <div class="crumbs">Codex ▸ eyebuild ▸ swift-frontend (PID 9104)</div>
+          <div class="bar-wrap"><span>CPU /12C</span><div class="bar"><i style="width:52%;background:var(--yellow)"></i></div><span>42초</span></div>
+        </div>
+      </article>
+      <article class="item" data-tags="all" onclick="this.classList.toggle('open')">
+        <div class="line"><span class="dot"></span><span class="title">WindowServer</span><span class="num">12.3%</span><span class="mem">535M</span></div>
+        <div class="drawer">
+          <div class="crumbs">launchd ▸ WindowServer (PID 2)</div>
+        </div>
+      </article>
+    </div>
+    <div class="dock">
+      <span>임계값 알림 · CPU</span>
+      <span class="step">◂ 85% ▸ · 켜짐</span>
+    </div>
+  </section>
+<script>
+function flt(tag, btn) {
+  document.querySelectorAll('.pill').forEach(p => p.classList.remove('on'));
+  btn.classList.add('on');
+  document.querySelectorAll('#stream .item').forEach(el => {
+    el.style.display = el.dataset.tags.split(' ').includes(tag) ? '' : 'none';
+  });
+}
+function setW(n) {
+  document.getElementById('panel').classList.toggle('narrow', n);
+  document.getElementById('c380').classList.toggle('active', !n);
+  document.getElementById('c320').classList.toggle('active', n);
+}
+</script>
+</body>
+</html>

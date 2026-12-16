@@ -1,7 +1,7 @@
 import Foundation
 import CydeckCore
 
-enum MetricID: String, CaseIterable {
+enum MetricID: String, CaseIterable, Codable {
     case cpu, gpu, memory, disk, network, battery
 }
 

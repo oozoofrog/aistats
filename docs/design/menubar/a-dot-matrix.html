@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A · 도트 매트릭스 HUD</title>
+<style>
+  :root { --bg:#090A15; --surf:#111631; --line:#353761; --txt:#E2E6FF; --mut:#B5C1E3; --yel:#FCEE09; --cyn:#35F6FF; --mag:#FF63BF; --amb:#FFB000; --red:#FF4D6D; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:12px/1.45 "JetBrains Mono",ui-monospace,monospace; padding:18px; }
+  .top { display:flex; align-items:center; justify-content:space-between; gap:12px; border-bottom:1px solid var(--cyn); padding-bottom:10px; margin-bottom:14px; }
+  .top h1 { margin:0; font-size:14px; letter-spacing:.08em; color:var(--yel); }
+  .tabs { display:flex; gap:6px; flex-wrap:wrap; }
+  .tabs button { background:var(--surf); color:var(--txt); border:1px solid var(--line); padding:5px 10px; font:inherit; cursor:pointer; }
+  .tabs button.on { background:var(--yel); color:var(--bg); border-color:var(--yel); font-weight:700; }
+  .bar-shell { padding:10px 14px; border:1px solid var(--line); margin-bottom:14px; display:flex; justify-content:flex-end; align-items:center; gap:14px; }
+  .bar-shell.dark { background:#181A24; color:#F2F4FF; }
+  .bar-shell.light { background:#EAECEF; color:#11131A; }
+  .bar-shell.wall { background:linear-gradient(120deg,#1a2b4c,#522546,#1f3b4d); color:#fff; }
+  .clock { font:500 12px -apple-system,sans-serif; opacity:.85; }
+  canvas { image-rendering:pixelated; display:block; }
+  .bento { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-bottom:14px; }
+  .tile { background:var(--surf); border:1px solid var(--line); padding:10px 12px; }
+  .tile h2 { margin:0 0 8px; font-size:11px; color:var(--cyn); letter-spacing:.08em; }
+  .checks { display:flex; gap:8px; flex-wrap:wrap; }
+  .checks label { display:inline-flex; align-items:center; gap:4px; border:1px solid var(--line); padding:4px 8px; cursor:pointer; }
+  .zoom-box { background:#06070F; border:1px solid var(--line); padding:12px; overflow-x:auto; }
+  .grid-states { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+  .state-card { background:var(--surf); border:1px solid var(--line); padding:8px; cursor:pointer; }
+  .state-card.on { border-color:var(--cyn); box-shadow:inset 0 0 0 1px var(--cyn); }
+  .state-card small { display:block; color:var(--mut); margin-top:4px; font-size:10px; }
+</style>
+</head>
+<body>
+  <header class="top">
+    <h1>A // DOT-MATRIX HUD (1px 정수 도트)</h1>
+    <nav class="tabs" id="mode-tabs">
+      <button data-mode="icon">아이콘(4분할 실시간)</button>
+      <button data-mode="bars">게이지(도트 LED)</button>
+      <button data-mode="stacked" class="on">스택(3×5 도트 폰트)</button>
+      <button data-mode="text">텍스트</button>
+    </nav>
+  </header>
+
+  <section class="bar-shell dark" id="menubar-live">
+    <canvas id="bar-1x"></canvas>
+    <span class="clock">12월 13일 (일) 오후 11:05</span>
+  </section>
+
+  <section class="bento">
+    <div class="tile">
+      <h2>// 표시 항목 (DISK 포함 5종)</h2>
+      <div class="checks" id="metric-checks">
+        <label><input type="checkbox" value="cpu" checked> CPU</label>
+        <label><input type="checkbox" value="gpu" checked> GPU</label>
+        <label><input type="checkbox" value="mem" checked> MEM</label>
+        <label><input type="checkbox" value="disk" checked> DISK</label>
+        <label><input type="checkbox" value="net"> NET</label>
+      </div>
+    </div>
+    <div class="tile">
+      <h2>// 컬러 정책 &amp; 메뉴 막대 배경</h2>
+      <div class="checks">
+        <button class="pill" data-color="hybrid">경고·활성만 네온</button>
+        <button class="pill" data-color="mono">순수 모노크롬</button>
+        <button class="pill" data-color="neon">상시 사이버 네온</button>
+        <button class="bgbtn" data-bg="dark">다크</button>
+        <button class="bgbtn" data-bg="light">라이트</button>
+        <button class="bgbtn" data-bg="wall">배경화면</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="tile" style="margin-bottom:14px">
+    <h2>// 4× 픽셀 확대 검사 (안티앨리어싱 0%)</h2>
+    <div class="zoom-box"><canvas id="bar-4x"></canvas></div>
+  </section>
+
+  <section class="tile">
+    <h2>// 압박·경고 시나리오 전환</h2>
+    <div class="grid-states" id="scenarios">
+      <div class="state-card on" data-sc="normal"><b>정상</b><small>CPU 23% · GPU 46% · MEM 61% · DSK 104G</small></div>
+      <div class="state-card" data-sc="agent"><b>에이전트 조회</b><small>시안 도트 다이아몬드 점등</small></div>
+      <div class="state-card" data-sc="mem_warn"><b>메모리 압박 주의</b><small>MEM 86% · 앰버 RAM 칩 경고</small></div>
+      <div class="state-card" data-sc="mem_crit"><b>메모리 압박 심각</b><small>MEM 95% · 역상 레드 [MEM!] 배지</small></div>
+      <div class="state-card" data-sc="thermal"><b>발열 제한</b><small>TMP! 도트 불꽃 + 역상 배지</small></div>
+      <div class="state-card" data-sc="disk_low"><b>디스크 &lt;10 GiB + GPU 실패</b><small>DSK 4.7G 경고 · GPU 점선 프레임</small></div>
+    </div>
+  </section>
+
+<script>
+const FONT3x5 = {
+  '0':['111','101','101','101','111'],'1':['010','110','010','010','111'],'2':['111','001','111','100','111'],
+  '3':['111','001','111','001','111'],'4':['101','101','111','001','001'],'5':['111','100','111','001','111'],
+  '6':['111','100','111','101','111'],'7':['111','001','001','010','010'],'8':['111','101','111','101','111'],
+  '9':['111','101','111','001','111'],'%':['101','001','010','100','101'],'.':['000','000','000','000','010'],
+  '-':['000','000','111','000','000'],'!':['010','010','010','000','010'],'C':['111','100','100','100','111'],
+  'P':['111','101','111','100','100'],'U':['101','101','101','101','111'],'G':['111','100','101','101','111'],
+  'M':['101','111','101','101','101'],'E':['111','100','110','100','111'],'D':['110','101','101','101','110'],
+  'S':['111','100','111','001','111'],'K':['101','110','100','110','101'],'N':['110','101','101','101','101'],
+  'T':['111','010','010','010','010'],'v':['000','101','101','010','010'],'^':['010','111','010','000','000']
+};
+let state = { mode:'stacked', color:'hybrid', bg:'dark', sc:'normal', metrics:['cpu','gpu','mem','disk'] };
+const SC = {
+  normal:   { cpu:23, gpu:46, mem:61, diskPct:78, diskTxt:'104G', netD:'1.2M', netU:'84K', agent:false, warn:null, crit:false },
+  agent:    { cpu:38, gpu:52, mem:64, diskPct:78, diskTxt:'104G', netD:'2.4M', netU:'310K', agent:true, warn:null, crit:false },
+  mem_warn: { cpu:42, gpu:31, mem:86, diskPct:78, diskTxt:'104G', netD:'410K', netU:'42K', agent:false, warn:'MEM', crit:false },
+  mem_crit: { cpu:79, gpu:55, mem:95, diskPct:78, diskTxt:'104G', netD:'880K', netU:'90K', agent:true, warn:'MEM', crit:true },
+  thermal:  { cpu:92, gpu:84, mem:72, diskPct:78, diskTxt:'104G', netD:'120K', netU:'18K', agent:false, warn:'TMP', crit:true },
+  disk_low: { cpu:19, gpu:null, mem:58, diskPct:98, diskTxt:'4.7G', netD:'90K', netU:'12K', agent:false, warn:'DSK', crit:true }
+};
+function px(ctx,x,y,w,h,col){ ctx.fillStyle=col; ctx.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h)); }
+function drawTxt(ctx,str,x,y,col){
+  let cx=x;
+  for(const ch of str){
+    const g=FONT3x5[ch]||FONT3x5['-'];
+    for(let r=0;r<5;r++) for(let c=0;c<3;c++) if(g[r][c]==='1') px(ctx,cx+c,y+r,1,1,col);
+    cx+=4;
+  }
+  return cx-x;
+}
+function renderTo(canvas, scale){
+  const s=SC[state.sc];
+  const isLight=state.bg==='light';
+  const baseInk=isLight?'#11131A':'#F0F3FF';
+  const dimInk=isLight?'rgba(17,19,26,0.34)':'rgba(240,243,255,0.34)';
+  const tagInk=isLight?'rgba(17,19,26,0.62)':'rgba(240,243,255,0.68)';
+  const useNeon=state.color!=='mono';
+  const cCyan=useNeon?(isLight?'#0077B6':'#35F6FF'):baseInk;
+  const cYel=state.color==='neon'?(isLight?'#9A6700':'#FCEE09'):baseInk;
+  const cMag=state.color==='neon'?(isLight?'#B5179E':'#FF63BF'):baseInk;
+  const cAmb=useNeon?(isLight?'#B45309':'#FFB000'):baseInk;
+  const cRed=useNeon?(isLight?'#C9184A':'#FF4D6D'):baseInk;
+  const cGrn=state.color==='neon'?(isLight?'#0E7A53':'#39FFAA'):baseInk;
+  const invTxt=isLight?'#FFFFFF':'#090A15';
+
+  // compute width
+  let w=4;
+  if(s.agent) w+=9;
+  if(s.warn) w+=(s.crit?24:15);
+  const ms=state.metrics.length?state.metrics:['cpu'];
+  if(state.mode==='icon') w+=18;
+  else if(state.mode==='bars') w+=ms.length*9+2;
+  else if(state.mode==='stacked') w+=ms.reduce((a,m)=>a+(m==='net'?26:21),0);
+  else w+=ms.reduce((a,m)=>a+(m==='net'?38:33),0);
+  w+=4;
+
+  const H=16;
+  canvas.width=w*scale; canvas.height=H*scale;
+  canvas.style.width=(w*scale)+'px'; canvas.style.height=(H*scale)+'px';
+  const ctx=canvas.getContext('2d');
+  ctx.imageSmoothingEnabled=false;
+  ctx.save(); ctx.scale(scale,scale);
+  ctx.clearRect(0,0,w,H);
+
+  let x=2;
+  // Agent dot diamond
+  if(s.agent){
+    const pts=[[3,5],[2,6],[3,6],[4,6],[1,7],[2,7],[4,7],[5,7],[2,8],[3,8],[4,8],[3,9]];
+    pts.forEach(([dx,dy])=>px(ctx,x+dx,dy,1,1,cCyan));
+    x+=9;
+  }
+  // Cause-specific pressure warning badge
+  if(s.warn){
+    if(s.crit){
+      px(ctx,x,2,21,11,cRed);
+      px(ctx,x,2,1,1,'rgba(0,0,0,0)');
+      ctx.clearRect(x,2,1,1); ctx.clearRect(x+20,12,1,1);
+      drawTxt(ctx,s.warn+'!',x+3,5,invTxt);
+      x+=24;
+    } else {
+      px(ctx,x,2,12,1,cAmb); px(ctx,x,12,12,1,cAmb); px(ctx,x,2,1,11,cAmb); px(ctx,x+11,2,1,11,cAmb);
+      drawTxt(ctx,'!',x+5,5,cAmb);
+      x+=15;
+    }
+  }
+
+  if(state.mode==='icon'){
+    // 16x14 chamfered chip with 4 live quadrant dot-bars (CPU, GPU, MEM, DISK)
+    px(ctx,x+1,1,13,1,baseInk); px(ctx,x+1,14,13,1,baseInk);
+    px(ctx,x,2,1,12,baseInk); px(ctx,x+15,2,1,12,baseInk);
+    const quads=[
+      {v:s.cpu, ox:2, oy:3, col:cYel},
+      {v:s.gpu, ox:9, oy:3, col:cMag},
+      {v:s.mem, ox:2, oy:9, col:s.warn==='MEM'?(s.crit?cRed:cAmb):cCyan},
+      {v:s.diskPct, ox:9, oy:9, col:s.warn==='DSK'?cRed:cGrn}
+    ];
+    quads.forEach(q=>{
+      for(let i=0;i<5;i++){
+        const on=q.v!==null && i<Math.ceil(q.v/20);
+        px(ctx,x+q.ox+i,q.oy,1,3,q.v===null?(i%2===0?dimInk:'rgba(0,0,0,0)'):(on?q.col:dimInk));
+      }
+    });
+  } else if(state.mode==='bars'){
+    ms.forEach(m=>{
+      const val = m==='cpu'?s.cpu : m==='gpu'?s.gpu : m==='mem'?s.mem : m==='disk'?s.diskPct : 55;
+      const col = (m==='mem'&&s.warn==='MEM')?(s.crit?cRed:cAmb):(m==='disk'&&s.warn==='DSK')?cRed:(m==='cpu'?cYel:m==='gpu'?cMag:m==='mem'?cCyan:m==='disk'?cGrn:baseInk);
+      if(val===null){
+        for(let y=2;y<=13;y+=2){ px(ctx,x,y,1,1,dimInk); px(ctx,x+5,y,1,1,dimInk); }
+        px(ctx,x+1,2,4,1,dimInk); px(ctx,x+1,13,4,1,dimInk);
+      } else {
+        const lit=Math.ceil(val/20);
+        for(let b=0;b<5;b++) px(ctx,x,12-b*2-b*0.5,6,2,b<lit?col:dimInk);
+      }
+      x+=9;
+    });
+  } else if(state.mode==='stacked'){
+    ms.forEach((m,idx)=>{
+      if(idx>0){ px(ctx,x-2,3,1,1,dimInk); px(ctx,x-2,7,1,1,dimInk); px(ctx,x-2,11,1,1,dimInk); }
+      const col = (m==='mem'&&s.warn==='MEM')?(s.crit?cRed:cAmb):(m==='disk'&&s.warn==='DSK')?cRed:(m==='cpu'?cYel:m==='gpu'?cMag:m==='mem'?cCyan:m==='disk'?cGrn:baseInk);
+      if(m==='net'){
+        drawTxt(ctx,'v'+s.netD,x,2,cGrn);
+        drawTxt(ctx,'^'+s.netU,x,9,tagInk);
+        x+=26;
+      } else {
+        const tag = m==='cpu'?'CPU':m==='gpu'?'GPU':m==='mem'?'MEM':'DSK';
+        const val = m==='cpu'?s.cpu+'%':m==='gpu'?(s.gpu===null?'--':s.gpu+'%'):m==='mem'?s.mem+'%':s.diskTxt;
+        drawTxt(ctx,tag,x,2,tagInk);
+        drawTxt(ctx,val,x,9,col);
+        x+=21;
+      }
+    });
+  } else {
+    ms.forEach(m=>{
+      const tag = m==='cpu'?'C':m==='gpu'?'G':m==='mem'?'M':m==='disk'?'D':'N';
+      const val = m==='cpu'?s.cpu+'%':m==='gpu'?(s.gpu===null?'--':s.gpu+'%'):m==='mem'?s.mem+'%':m==='disk'?s.diskTxt:'v'+s.netD;
+      const col = (m==='mem'&&s.warn==='MEM')?(s.crit?cRed:cAmb):(m==='disk'&&s.warn==='DSK')?cRed:baseInk;
+      drawTxt(ctx,tag+' '+val,x,5,col);
+      x+=(m==='net'?38:33);
+    });
+  }
+  ctx.restore();
+}
+function update(){
+  document.getElementById('menubar-live').className='bar-shell '+state.bg;
+  renderTo(document.getElementById('bar-1x'),1);
+  renderTo(document.getElementById('bar-4x'),4);
+}
+document.querySelectorAll('#mode-tabs button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#mode-tabs button').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on'); state.mode=b.dataset.mode; update();
+});
+document.querySelectorAll('#metric-checks input').forEach(i=>i.onchange=()=>{
+  state.metrics=[...document.querySelectorAll('#metric-checks input:checked')].map(x=>x.value);
+  update();
+});
+document.querySelectorAll('.pill').forEach(b=>b.onclick=()=>{ state.color=b.dataset.color; update(); });
+document.querySelectorAll('.bgbtn').forEach(b=>b.onclick=()=>{ state.bg=b.dataset.bg; update(); });
+document.querySelectorAll('.state-card').forEach(c=>c.onclick=()=>{
+  document.querySelectorAll('.state-card').forEach(x=>x.classList.remove('on'));
+  c.classList.add('on'); state.sc=c.dataset.sc; update();
+});
+update();
+</script>
+</body>
+</html>

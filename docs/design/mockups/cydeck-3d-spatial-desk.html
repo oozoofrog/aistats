@@ -1,0 +1,1374 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Cydeck × Swiftal — Real 3D Spatial Desk (2-Pass WebGL2 Prototype)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Orbitron:wght@700;900&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --ground: #090A15;
+    --surface: #111631;
+    --cyan: #35F6FF;
+    --amber: #FFB000;
+    --green: #39FFAA;
+    --magenta: #FF63BF;
+    --yellow: #FCEE09;
+    --danger: #FF858A;
+    --fury: #FF2A3D;
+    --blue: #607FFF;
+    --text: #E2E6FF;
+    --muted: #B5C1E3;
+    --track: #353761;
+    --font-display: 'Orbitron', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 20% 15%, #161d42 0%, #070812 60%, #03040a 100%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+    min-height: 100vh;
+    padding: 22px 26px 38px;
+    overflow-x: hidden;
+  }
+
+  .header {
+    max-width: 1340px;
+    margin: 0 auto 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 14px;
+    border-bottom: 1px solid rgba(53,246,255,0.22);
+    padding-bottom: 12px;
+  }
+  .kicker {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    color: var(--cyan);
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+  h1 {
+    font-family: var(--font-display);
+    font-size: 20px;
+    letter-spacing: 0.06em;
+    color: var(--yellow);
+    margin-bottom: 4px;
+  }
+  .sub {
+    font-size: 12.5px;
+    color: var(--muted);
+    max-width: 760px;
+    line-height: 1.45;
+  }
+  .badge-strip {
+    display: flex;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+  }
+  .badge {
+    padding: 4px 9px;
+    border-radius: 5px;
+    background: rgba(17,22,49,0.9);
+    border: 1px solid rgba(53,246,255,0.38);
+    color: var(--cyan);
+  }
+  .badge.mag { border-color: rgba(255,99,191,0.45); color: var(--magenta); }
+
+  .layout {
+    max-width: 1340px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: 396px minmax(0, 1fr);
+    gap: 26px;
+    align-items: start;
+  }
+
+  /* Live 380pt Cydeck Main Panel */
+  .panel {
+    width: 380px;
+    border-radius: 12px;
+    background: var(--ground);
+    border: 1px solid rgba(53,246,255,0.45);
+    box-shadow: 0 26px 70px rgba(0,0,0,0.72), 0 0 26px rgba(53,246,255,0.14);
+    padding: 16px;
+    position: relative;
+    overflow: hidden;
+    transition: border-color 0.25s, box-shadow 0.25s;
+  }
+  .panel.overdrive {
+    border-color: rgba(255,42,61,0.85);
+    box-shadow: 0 26px 70px rgba(0,0,0,0.78), inset 0 0 42px rgba(255,42,61,0.28), 0 0 28px rgba(255,42,61,0.3);
+  }
+  .panel-top {
+    height: 42px;
+    background: var(--yellow);
+    clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px 0 12px;
+    margin-bottom: 6px;
+  }
+  .wordmark {
+    font-family: var(--font-display);
+    font-weight: 900;
+    font-size: 20px;
+    color: var(--ground);
+    letter-spacing: 0.06em;
+  }
+  .hw-tag {
+    background: var(--ground);
+    color: var(--yellow);
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    padding: 5px 9px;
+    clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 4px, 100% 100%, 4px 100%, 0 calc(100% - 4px));
+  }
+  .sub-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    margin-bottom: 8px;
+  }
+  .sub-bar .left { color: var(--cyan); font-weight: 700; }
+  .sub-bar .right { color: var(--muted); }
+
+  .mode-bar {
+    position: relative;
+    height: 26px;
+    background: var(--surface);
+    border: 1px solid rgba(53,246,255,0.42);
+    border-radius: 5px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-bottom: 10px;
+    overflow: hidden;
+    user-select: none;
+  }
+  .mode-pill {
+    position: absolute;
+    top: 1px; bottom: 1px; left: 1px;
+    width: calc(50% - 2px);
+    background: var(--cyan);
+    border-radius: 4px;
+    transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), background 0.34s;
+  }
+  .mode-btn {
+    position: relative;
+    z-index: 2;
+    background: transparent;
+    border: none;
+    font-family: var(--font-display);
+    font-size: 9.2px;
+    letter-spacing: 0.04em;
+    color: var(--cyan);
+    cursor: pointer;
+  }
+  .mode-btn.r { color: var(--magenta); }
+  .mode-btn.active { color: var(--ground); }
+
+  /* Real 3D WebGL2 Viewport + Projected 2D HUD Overlay */
+  .stage-wrap {
+    position: relative;
+    width: 348px;
+    height: 284px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #060711;
+    border: 1px solid rgba(96,127,255,0.34);
+    margin-bottom: 10px;
+    cursor: grab;
+    user-select: none;
+  }
+  .stage-wrap:active { cursor: grabbing; }
+  .stage-wrap canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  #hudOverlay { pointer-events: none; }
+
+  .stage-corner-hint {
+    position: absolute;
+    left: 7px;
+    bottom: 6px;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: rgba(181,193,227,0.78);
+    background: rgba(9,10,21,0.72);
+    padding: 2px 6px;
+    border-radius: 4px;
+    pointer-events: none;
+  }
+  .stage-cam-pill {
+    position: absolute;
+    right: 7px;
+    top: 6px;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--cyan);
+    background: rgba(9,10,21,0.78);
+    border: 1px solid rgba(53,246,255,0.32);
+    padding: 2px 6px;
+    border-radius: 4px;
+    pointer-events: none;
+  }
+
+  /* Inspector Card */
+  .inspector {
+    background: var(--surface);
+    border: 1.5px solid var(--cyan);
+    border-radius: 8px;
+    padding: 11px 12px;
+    margin-bottom: 10px;
+    transition: border-color 0.2s;
+  }
+  .insp-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 4px;
+  }
+  .insp-tag { font-family: var(--font-display); font-size: 11px; color: var(--cyan); }
+  .insp-meta { font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
+  .insp-val {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 16.5px;
+    color: var(--text);
+    margin-bottom: 3px;
+  }
+  .insp-desc {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .heatbar {
+    display: grid;
+    grid-template-columns: repeat(20, 1fr);
+    gap: 2px;
+    height: 5px;
+  }
+  .heatbar span { background: var(--track); border-radius: 1px; }
+
+  .panel-footer {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--muted);
+    padding-top: 6px;
+    border-top: 1px solid rgba(53,55,97,0.7);
+  }
+
+  /* Right Control Column */
+  .controls {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .card {
+    background: rgba(17,22,49,0.88);
+    border: 1px solid rgba(53,246,255,0.28);
+    border-radius: 12px;
+    padding: 15px 18px;
+  }
+  .card-title {
+    font-family: var(--font-display);
+    font-size: 11px;
+    letter-spacing: 0.09em;
+    color: var(--cyan);
+    margin-bottom: 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .card-title small {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted);
+    letter-spacing: 0;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .btn {
+    background: var(--ground);
+    color: var(--muted);
+    border: 1px solid rgba(96,127,255,0.42);
+    border-radius: 6px;
+    padding: 7px 11px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .btn:hover { border-color: var(--cyan); color: var(--text); }
+  .btn.active {
+    background: rgba(53,246,255,0.14);
+    border-color: var(--cyan);
+    color: var(--cyan);
+    box-shadow: 0 0 12px rgba(53,246,255,0.2);
+  }
+  .btn.mag.active {
+    background: rgba(255,99,191,0.16);
+    border-color: var(--magenta);
+    color: var(--magenta);
+  }
+  .btn.warn.active {
+    background: rgba(255,42,61,0.16);
+    border-color: var(--fury);
+    color: var(--fury);
+  }
+  .btn.yel.active {
+    background: rgba(252,238,9,0.12);
+    border-color: var(--yellow);
+    color: var(--yellow);
+  }
+  .slider-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 10px;
+  }
+  .slider-wrap input[type="range"] { flex: 1; accent-color: var(--cyan); cursor: pointer; }
+  .slider-label { font-family: var(--font-mono); font-size: 11px; color: var(--yellow); width: 120px; text-align: right; }
+
+  /* Multi-angle comparison strip proving real 3D geometry & depth */
+  .angles-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .angle-tile {
+    background: var(--ground);
+    border: 1px solid rgba(96,127,255,0.34);
+    border-radius: 9px;
+    padding: 9px;
+    cursor: pointer;
+    transition: border-color 0.16s, transform 0.16s;
+  }
+  .angle-tile:hover { border-color: var(--cyan); transform: translateY(-2px); }
+  .angle-tile.selected { border-color: var(--yellow); }
+  .angle-tile canvas {
+    width: 100%;
+    height: 150px;
+    display: block;
+    border-radius: 6px;
+    background: #060711;
+    margin-bottom: 6px;
+  }
+  .angle-name {
+    font-family: var(--font-display);
+    font-size: 10px;
+    color: var(--yellow);
+    margin-bottom: 2px;
+  }
+  .angle-sub {
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.35;
+  }
+
+  .pipeline-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .pipe-box {
+    background: #070812;
+    border: 1px solid rgba(53,246,255,0.22);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-family: var(--font-mono);
+    font-size: 10.8px;
+    line-height: 1.48;
+    color: #c8d2ff;
+  }
+  .pipe-box strong {
+    display: block;
+    font-family: var(--font-display);
+    font-size: 10px;
+    color: var(--cyan);
+    margin-bottom: 5px;
+  }
+  .pipe-box.p2 { border-color: rgba(255,99,191,0.3); }
+  .pipe-box.p2 strong { color: var(--magenta); }
+
+  @media (max-width: 1080px) {
+    .layout { grid-template-columns: 1fr; }
+    .panel { margin: 0 auto; }
+    .angles-grid, .pipeline-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <header class="header">
+    <div>
+      <div class="kicker">Swiftal Real 3D Spatial Engine Blueprint · 2-Pass WebGL2 Mirror of Metal</div>
+      <h1>CYDECK REAL 3D SPATIAL DESK — C1 LIVE CORE + L2 DESK TOPOLOGY</h1>
+      <div class="sub">
+        2.5D 평면 왜곡이 아닌 <strong>진짜 WebGL2 3D 월드(Depth Buffer + 3D 압출 섀시 + 세워진 4K 모니터 + 3D 원통 튜브 케이블 + 2-Pass 깊이 테스트 플라즈마 아크)</strong> 시안입니다. 좌측 380pt 패널을 <strong>마우스로 드래그해 자유롭게 3D 회전</strong>하고, 각 3D 기기나 축소된 중앙 Mac을 직접 클릭해 보세요.
+      </div>
+    </div>
+    <div class="badge-strip">
+      <span class="badge">PASS 1: OPAQUE 3D + DEPTH WRITE</span>
+      <span class="badge mag">PASS 2: DEPTH-TESTED VFX + HUD</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- LEFT: 380pt Live Real-3D Cydeck Panel -->
+    <section class="panel" id="panelEl">
+      <div class="panel-top">
+        <span class="wordmark">CYDECK</span>
+        <span class="hw-tag" id="hwBadge">MAC MINI · M4 PRO</span>
+      </div>
+      <div class="sub-bar">
+        <span class="left" id="layerTitle">// SPATIAL 3D  DESK TOPOLOGY</span>
+        <span class="right" id="camMetrics">PITCH 34° · YAW -14°</span>
+      </div>
+
+      <div class="mode-bar">
+        <div class="mode-pill" id="modePill"></div>
+        <button class="mode-btn" id="btnInt">INTERNAL (MACRO)</button>
+        <button class="mode-btn r active" id="btnImp">▸ IMPLANTS 3D (6)</button>
+      </div>
+
+      <div class="stage-wrap" id="stageWrap">
+        <canvas id="glCanvas" width="696" height="568"></canvas>
+        <canvas id="hudOverlay" width="696" height="568"></canvas>
+        <div class="stage-cam-pill" id="stageCamPill">REAL 3D · DEPTH ON</div>
+        <div class="stage-corner-hint">드래그: 3D 회전 · 클릭: 기기 선택 / Mac 클릭 시 줌인 · 더블클릭: 리셋</div>
+      </div>
+
+      <div class="inspector" id="inspectorEl">
+        <div class="insp-row">
+          <span class="insp-tag" id="inspTag">◈ OPTICS · 4K 60Hz</span>
+          <span class="insp-meta" id="inspMeta">ONLINE · 0 TCC · DEPTH Z=-1.45</span>
+        </div>
+        <div class="insp-val" id="inspVal">LS32D80xU (3840×2160)</div>
+        <div class="insp-desc" id="inspDesc">DisplayPort over TB5 · 60Hz · 3D Rear Elevation Layer</div>
+        <div class="heatbar" id="inspBar"></div>
+      </div>
+
+      <div class="panel-footer">
+        <span id="footLeft">Pass 1 Opaque + Pass 2 Depth-Tested Additive</span>
+        <span id="footRight">Apple Silicon .memoryless = 0 B</span>
+      </div>
+    </section>
+
+    <!-- RIGHT: Interactive 3D Controls & Proof Tiles -->
+    <section class="controls">
+      <div class="card">
+        <div class="card-title">
+          <span>1. REAL 3D CAMERA FLIGHT &amp; ORBIT CONTROLS</span>
+          <small>카메라가 실제 (x, y, z) 궤적을 따라 비행합니다</small>
+        </div>
+        <div class="row">
+          <button class="btn active" id="flightToggle">▶ 비행 전환: INTERNAL ↔ IMPLANTS 3D</button>
+          <button class="btn yel" id="resetOrbit">카메라 각도 리셋</button>
+          <button class="btn warn" id="btnOverdrive">과부하 3D 플라즈마 아크 OFF</button>
+          <button class="btn mag" id="btnDepthVis">Depth Buffer (depth32Float) 보기 OFF</button>
+          <button class="btn" id="btnReduce">Reduce Motion OFF</button>
+        </div>
+        <div class="slider-wrap">
+          <input type="range" id="flightSlider" min="0" max="100" value="100" />
+          <span class="slider-label" id="flightLabel">100% (3D DESK)</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>2. MAC 3D CHASSIS FORM FACTOR &amp; CAMERA PRESETS</span>
+          <small>실제 3D 지오메트리(두께·경첩·스탠드·튜브 케이블) 확인</small>
+        </div>
+        <div class="row" style="margin-bottom:10px;" id="formFactorRow">
+          <button class="btn active" data-form="macMini">Mac mini (알루미늄 슬랩)</button>
+          <button class="btn" data-form="macStudio">Mac Studio (고두께 큐브)</button>
+          <button class="btn" data-form="macBookPro">MacBook Pro (3D 오픈 힌지)</button>
+        </div>
+        <div class="angles-grid">
+          <div class="angle-tile selected" data-angle="desk">
+            <canvas id="thumbDesk" width="520" height="300"></canvas>
+            <div class="angle-name">A · DESK TOPOLOGY (34° / -14°)</div>
+            <div class="angle-sub">기본 IMPLANTS 3D 구도. 중앙 Mac 코어 뒤로 4K 모니터가 서고, 좌우 독·SSD 및 전면 오디오·iPad·GbE로 3D 케이블이 연결됩니다.</div>
+          </div>
+          <div class="angle-tile" data-angle="hero">
+            <canvas id="thumbHero" width="520" height="300"></canvas>
+            <div class="angle-name">B · LOW HERO ANGLE (58° / +28°)</div>
+            <div class="angle-sub">낮은 앙각에서 본 진짜 3D 입체감. Mac 본체 두께, 모니터 스탠드, 공중을 아치형으로 가로지르는 3D 튜브 케이블과 실제 가림(occlusion)을 확인합니다.</div>
+          </div>
+          <div class="angle-tile" data-angle="internal">
+            <canvas id="thumbInt" width="520" height="300"></canvas>
+            <div class="angle-name">C · INTERNAL MACRO (4° / 0°)</div>
+            <div class="angle-sub">카메라가 Mac 본체 위로 근접 비행한 내부 매크로 상태. 회전 팬·돌출 SoC 다이·6개 내부 텔레메트리 슬롯이 1:1 정면 가독성을 유지합니다.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>3. SWIFTAL REAL 3D — 2-PASS METAL ARCHITECTURE (1:1 대응)</span>
+          <small>이 WebGL2 시안이 그대로 Swiftal Metal 파이프라인에 매핑됩니다</small>
+        </div>
+        <div class="pipeline-grid">
+          <div class="pipe-box">
+            <strong>PASS 1 · OPAQUE 3D GEOMETRY (DEPTH WRITE ON)</strong>
+            • <code>depth32Float</code> (Apple Silicon <code>.memoryless</code> 0 B / Intel private 4.4 MiB → hide 시 0 B)<br/>
+            • <code>ExtrudedSlab3D</code> (Mac 섀시·SoC 다이·독·SSD·모니터·iPad)<br/>
+            • <code>Tube3D</code> (포트바 → 외장 기기 3D Cubic Bezier 원통 케이블)<br/>
+            • 방향광 + 프레넬 사이버펑크 림 라이팅 + 실제 Z-가림
+          </div>
+          <div class="pipe-box p2">
+            <strong>PASS 2 · DEPTH-TESTED VFX &amp; CRISP HUD (WRITE OFF)</strong>
+            • Depth Test <code>lessEqual</code>, Depth Write <code>false</code> (소프트 엣지 구멍 방지)<br/>
+            • 3D 케이블 에너지 패킷, 3D 과부하 <code>.arc</code> 번개(Mac 뒤→앞 실제 통과!)<br/>
+            • 2D 프로젝션 정수 스냅 텍스트 / <code>C1</code> 라이브 미니 코어 배지<br/>
+            • 3D 레이-OBB 역투영 피킹(축소 Mac 클릭 → 줌인)
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+<script>
+(() => {
+  // === Minimal Math (Float32Array 4x4 Column-Major, matching Metal/simd) ===
+  const deg = d => d * Math.PI / 180;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smoothstep = (e0, e1, x) => {
+    const u = clamp((x - e0) / Math.max(1e-5, e1 - e0), 0, 1);
+    return u * u * (3 - 2 * u);
+  };
+
+  function mat4Perspective(fovRad, aspect, near, far) {
+    const f = 1 / Math.tan(fovRad / 2);
+    const nf = 1 / (near - far);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) * nf, -1,
+      0, 0, (2 * far * near) * nf, 0
+    ]);
+  }
+  function mat4LookAt(eye, target, up) {
+    let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+    let rl = 1 / Math.hypot(zx, zy, zz); zx *= rl; zy *= rl; zz *= rl;
+    let xx = up[1]*zz - up[2]*zy, xy = up[2]*zx - up[0]*zz, xz = up[0]*zy - up[1]*zx;
+    rl = 1 / (Math.hypot(xx, xy, xz) || 1); xx *= rl; xy *= rl; xz *= rl;
+    let yx = zy*xz - zz*xy, yy = zz*xx - zx*xz, yz = zx*xy - zy*xx;
+    return new Float32Array([
+      xx, yx, zx, 0,
+      xy, yy, zy, 0,
+      xz, yz, zz, 0,
+      -(xx*eye[0]+xy*eye[1]+xz*eye[2]),
+      -(yx*eye[0]+yy*eye[1]+yz*eye[2]),
+      -(zx*eye[0]+zy*eye[1]+zz*eye[2]),
+      1
+    ]);
+  }
+  function mat4Mul(a, b) {
+    const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++) {
+      for (let r = 0; r < 4; r++) {
+        o[c*4+r] = a[0*4+r]*b[c*4+0] + a[1*4+r]*b[c*4+1] + a[2*4+r]*b[c*4+2] + a[3*4+r]*b[c*4+3];
+      }
+    }
+    return o;
+  }
+  function projectPoint(vp, p, w, h) {
+    const x = vp[0]*p[0] + vp[4]*p[1] + vp[8]*p[2] + vp[12];
+    const y = vp[1]*p[0] + vp[5]*p[1] + vp[9]*p[2] + vp[13];
+    const z = vp[2]*p[0] + vp[6]*p[1] + vp[10]*p[2] + vp[14];
+    const cw = vp[3]*p[0] + vp[7]*p[1] + vp[11]*p[2] + vp[15];
+    if (cw <= 0.001) return null;
+    const ndcX = x / cw, ndcY = y / cw, ndcZ = z / cw;
+    return { x: (ndcX * 0.5 + 0.5) * w, y: (0.5 - ndcY * 0.5) * h, z: ndcZ, w: cw };
+  }
+
+  // === Geometry Builder (Positions + Normals + Colors + Emissive) ===
+  function hexRGB(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  }
+
+  const COL = {
+    ground: hexRGB('#090A15'), surface: hexRGB('#161D40'), chassis: hexRGB('#1D254D'),
+    chassisTop: hexRGB('#131936'), cyan: hexRGB('#35F6FF'), amber: hexRGB('#FFB000'),
+    green: hexRGB('#39FFAA'), magenta: hexRGB('#FF63BF'), yellow: hexRGB('#FCEE09'),
+    fury: hexRGB('#FF2A3D'), blue: hexRGB('#607FFF'), text: hexRGB('#E2E6FF'), dark: hexRGB('#0B0E1D')
+  };
+
+  class MeshBuilder {
+    constructor() { this.verts = []; } // stride 10: pos(3), norm(3), col(3), emissive(1)
+    tri(a, b, c, n, col, em = 0) {
+      this.verts.push(...a, ...n, ...col, em, ...b, ...n, ...col, em, ...c, ...n, ...col, em);
+    }
+    quad(a, b, c, d, n, col, em = 0) {
+      this.tri(a, b, c, n, col, em);
+      this.tri(a, c, d, n, col, em);
+    }
+    addBox(cx, cy, cz, sx, sy, sz, col, em = 0, topCol = null, rotX = 0, rotY = 0) {
+      const hx = sx/2, hy = sy/2, hz = sz/2;
+      const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+      const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+      const xf = (x, y, z) => {
+        const y1 = y*cosX - z*sinX, z1 = y*sinX + z*cosX;
+        const x2 = x*cosY + z1*sinY, z2 = -x*sinY + z1*cosY;
+        return [cx + x2, cy + y1, cz + z2];
+      };
+      const nf = (x, y, z) => {
+        const y1 = y*cosX - z*sinX, z1 = y*sinX + z*cosX;
+        const x2 = x*cosY + z1*sinY, z2 = -x*sinY + z1*cosY;
+        return [x2, y1, z2];
+      };
+      const p000 = xf(-hx,-hy,-hz), p100 = xf(hx,-hy,-hz), p110 = xf(hx,hy,-hz), p010 = xf(-hx,hy,-hz);
+      const p001 = xf(-hx,-hy, hz), p101 = xf(hx,-hy, hz), p111 = xf(hx,hy, hz), p011 = xf(-hx,hy, hz);
+      const tc = topCol || col;
+      this.quad(p011, p111, p110, p010, nf(0,1,0), tc, em);       // +Y top
+      this.quad(p000, p100, p101, p001, nf(0,-1,0), col, em*0.4); // -Y bottom
+      this.quad(p001, p101, p111, p011, nf(0,0,1), col, em*0.85); // +Z front
+      this.quad(p100, p000, p010, p110, nf(0,0,-1), col, em*0.7); // -Z back
+      this.quad(p101, p100, p110, p111, nf(1,0,0), col, em*0.8);  // +X right
+      this.quad(p000, p001, p011, p010, nf(-1,0,0), col, em*0.8); // -X left
+    }
+    addCylinderY(cx, cy, cz, radius, height, segs, col, em = 0) {
+      const hy = height / 2;
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2;
+        const a1 = ((i + 1) / segs) * Math.PI * 2;
+        const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+        const t0 = [cx + c0*radius, cy + hy, cz + s0*radius];
+        const t1 = [cx + c1*radius, cy + hy, cz + s1*radius];
+        const b0 = [cx + c0*radius, cy - hy, cz + s0*radius];
+        const b1 = [cx + c1*radius, cy - hy, cz + s1*radius];
+        this.tri([cx, cy+hy, cz], t1, t0, [0,1,0], col, em);
+        const nm = [(c0+c1)*0.5, 0, (s0+s1)*0.5];
+        this.quad(b0, b1, t1, t0, nm, col, em*0.7);
+      }
+    }
+    addTube(points, radius, sides, col, em = 0.65) {
+      const rings = [];
+      for (let i = 0; i < points.length; i++) {
+        const prev = points[Math.max(0, i-1)];
+        const next = points[Math.min(points.length-1, i+1)];
+        let tx = next[0]-prev[0], ty = next[1]-prev[1], tz = next[2]-prev[2];
+        const tl = Math.hypot(tx, ty, tz) || 1; tx/=tl; ty/=tl; tz/=tl;
+        const up = Math.abs(ty) > 0.9 ? [1,0,0] : [0,1,0];
+        let bx = ty*up[2]-tz*up[1], by = tz*up[0]-tx*up[2], bz = tx*up[1]-ty*up[0];
+        const bl = Math.hypot(bx, by, bz) || 1; bx/=bl; by/=bl; bz/=bl;
+        let nx = by*tz-bz*ty, ny = bz*tx-bx*tz, nz = bx*ty-by*tx;
+        const ring = [];
+        for (let s = 0; s < sides; s++) {
+          const a = (s / sides) * Math.PI * 2;
+          const ca = Math.cos(a), sa = Math.sin(a);
+          const vx = nx*ca + bx*sa, vy = ny*ca + by*sa, vz = nz*ca + bz*sa;
+          ring.push({ p: [points[i][0]+vx*radius, points[i][1]+vy*radius, points[i][2]+vz*radius], n: [vx,vy,vz] });
+        }
+        rings.push(ring);
+      }
+      for (let i = 0; i < rings.length - 1; i++) {
+        for (let s = 0; s < sides; s++) {
+          const s1 = (s + 1) % sides;
+          const a = rings[i][s], b = rings[i][s1], c = rings[i+1][s1], d = rings[i+1][s];
+          this.quad(a.p, b.p, c.p, d.p, a.n, col, em);
+        }
+      }
+    }
+  }
+
+  function cubicBezier3D(p0, p1, p2, p3, steps) {
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps, u = 1 - t;
+      pts.push([
+        u*u*u*p0[0] + 3*u*u*t*p1[0] + 3*u*t*t*p2[0] + t*t*t*p3[0],
+        u*u*u*p0[1] + 3*u*u*t*p1[1] + 3*u*t*t*p2[1] + t*t*t*p3[1],
+        u*u*u*p0[2] + 3*u*u*t*p1[2] + 3*u*t*t*p2[2] + t*t*t*p3[2]
+      ]);
+    }
+    return pts;
+  }
+
+  // === Devices Metadata ===
+  const DEVICES = [
+    { id: 'optics',  tag: 'OPTICS',  badge: '4K 60Hz', name: 'LS32D80xU (3840×2160)', desc: 'DisplayPort over TB5 · 60Hz · 3D Rear Elevation', color: '#35F6FF', rgb: COL.cyan, frac: 0.85, pos: [0, 0.72, -1.55], port: [-0.22, 0.08, -0.52], ctrl1: [-0.22, 0.08, -0.95], ctrl2: [0, 0.25, -1.35], end: [0, 0.34, -1.52] },
+    { id: 'dock',    tag: 'TB5 DOCK',badge: 'TB5 80G', name: 'UGREEN TBT5 10-in-1',   desc: '1 hub · Depth 1 · Bus: TB5 / USB4 · Left Flank',  color: '#FF63BF', rgb: COL.magenta, frac: 0.68, pos: [-1.52, 0.14, -0.15], port: [-0.38, 0.08, -0.52], ctrl1: [-0.62, 0.28, -0.82], ctrl2: [-1.18, 0.26, -0.55], end: [-1.24, 0.12, -0.18] },
+    { id: 'storage', tag: 'STORAGE', badge: '1.88 TB', name: '3 EXT VOLS (NVMe)',     desc: 'medias (525 GB) · datas (480 GB) · InternalFast', color: '#FCEE09', rgb: COL.yellow, frac: 0.74, pos: [1.52, 0.17, -0.15], port: [0.36, 0.08, -0.52], ctrl1: [0.64, 0.30, -0.82], ctrl2: [1.18, 0.28, -0.55], end: [1.24, 0.14, -0.18] },
+    { id: 'audio',   tag: 'AUDIO',   badge: 'USB DAC', name: 'USB PnP Audio 48kHz',   desc: '2ch Output · Low-Latency USB Audio · Front-Left', color: '#607FFF', rgb: COL.blue, frac: 0.48, pos: [-1.22, 0.10, 1.15], port: [-0.10, 0.07, 0.54], ctrl1: [-0.35, 0.18, 0.82], ctrl2: [-0.82, 0.22, 1.05], end: [-1.04, 0.08, 1.12] },
+    { id: 'link',    tag: 'LINK',    badge: 'USB-C',   name: 'Apple iPad (Sidecar)',  desc: 'USB 3.1 · 5 Gbps · Front Tilted Tablet',          color: '#39FFAA', rgb: COL.green, frac: 0.56, pos: [0.0, 0.16, 1.32], port: [0.05, 0.07, 0.54], ctrl1: [0.05, 0.20, 0.84], ctrl2: [0.0, 0.18, 1.05], end: [0.0, 0.10, 1.18] },
+    { id: 'uplink',  tag: 'UPLINK',  badge: '1 GbE',   name: 'AX88179A Ethernet',     desc: '1000BASE-T Gigabit Link · ASIX · Front-Right',    color: '#39FFAA', rgb: COL.green, frac: 0.62, pos: [1.22, 0.09, 1.15], port: [0.22, 0.07, 0.54], ctrl1: [0.46, 0.18, 0.82], ctrl2: [0.85, 0.22, 1.05], end: [1.04, 0.08, 1.12] }
+  ];
+
+  const METRICS = [
+    { id: 'cpu',  tag: 'CPU',  name: 'Processor', val: '24%', ovr: '96%', frac: 0.25, ovrFrac: 0.96, desc: 'P-cores 18% (8C) · E-cores 28% (4C) · 67.8°C · 1545 RPM', side: -1, row: 0 },
+    { id: 'gpu',  tag: 'GPU',  name: 'Graphics',  val: '46%', ovr: '94%', frac: 0.46, ovrFrac: 0.94, desc: 'Apple M4 Pro · 4.0 / 8.0 GB VRAM · 61.3°C', side: -1, row: 1 },
+    { id: 'net',  tag: 'NET',  name: 'Network',   val: '↓1.2M',ovr: '↓916M',frac: 0.22, ovrFrac: 0.91, desc: 'en0 · ↑84 KB/s · Active external ports: 5', side: -1, row: 2 },
+    { id: 'mem',  tag: 'MEM',  name: 'Memory',    val: '61%', ovr: '94%', frac: 0.61, ovrFrac: 0.94, desc: '19.5 / 32 GB · Pressure Normal · Swap 0 B', side: 1, row: 0 },
+    { id: 'disk', tag: 'DISK', name: 'Disk',      val: '104G',ovr: '4.0G',frac: 0.72, ovrFrac: 0.98, desc: 'Read 78 MB/s · Write 9.8 MB/s · 55.6°C', side: 1, row: 1 },
+    { id: 'pwr',  tag: 'PWR',  name: 'Power',     val: '22W', ovr: '94W', frac: 0.28, ovrFrac: 0.95, desc: 'CPU 12.4W · GPU 4.2W · ANE 0.1W · DRAM 1.7W', side: 1, row: 2 }
+  ];
+
+  // === WebGL2 Renderer ===
+  function createRenderer(canvas) {
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true, preserveDrawingBuffer: true });
+    if (!gl) return null;
+
+    const vsSrc = `#version 300 es
+    layout(location=0) in vec3 aPos;
+    layout(location=1) in vec3 aNorm;
+    layout(location=2) in vec3 aCol;
+    layout(location=3) in float aEm;
+    uniform mat4 uVP;
+    out vec3 vWorldPos;
+    out vec3 vNorm;
+    out vec3 vCol;
+    out float vEm;
+    void main() {
+      vWorldPos = aPos;
+      vNorm = normalize(aNorm);
+      vCol = aCol;
+      vEm = aEm;
+      gl_Position = uVP * vec4(aPos, 1.0);
+    }`;
+
+    const fsSrc = `#version 300 es
+    precision highp float;
+    in vec3 vWorldPos;
+    in vec3 vNorm;
+    in vec3 vCol;
+    in float vEm;
+    uniform vec3 uEye;
+    uniform float uDepthVis;
+    uniform float uOverdrive;
+    out vec4 fragColor;
+    void main() {
+      if (uDepthVis > 0.5) {
+        float d = clamp(1.0 - (gl_FragCoord.z - 0.80) / 0.20, 0.0, 1.0);
+        fragColor = vec4(d * 0.28, d * 0.92, d * 1.0, 1.0);
+        return;
+      }
+      vec3 N = normalize(vNorm);
+      vec3 V = normalize(uEye - vWorldPos);
+      vec3 L1 = normalize(vec3(0.45, 0.85, 0.55));
+      vec3 L2 = normalize(vec3(-0.6, 0.35, -0.7));
+      float diff1 = max(dot(N, L1), 0.0);
+      float diff2 = max(dot(N, L2), 0.0);
+      vec3 H = normalize(L1 + V);
+      float spec = pow(max(dot(N, H), 0.0), 32.0) * 0.38;
+      float fres = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+      vec3 rimCol = mix(vec3(0.21, 0.96, 1.0), vec3(1.0, 0.16, 0.24), uOverdrive * 0.75);
+      vec3 lit = vCol * (0.28 + 0.65 * diff1 + 0.25 * diff2) + vec3(spec) + rimCol * fres * 0.28;
+      vec3 col = mix(lit, vCol * 1.18, vEm);
+      fragColor = vec4(col, 1.0);
+    }`;
+
+    const vsLine = `#version 300 es
+    layout(location=0) in vec3 aPos;
+    layout(location=1) in vec4 aCol;
+    uniform mat4 uVP;
+    out vec4 vCol;
+    void main() {
+      vCol = aCol;
+      gl_Position = uVP * vec4(aPos, 1.0);
+      gl_PointSize = 8.0;
+    }`;
+
+    const fsLine = `#version 300 es
+    precision highp float;
+    in vec4 vCol;
+    out vec4 fragColor;
+    void main() { fragColor = vCol; }`;
+
+    function compile(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        throw new Error('Shader: ' + gl.getShaderInfoLog(s));
+      }
+      return s;
+    }
+    function link(vs, fs) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        throw new Error('Link: ' + gl.getProgramInfoLog(p));
+      }
+      return p;
+    }
+
+    const solidProg = link(vsSrc, fsSrc);
+    const lineProg = link(vsLine, fsLine);
+    const solidBuf = gl.createBuffer();
+    const lineBuf = gl.createBuffer();
+    return { gl, solidProg, lineProg, solidBuf, lineBuf };
+  }
+
+  function buildSceneData(opts) {
+    const { formFactor, overdrive, selectedDevice, zoom, time, reduceMotion } = opts;
+    const mb = new MeshBuilder();
+    const lines = []; // [x,y,z, r,g,b,a]
+    const pushLine = (a, b, rgb, alpha) => {
+      lines.push(a[0],a[1],a[2], rgb[0],rgb[1],rgb[2],alpha, b[0],b[1],b[2], rgb[0],rgb[1],rgb[2],alpha);
+    };
+
+    // Cyber Desk Plane Grid (Pass 2 lines, depth-tested)
+    const gN = 10, gSize = 2.6;
+    const gridCol = overdrive ? COL.fury : COL.cyan;
+    for (let i = -gN; i <= gN; i++) {
+      const k = (i / gN) * gSize;
+      const a = i === 0 ? 0.26 : 0.10;
+      pushLine([k, 0.002, -gSize], [k, 0.002, gSize], gridCol, a);
+      pushLine([-gSize, 0.002, k], [gSize, 0.002, k], gridCol, a);
+    }
+
+    // 1) Central 3D Mac Hardware Core (at origin x=0, z=0)
+    const macH = formFactor === 'macStudio' ? 0.44 : (formFactor === 'macBookPro' ? 0.09 : 0.22);
+    const macW = formFactor === 'macBookPro' ? 1.32 : 1.04;
+    const macD = formFactor === 'macBookPro' ? 0.94 : 1.04;
+    const accent = overdrive ? COL.fury : COL.cyan;
+
+    // Main extruded Mac chassis body
+    mb.addBox(0, macH/2, 0, macW, macH, macD, COL.chassis, 0.04, COL.chassisTop);
+    // Glowing perimeter bevel trim
+    mb.addBox(0, macH + 0.006, -macD/2 + 0.02, macW, 0.014, 0.028, accent, 0.85);
+    mb.addBox(0, macH + 0.006,  macD/2 - 0.02, macW, 0.014, 0.028, accent, 0.85);
+    mb.addBox(-macW/2 + 0.02, macH + 0.006, 0, 0.028, 0.014, macD, accent, 0.85);
+    mb.addBox( macW/2 - 0.02, macH + 0.006, 0, 0.028, 0.014, macD, accent, 0.85);
+
+    // MacBook Pro hinged 3D lid!
+    if (formFactor === 'macBookPro') {
+      mb.addBox(0, macH + 0.36, -macD/2 - 0.09, macW, 0.78, 0.035, COL.chassis, 0.08, COL.dark, deg(-16), 0);
+      mb.addBox(0, macH + 0.36, -macD/2 - 0.068, macW - 0.08, 0.68, 0.012, COL.cyan, 0.28, COL.cyan, deg(-16), 0);
+    }
+
+    // Recessed Fan Housing + Live Spinning 3D Rotor Blades on top face
+    const fanY = macH + 0.015;
+    const fanZ = -0.17;
+    mb.addCylinderY(0, fanY - 0.005, fanZ, 0.26, 0.02, 24, COL.dark, 0.05);
+    mb.addCylinderY(0, fanY + 0.006, fanZ, 0.06, 0.025, 16, overdrive ? COL.fury : COL.amber, 0.75);
+    const fanAngle = reduceMotion ? 0.3 : time * (overdrive ? 15.0 : 4.5);
+    const bladeCol = overdrive ? COL.fury : COL.amber;
+    for (let i = 0; i < 14; i++) {
+      const a = fanAngle + (i / 14) * Math.PI * 2;
+      const p0 = [Math.cos(a)*0.06, fanY + 0.014, fanZ + Math.sin(a)*0.06];
+      const p1 = [Math.cos(a+0.35)*0.23, fanY + 0.014, fanZ + Math.sin(a+0.35)*0.23];
+      pushLine(p0, p1, bladeCol, 0.95);
+    }
+
+    // Extruded 3D Silicon Dies (CPU P/E + GPU + MEM + SSD)
+    const dieY = macH + 0.022;
+    mb.addBox(-0.07, dieY, 0.16, 0.22, 0.038, 0.18, overdrive ? COL.fury : COL.cyan, overdrive ? 0.75 : 0.45);
+    mb.addBox( 0.14, dieY, 0.16, 0.16, 0.034, 0.18, overdrive ? COL.amber : COL.magenta, overdrive ? 0.65 : 0.38);
+    mb.addBox(-0.34, dieY - 0.005, 0.16, 0.14, 0.026, 0.26, COL.blue, 0.35);
+    mb.addBox( 0.34, dieY - 0.005, 0.16, 0.14, 0.026, 0.26, COL.yellow, 0.35);
+
+    // 5-Port Rear LED Bar on Mac chassis
+    const portCols = [COL.magenta, COL.cyan, COL.yellow, COL.green, COL.blue];
+    portCols.forEach((pc, idx) => {
+      const px = -0.34 + idx * 0.17;
+      mb.addBox(px, macH * 0.42, -macD/2 - 0.01, 0.065, 0.045, 0.03, pc, 0.95);
+    });
+
+    // 2) Real 3D External Hardware Devices (L2 Desk Topology)
+    const impPresence = smoothstep(0.08, 0.85, zoom);
+    if (impPresence > 0.01) {
+      const lift = (1 - impPresence) * -0.45; // emerge smoothly from below desk grid
+      DEVICES.forEach((d, idx) => {
+        const isSel = d.id === selectedDevice && zoom >= 0.45;
+        const rimEm = isSel ? 0.95 : 0.55;
+        const px = d.pos[0], py = d.pos[1] + lift, pz = d.pos[2];
+
+        if (d.id === 'optics') {
+          // Real standing 3D 4K Monitor (base + neck + wide thin bezel + glowing screen)
+          mb.addBox(px, 0.025 + lift, pz, 0.56, 0.04, 0.34, COL.chassis, 0.12);
+          mb.addBox(px, 0.32 + lift, pz - 0.04, 0.10, 0.56, 0.06, COL.chassis, 0.1);
+          mb.addBox(px, 0.86 + lift, pz + 0.02, 1.88, 0.96, 0.065, COL.chassis, 0.15, COL.chassisTop);
+          mb.addBox(px, 0.86 + lift, pz + 0.06, 1.76, 0.84, 0.015, COL.dark, 0.25);
+          // Glowing monitor bezel frame
+          mb.addBox(px, 1.35 + lift, pz + 0.055, 1.88, 0.024, 0.03, d.rgb, rimEm);
+          mb.addBox(px, 0.37 + lift, pz + 0.055, 1.88, 0.024, 0.03, d.rgb, rimEm);
+          mb.addBox(px - 0.94, 0.86 + lift, pz + 0.055, 0.024, 0.98, 0.03, d.rgb, rimEm);
+          mb.addBox(px + 0.94, 0.86 + lift, pz + 0.055, 0.024, 0.98, 0.03, d.rgb, rimEm);
+          // Live waveform lines on 3D monitor screen
+          for (let s = 0; s < 14; s++) {
+            const x0 = px - 0.72 + (s / 14) * 1.44;
+            const x1 = px - 0.72 + ((s + 1) / 14) * 1.44;
+            const y0 = 0.82 + lift + Math.sin(s * 0.8 + time * 2.5) * 0.14;
+            const y1 = 0.82 + lift + Math.sin((s + 1) * 0.8 + time * 2.5) * 0.14;
+            pushLine([x0, y0, pz + 0.075], [x1, y1, pz + 0.075], d.rgb, 0.85 * impPresence);
+          }
+        } else if (d.id === 'dock') {
+          // 3D Thunderbolt 5 Dock Hub
+          mb.addBox(px, 0.13 + lift, pz, 0.56, 0.24, 0.86, COL.chassis, 0.12, COL.chassisTop);
+          mb.addBox(px, 0.255 + lift, pz, 0.54, 0.018, 0.84, d.rgb, rimEm);
+          for (let p = 0; p < 4; p++) {
+            mb.addBox(px + 0.285, 0.12 + lift, pz - 0.26 + p * 0.17, 0.02, 0.05, 0.07, d.rgb, 0.9);
+          }
+        } else if (d.id === 'storage') {
+          // 3D Stacked External NVMe Enclosures (3 drives!)
+          for (let k = 0; k < 3; k++) {
+            const ky = 0.055 + k * 0.105 + lift;
+            mb.addBox(px, ky, pz, 0.54, 0.082, 0.78, COL.chassis, 0.10 + k * 0.03, COL.chassisTop);
+            mb.addBox(px - 0.275, ky, pz, 0.018, 0.024, 0.58, d.rgb, rimEm);
+          }
+        } else if (d.id === 'audio') {
+          // 3D Cylindrical Audio DAC Puck + glowing blue volume ring
+          mb.addCylinderY(px, 0.09 + lift, pz, 0.26, 0.16, 22, COL.chassis, 0.15);
+          mb.addCylinderY(px, 0.18 + lift, pz, 0.20, 0.03, 22, d.rgb, rimEm);
+        } else if (d.id === 'link') {
+          // 3D Tilted iPad standing toward user
+          mb.addBox(px, 0.22 + lift, pz, 0.78, 0.44, 0.04, COL.chassis, 0.12, COL.chassisTop, deg(-26), 0);
+          mb.addBox(px, 0.23 + lift, pz + 0.022, 0.70, 0.36, 0.01, d.rgb, isSel ? 0.55 : 0.30, d.rgb, deg(-26), 0);
+        } else if (d.id === 'uplink') {
+          // 3D Compact Ethernet Transceiver Box + activity LED
+          mb.addBox(px, 0.08 + lift, pz, 0.46, 0.15, 0.36, COL.chassis, 0.14, COL.chassisTop);
+          mb.addBox(px, 0.16 + lift, pz, 0.44, 0.018, 0.34, d.rgb, rimEm);
+        }
+
+        // Real 3D Cubic Bezier Cylindrical Tube Cable from Mac port to device!
+        const endPt = [d.end[0], d.end[1] + lift, d.end[2]];
+        const cPts = cubicBezier3D(d.port, d.ctrl1, d.ctrl2, endPt, 14);
+        mb.addTube(cPts, isSel ? 0.026 : 0.018, 7, d.rgb, isSel ? 0.90 : 0.55);
+
+        // Pass 2: Bright traveling white-cyan energy packet racing along the 3D tube!
+        const u = reduceMotion ? 0.5 : (((time * 0.7 + idx * 0.19) % 1) + 1) % 1;
+        const segF = u * (cPts.length - 1);
+        const s0 = clamp(Math.floor(segF), 0, cPts.length - 1);
+        const s1 = clamp(s0 + 1, 0, cPts.length - 1);
+        const f = segF - s0;
+        const pkt = [
+          lerp(cPts[s0][0], cPts[s1][0], f),
+          lerp(cPts[s0][1], cPts[s1][1], f),
+          lerp(cPts[s0][2], cPts[s1][2], f)
+        ];
+        mb.addBox(pkt[0], pkt[1], pkt[2], 0.06, 0.06, 0.06, COL.text, 1.0);
+      });
+    }
+
+    // 3) Pass 2: True 3D Depth-Tested Overdrive Plasma Lightning Bolts arching in 3D space!
+    if (overdrive) {
+      const step = reduceMotion ? 1 : Math.floor(time * 14);
+      for (let b = 0; b < 8; b++) {
+        const ang = b * 0.785 + (step * 0.37);
+        const col = b % 2 === 0 ? COL.cyan : COL.fury;
+        let prev = [Math.cos(ang)*0.12, macH + 0.05, Math.sin(ang)*0.12];
+        for (let k = 1; k <= 5; k++) {
+          const r = 0.12 + k * 0.15;
+          const jitter = Math.sin(step * 3.1 + b * 7 + k * 5) * 0.09;
+          const h = macH + 0.05 + Math.sin((k/5) * Math.PI) * 0.42 + jitter * 0.5;
+          const next = [Math.cos(ang + jitter)*r, h, Math.sin(ang + jitter)*r];
+          pushLine(prev, next, col, 0.96);
+          prev = next;
+        }
+      }
+    }
+
+    return { solid: new Float32Array(mb.verts), lines: new Float32Array(lines), macH };
+  }
+
+  function renderWebGL(r, vp, eye, scene, depthVis, overdrive) {
+    const { gl, solidProg, lineProg, solidBuf, lineBuf } = r;
+    gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
+    gl.clearColor(0.035, 0.04, 0.082, 1.0);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    // === PASS 1: OPAQUE 3D GEOMETRY (DEPTH WRITE ON) ===
+    gl.useProgram(solidProg);
+    gl.uniformMatrix4fv(gl.getUniformLocation(solidProg, 'uVP'), false, vp);
+    gl.uniform3fv(gl.getUniformLocation(solidProg, 'uEye'), eye);
+    gl.uniform1f(gl.getUniformLocation(solidProg, 'uDepthVis'), depthVis ? 1 : 0);
+    gl.uniform1f(gl.getUniformLocation(solidProg, 'uOverdrive'), overdrive ? 1 : 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, solidBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, scene.solid, gl.DYNAMIC_DRAW);
+    const stride = 10 * 4;
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 3*4);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, stride, 6*4);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, stride, 9*4);
+    gl.drawArrays(gl.TRIANGLES, 0, scene.solid.length / 10);
+
+    if (depthVis) return;
+
+    // === PASS 2: DEPTH-TESTED ADDITIVE LINES & PLASMA VFX (DEPTH WRITE OFF!) ===
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    gl.useProgram(lineProg);
+    gl.uniformMatrix4fv(gl.getUniformLocation(lineProg, 'uVP'), false, vp);
+    gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, scene.lines, gl.DYNAMIC_DRAW);
+    const lStride = 7 * 4;
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, lStride, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, lStride, 3*4);
+    gl.disableVertexAttribArray(2); gl.disableVertexAttribArray(3);
+    gl.drawArrays(gl.LINES, 0, scene.lines.length / 7);
+    gl.depthMask(true);
+  }
+
+  // === State & Main Interactive Controller ===
+  const state = {
+    zoom: 1.0,
+    targetZoom: 1.0,
+    yawOffset: 0,
+    pitchOffset: 0,
+    targetYawOffset: 0,
+    targetPitchOffset: 0,
+    formFactor: 'macMini',
+    overdrive: false,
+    depthVis: false,
+    reduceMotion: false,
+    selectedDevice: 'optics',
+    selectedMetric: 'cpu',
+    time: 0,
+    projectedHits: []
+  };
+
+  function cameraFor(zoom, yawOff, pitchOff) {
+    const z = smoothstep(0, 1, zoom);
+    // INTERNAL macro (top-down close) -> IMPLANTS 3D desk (34° pitch, pulled back)
+    const dist = lerp(2.55, 5.15, z);
+    const pitch = deg(clamp(lerp(82, 34, z) + pitchOff, 14, 86)); // elevation from desk plane
+    const yaw = deg(lerp(0, -14, z) + yawOff);
+    const target = [0, lerp(0.10, 0.24, z), lerp(0.0, -0.05, z)];
+    const eye = [
+      target[0] + dist * Math.cos(pitch) * Math.sin(yaw),
+      target[1] + dist * Math.sin(pitch),
+      target[2] + dist * Math.cos(pitch) * Math.cos(yaw)
+    ];
+    return { eye, target, pitchDeg: Math.round(90 - pitch * 180 / Math.PI), yawDeg: Math.round(yaw * 180 / Math.PI) };
+  }
+
+  function drawHudOverlay(ctx, vp, w, h, macH) {
+    ctx.save();
+    ctx.scale(2, 2);
+    ctx.clearRect(0, 0, w, h);
+    const hits = [];
+    const z = state.zoom;
+
+    // 1) Floating C1 Live Mac Core Telemetry Pill + Zoom-In Affordance (when zoomed out)
+    const coreTop = projectPoint(vp, [0, macH + 0.34, -0.35], w, h);
+    const coreBot = projectPoint(vp, [0, 0.06, 0.56], w, h);
+    if (z > 0.35 && coreTop && coreBot) {
+      const a = smoothstep(0.35, 0.85, z);
+      ctx.globalAlpha = a;
+      // Zoom-in pill
+      ctx.fillStyle = 'rgba(9,10,21,0.90)';
+      ctx.strokeStyle = state.overdrive ? '#FF2A3D' : '#35F6FF';
+      ctx.lineWidth = 1;
+      const bw = 96, bh = 15;
+      ctx.beginPath(); ctx.roundRect(coreBot.x - bw/2, coreBot.y - bh/2 - 3, bw, bh, 4); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = state.overdrive ? '#FF858A' : '#E2E6FF';
+      ctx.font = '700 7.8px JetBrains Mono, monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(state.overdrive ? '96% · 94% · 99°C' : '25% · 61% · 68°C', coreBot.x, coreBot.y - 2.5);
+
+      ctx.fillStyle = '#35F6FF';
+      ctx.font = '700 7.2px Orbitron, sans-serif';
+      ctx.fillText('⊕ MAC CORE (CLICK)', coreTop.x, coreTop.y - 8);
+      hits.push({ kind: 'core', id: 'mac', x: coreTop.x - 42, y: coreTop.y - 16, w: 84, h: 74 });
+    }
+
+    // 2) Projected 3D Device Floating Tags (when zoomed out)
+    if (z > 0.32) {
+      const a = smoothstep(0.32, 0.88, z);
+      ctx.globalAlpha = a;
+      DEVICES.forEach(d => {
+        const anchorY = d.id === 'optics' ? 1.46 : (d.id === 'link' ? 0.02 : 0.34);
+        const anchorZ = d.id === 'link' ? d.pos[2] + 0.34 : d.pos[2];
+        const pt = projectPoint(vp, [d.pos[0], anchorY, anchorZ], w, h);
+        if (!pt) return;
+        const sel = d.id === state.selectedDevice;
+        const label = (sel ? '▸ ' : '') + d.tag;
+        ctx.font = '700 7.6px Orbitron, sans-serif';
+        const tw = ctx.measureText(label).width + 12;
+        const th = 15;
+        const x = clamp(pt.x - tw/2, 6, w - tw - 6);
+        const y = clamp(pt.y - th/2, 22, h - th - 22);
+        ctx.fillStyle = sel ? d.color : 'rgba(9,10,21,0.88)';
+        ctx.strokeStyle = d.color;
+        ctx.lineWidth = sel ? 1.5 : 1;
+        ctx.beginPath(); ctx.roundRect(x, y, tw, th, 3); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = sel ? '#090A15' : d.color;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(label, x + tw/2, y + th/2 + 0.5);
+        hits.push({ kind: 'device', id: d.id, x: x - 10, y: y - 8, w: tw + 20, h: th + 38 });
+      });
+    }
+
+    // 3) Crisp 2D INTERNAL 6 Metric Slots (when zoomed in to INTERNAL macro!)
+    if (z < 0.65) {
+      const a = 1 - smoothstep(0.10, 0.65, z);
+      ctx.globalAlpha = a;
+      const cw = 92, ch = 54, gap = 8;
+      const startY = (h - (3*ch + 2*gap)) / 2;
+      METRICS.forEach(m => {
+        const x = m.side < 0 ? 8 : (w - cw - 8);
+        const y = startY + m.row * (ch + gap);
+        const sel = m.id === state.selectedMetric;
+        const hot = state.overdrive && m.id !== 'pwr';
+        const col = hot ? '#FF2A3D' : '#35F6FF';
+        ctx.fillStyle = 'rgba(17,22,49,0.92)';
+        ctx.strokeStyle = sel ? col : (hot ? '#FF2A3D' : 'rgba(53,246,255,0.52)');
+        ctx.lineWidth = sel ? 1.8 : 1;
+        ctx.beginPath(); ctx.roundRect(x, y, cw, ch, 5); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.font = '700 8.5px JetBrains Mono, monospace';
+        ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        ctx.fillText((sel ? '▸' : '') + m.tag, x + 6, y + 5);
+        ctx.fillStyle = '#B5C1E3';
+        ctx.font = '400 8px -apple-system, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(m.name, x + cw - 6, y + 5);
+        ctx.fillStyle = hot ? '#FF858A' : '#35F6FF';
+        ctx.font = '700 14px JetBrains Mono, monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(state.overdrive ? m.ovr : m.val, x + 6, y + 20);
+        ctx.fillStyle = '#353761';
+        ctx.fillRect(x + 6, y + ch - 8, cw - 12, 3);
+        ctx.fillStyle = col;
+        ctx.fillRect(x + 6, y + ch - 8, (cw - 12) * (state.overdrive ? m.ovrFrac : m.frac), 3);
+        hits.push({ kind: 'metric', id: m.id, x, y, w: cw, h: ch });
+      });
+    }
+
+    ctx.restore();
+    state.projectedHits = hits;
+  }
+
+  function syncUI() {
+    const z = state.zoom;
+    document.getElementById('modePill').style.transform = `translateX(${z * 100}%)`;
+    document.getElementById('modePill').style.background = z < 0.5 ? '#35F6FF' : '#FF63BF';
+    document.getElementById('btnInt').classList.toggle('active', z < 0.5);
+    document.getElementById('btnImp').classList.toggle('active', z >= 0.5);
+    document.getElementById('layerTitle').textContent = z < 0.5
+      ? '// SPATIAL 3D  INTERNAL MACRO'
+      : '// SPATIAL 3D  DESK TOPOLOGY';
+    document.getElementById('flightSlider').value = Math.round(z * 100);
+    document.getElementById('flightLabel').textContent = `${Math.round(z * 100)}% (${z < 0.5 ? 'INTERNAL' : '3D DESK'})`;
+    document.getElementById('panelEl').classList.toggle('overdrive', state.overdrive);
+    document.getElementById('stageCamPill').textContent = state.depthVis
+      ? 'DEPTH BUFFER (depth32Float)'
+      : (state.overdrive ? '3D OVERDRIVE · 2-PASS' : 'REAL 3D · DEPTH ON');
+
+    const formNames = { macMini: 'MAC MINI · M4 PRO', macStudio: 'MAC STUDIO · M4 MAX', macBookPro: 'MACBOOK PRO · M4 PRO' };
+    document.getElementById('hwBadge').textContent = formNames[state.formFactor];
+
+    // Inspector
+    const insp = document.getElementById('inspectorEl');
+    let col, frac;
+    if (z >= 0.5) {
+      const d = DEVICES.find(x => x.id === state.selectedDevice) || DEVICES[0];
+      col = d.color;
+      document.getElementById('inspTag').textContent = `◈ ${d.tag} · ${d.badge}`;
+      document.getElementById('inspMeta').textContent = `ONLINE · 0 TCC · 3D (${d.pos[0].toFixed(1)}, ${d.pos[2].toFixed(1)})`;
+      document.getElementById('inspVal').textContent = d.name;
+      document.getElementById('inspDesc').textContent = d.desc;
+      frac = d.frac;
+    } else {
+      const m = METRICS.find(x => x.id === state.selectedMetric) || METRICS[0];
+      const hot = state.overdrive && m.id !== 'pwr';
+      col = hot ? '#FF2A3D' : '#35F6FF';
+      document.getElementById('inspTag').textContent = `${m.tag}  ${m.name}`;
+      document.getElementById('inspMeta').textContent = formNames[state.formFactor];
+      document.getElementById('inspVal').textContent = state.overdrive ? m.ovr : m.val;
+      document.getElementById('inspDesc').textContent = m.desc;
+      frac = state.overdrive ? m.ovrFrac : m.frac;
+    }
+    insp.style.borderColor = col;
+    document.getElementById('inspTag').style.color = col;
+    document.getElementById('inspVal').style.color = col;
+    const bar = document.getElementById('inspBar');
+    bar.innerHTML = '';
+    const lit = Math.round(frac * 20);
+    for (let i = 0; i < 20; i++) {
+      const s = document.createElement('span');
+      if (i < lit) s.style.background = col;
+      bar.appendChild(s);
+    }
+  }
+
+  // Initialize main & 3 preset thumbnail WebGL2 contexts
+  const mainGL = createRenderer(document.getElementById('glCanvas'));
+  const hudCtx = document.getElementById('hudOverlay').getContext('2d');
+  const thumbDesk = createRenderer(document.getElementById('thumbDesk'));
+  const thumbHero = createRenderer(document.getElementById('thumbHero'));
+  const thumbInt  = createRenderer(document.getElementById('thumbInt'));
+
+  // Interactive Pointer Orbit + Click Picking
+  const wrap = document.getElementById('stageWrap');
+  let dragging = false, moved = false, lastX = 0, lastY = 0;
+  wrap.addEventListener('pointerdown', (e) => {
+    dragging = true; moved = false; lastX = e.clientX; lastY = e.clientY;
+    wrap.setPointerCapture(e.pointerId);
+  });
+  wrap.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    if (Math.hypot(dx, dy) > 3) moved = true;
+    lastX = e.clientX; lastY = e.clientY;
+    state.targetYawOffset += dx * 0.45;
+    state.targetPitchOffset = clamp(state.targetPitchOffset + dy * 0.35, -35, 45);
+    if (state.reduceMotion) {
+      state.yawOffset = state.targetYawOffset;
+      state.pitchOffset = state.targetPitchOffset;
+    }
+  });
+  wrap.addEventListener('pointerup', (e) => {
+    dragging = false;
+    if (!moved) {
+      const r = wrap.getBoundingClientRect();
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      for (let i = state.projectedHits.length - 1; i >= 0; i--) {
+        const h = state.projectedHits[i];
+        if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) {
+          if (h.kind === 'core') {
+            state.targetZoom = 0; state.targetYawOffset = 0; state.targetPitchOffset = 0;
+            if (state.reduceMotion) { state.zoom = 0; state.yawOffset = 0; state.pitchOffset = 0; }
+            syncUI(); return;
+          }
+          if (h.kind === 'device') { state.selectedDevice = h.id; syncUI(); return; }
+          if (h.kind === 'metric') { state.selectedMetric = h.id; syncUI(); return; }
+        }
+      }
+    }
+  });
+  wrap.addEventListener('dblclick', () => {
+    state.targetYawOffset = 0; state.targetPitchOffset = 0;
+  });
+
+  // Buttons & Controls
+  const setFlight = (v) => {
+    state.targetZoom = v;
+    state.targetYawOffset = 0; state.targetPitchOffset = 0;
+    if (state.reduceMotion) { state.zoom = v; state.yawOffset = 0; state.pitchOffset = 0; }
+    syncUI();
+  };
+  document.getElementById('btnInt').addEventListener('click', () => setFlight(0));
+  document.getElementById('btnImp').addEventListener('click', () => setFlight(1));
+  document.getElementById('flightToggle').addEventListener('click', () => setFlight(state.targetZoom < 0.5 ? 1 : 0));
+  document.getElementById('resetOrbit').addEventListener('click', () => { state.targetYawOffset = 0; state.targetPitchOffset = 0; });
+  document.getElementById('flightSlider').addEventListener('input', (e) => {
+    state.zoom = state.targetZoom = Number(e.target.value) / 100;
+    syncUI();
+  });
+
+  const wireToggle = (id, key, onTxt, offTxt) => {
+    const el = document.getElementById(id);
+    el.addEventListener('click', () => {
+      state[key] = !state[key];
+      el.classList.toggle('active', state[key]);
+      el.textContent = state[key] ? onTxt : offTxt;
+      syncUI();
+    });
+  };
+  wireToggle('btnOverdrive', 'overdrive', '과부하 3D 플라즈마 아크 ON', '과부하 3D 플라즈마 아크 OFF');
+  wireToggle('btnDepthVis', 'depthVis', 'Depth Buffer (depth32Float) 보기 ON', 'Depth Buffer (depth32Float) 보기 OFF');
+  wireToggle('btnReduce', 'reduceMotion', 'Reduce Motion ON', 'Reduce Motion OFF');
+
+  document.querySelectorAll('#formFactorRow .btn').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('#formFactorRow .btn').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      state.formFactor = b.dataset.form;
+      syncUI();
+    });
+  });
+
+  document.querySelectorAll('.angle-tile').forEach(t => {
+    t.addEventListener('click', () => {
+      document.querySelectorAll('.angle-tile').forEach(x => x.classList.remove('selected'));
+      t.classList.add('selected');
+      const a = t.dataset.angle;
+      if (a === 'desk') { state.targetZoom = 1; state.targetYawOffset = 0; state.targetPitchOffset = 0; }
+      if (a === 'hero') { state.targetZoom = 1; state.targetYawOffset = 42; state.targetPitchOffset = -14; }
+      if (a === 'internal') { state.targetZoom = 0; state.targetYawOffset = 0; state.targetPitchOffset = 0; }
+      if (state.reduceMotion) {
+        state.zoom = state.targetZoom; state.yawOffset = state.targetYawOffset; state.pitchOffset = state.targetPitchOffset;
+      }
+      syncUI();
+    });
+  });
+
+  let lastT = performance.now();
+  function frame(now) {
+    const dt = clamp((now - lastT) / 1000, 0, 0.05);
+    lastT = now;
+    state.time += dt;
+
+    const k = state.reduceMotion ? 1 : Math.min(1, dt * 7.5);
+    if (Math.abs(state.zoom - state.targetZoom) > 0.001) {
+      state.zoom += (state.targetZoom - state.zoom) * k;
+      if (Math.abs(state.zoom - state.targetZoom) <= 0.002) state.zoom = state.targetZoom;
+      syncUI();
+    }
+    state.yawOffset += (state.targetYawOffset - state.yawOffset) * k;
+    state.pitchOffset += (state.targetPitchOffset - state.pitchOffset) * k;
+
+    // Main 3D render
+    try {
+      if (mainGL) {
+        const cam = cameraFor(state.zoom, state.yawOffset, state.pitchOffset);
+        document.getElementById('camMetrics').textContent = `PITCH ${cam.pitchDeg}° · YAW ${cam.yawDeg}°`;
+        const aspect = mainGL.gl.canvas.width / mainGL.gl.canvas.height;
+        const vp = mat4Mul(mat4Perspective(deg(38), aspect, 0.2, 30), mat4LookAt(cam.eye, cam.target, [0,1,0]));
+        const scene = buildSceneData(state);
+        renderWebGL(mainGL, vp, cam.eye, scene, state.depthVis, state.overdrive);
+        drawHudOverlay(hudCtx, vp, 348, 284, scene.macH);
+      } else {
+        document.getElementById('stageCamPill').textContent = 'NO WEBGL2';
+      }
+    } catch (err) {
+      document.getElementById('stageCamPill').textContent = 'ERR: ' + err.message;
+    }
+
+    // 3 Proof Angle Thumbnails
+    const drawThumb = (r, zoom, yOff, pOff, ovr) => {
+      if (!r) return;
+      const cam = cameraFor(zoom, yOff, pOff);
+      const aspect = r.gl.canvas.width / r.gl.canvas.height;
+      const vp = mat4Mul(mat4Perspective(deg(38), aspect, 0.2, 30), mat4LookAt(cam.eye, cam.target, [0,1,0]));
+      const scene = buildSceneData({ ...state, zoom, overdrive: ovr });
+      renderWebGL(r, vp, cam.eye, scene, state.depthVis, ovr);
+    };
+    drawThumb(thumbDesk, 1.0, 0, 0, state.overdrive);
+    drawThumb(thumbHero, 1.0, 42, -14, true);
+    drawThumb(thumbInt,  0.0, 0, 0, state.overdrive);
+
+    requestAnimationFrame(frame);
+  }
+
+  syncUI();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

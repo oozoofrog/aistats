@@ -7,7 +7,7 @@ import Swiftal
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private let model = AppModel()
-    private let updates = SoftwareUpdate()
+    private let updates = SoftwareUpdate(storage: .live())
     private let storage = StorageScheduler.live()
     private let lineage = LineageController.live()
     private var closedPanelRecording = UserDefaults.standard.bool(forKey: Lineage.closedPanelKey)
@@ -59,8 +59,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.statusUpdates.sink { [weak self] in self?.updateButton() }.store(in: &observers)
         updateButton()
         deck.statusItemFrame = { [weak self] in self?.statusItemFrame }
-        deck.restore()
-        updates.start(panel: deck.panel, anchor: { [weak self] in self?.statusItemFrame }, open: { openDeck() })
+        deck.enableContinuity(.live())
+        var restored = false
+        updates.start(panel: deck.panel, anchor: { [weak self] in self?.statusItemFrame }, open: {
+            deck.restore()
+            restored = true
+            openDeck()
+        }, restore: { origin in
+            let focus = deck.restoreUpdate(origin)
+            restored = focus != nil
+            return focus
+        })
+        if !restored { deck.restore() }
 
         DisplayOptions.observeChanges { [weak self] in self?.updateSettings() }
             .store(in: &observers)
@@ -87,7 +97,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         updates.shouldTerminate(sender)
     }
 
-    func applicationWillTerminate(_ notification: Notification) { lineage.shutdown() }
+    func applicationWillTerminate(_ notification: Notification) {
+        deck.flushMotion()
+        lineage.shutdown()
+    }
 
     private func updateSettings() {
         let next = DisplayOptions.current
@@ -347,6 +360,7 @@ MainActor.assumeIsolated {
         app.run()
         return
     }
+    GPUMotionClock.usePersistentTimeline()
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)

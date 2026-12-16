@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>B · 실시간 도트 칩 데크</title>
+<style>
+  :root { --bg:#0B0D18; --surf:#12182C; --elev:#1A2340; --line:#2B3559; --txt:#E6ECFF; --mut:#9FB0D6; --cyn:#35F6FF; --amb:#FFB000; --red:#FF5C7C; --grn:#39FFAA; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:13px/1.5 -apple-system,"SF Pro Text",sans-serif; display:grid; grid-template-columns:210px minmax(0,1fr); min-height:100vh; }
+  aside { background:var(--surf); border-right:1px solid var(--line); padding:16px 14px; display:flex; flex-direction:column; gap:14px; }
+  aside h1 { margin:0; font:700 13px "Orbitron",ui-monospace,monospace; color:var(--cyn); letter-spacing:.08em; }
+  .grp label { display:block; font-size:11px; color:var(--mut); margin-bottom:6px; text-transform:uppercase; letter-spacing:.06em; }
+  .vstack { display:flex; flex-direction:column; gap:5px; }
+  .vstack button { text-align:left; background:var(--elev); color:var(--txt); border:1px solid transparent; padding:6px 10px; border-radius:4px; cursor:pointer; font:inherit; }
+  .vstack button.on { border-color:var(--cyn); color:var(--cyn); font-weight:600; }
+  main { padding:18px 20px; display:flex; flex-direction:column; gap:14px; }
+  .desktop { border-radius:8px; overflow:hidden; border:1px solid var(--line); }
+  .macos-bar { height:28px; padding:0 12px; display:flex; justify-content:space-between; align-items:center; font-size:12px; }
+  .macos-bar.dark { background:rgba(20,24,38,.92); color:#F0F4FF; }
+  .macos-bar.light { background:rgba(242,244,248,.95); color:#141824; }
+  .right-tray { display:flex; align-items:center; gap:12px; }
+  .split { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .panel { background:var(--surf); border-radius:6px; padding:14px; }
+  .panel h2 { margin:0 0 8px; font-size:12px; color:var(--mut); letter-spacing:.06em; text-transform:uppercase; }
+  canvas { image-rendering:pixelated; display:block; }
+  .magnify { background:#060812; padding:14px; border-radius:4px; overflow-x:auto; }
+  .desc { color:var(--mut); font-size:12px; margin:8px 0 0; }
+</style>
+</head>
+<body>
+  <aside>
+    <h1>B // LIVE CHIP DECK</h1>
+    <div class="grp">
+      <label>표시 형태</label>
+      <div class="vstack" id="modes">
+        <button data-m="icon">Mac 도트 칩 아이콘 단독</button>
+        <button data-m="paired" class="on">칩 + 2열 초소형 LED 바</button>
+        <button data-m="compact">칩 + 5종 압박 요약</button>
+      </div>
+    </div>
+    <div class="grp">
+      <label>압박·상태 시뮬레이션</label>
+      <div class="vstack" id="states">
+        <button data-s="calm" class="on">평상시 (정상)</button>
+        <button data-s="agent">에이전트 조회 (코너 점등)</button>
+        <button data-s="mem_warn">메모리 압박 주의 (86%)</button>
+        <button data-s="mem_crit">메모리 압박 심각 (95%)</button>
+        <button data-s="dsk_crit">디스크 4.7G 위험</button>
+        <button data-s="tmp_crit">발열 쓰로틀링</button>
+      </div>
+    </div>
+    <div class="grp">
+      <label>메뉴 막대 테마</label>
+      <div class="vstack" id="themes">
+        <button data-t="dark" class="on">다크 메뉴 막대</button>
+        <button data-t="light">라이트 메뉴 막대</button>
+      </div>
+    </div>
+  </aside>
+
+  <main>
+    <div class="desktop">
+      <div class="macos-bar dark" id="top-bar">
+        <span><b></b> Finder  파일  편집  보기</span>
+        <div class="right-tray">
+          <canvas id="c1"></canvas>
+          <span>오후 11:05</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="split">
+      <section class="panel">
+        <h2>5× 픽셀 확대 (실제 도트 매트릭스)</h2>
+        <div class="magnify"><canvas id="c5"></canvas></div>
+        <p class="desc" id="note"></p>
+      </section>
+      <section class="panel">
+        <h2>실시간 아이콘 해부도</h2>
+        <ul style="margin:0;padding-left:16px;color:var(--mut);font-size:12px;line-height:1.7">
+          <li><b>아이콘 자체가 데이터</b>: 18×14 도트 Mac 섀시 안쪽 4줄 픽셀 미터가 CPU·GPU·MEM·DISK 부하를 직접 표시합니다.</li>
+          <li><b>초소형 2열 LED</b>: 5개 자원(DISK·NET 포함)을 68pt 안에 압축해 노치 맥북을 가리지 않습니다.</li>
+          <li><b>직관적 압박 경보</b>: 주의는 앰버 해저드 도트, 심각은 아이콘 옆에 역상 경보 캡슐(<code>!MEM</code>/<code>!DSK</code>/<code>!TMP</code>)이 즉시 전개됩니다.</li>
+        </ul>
+      </section>
+    </div>
+  </main>
+
+<script>
+const F={
+  '!':['1','1','1','0','1'],'M':['101','111','101','101','101'],'E':['111','100','110','100','111'],
+  'D':['110','101','101','101','110'],'S':['111','100','111','001','111'],'K':['101','110','100','110','101'],
+  'T':['111','010','010','010','010'],'P':['111','101','111','100','100'],'9':['111','101','111','001','111'],
+  '5':['111','100','111','001','111'],'4':['101','101','111','001','001'],'7':['111','001','001','010','010'],
+  'G':['111','100','101','101','111'],'%':['101','001','010','100','101'],'.':['0','0','0','0','1']
+};
+let st={m:'paired',s:'calm',t:'dark'};
+const DATA={
+  calm:{cpu:24,gpu:48,mem:60,dsk:74,net:40,agent:false,alert:null,crit:false,msg:'정상: 18×14 도트 칩 + 2열 수평 LED(CPU/GPU, MEM/DSK, NET) — 총 62pt'},
+  agent:{cpu:44,gpu:62,mem:65,dsk:74,net:70,agent:true,alert:null,crit:false,msg:'에이전트 조회 중: 도트 칩 네 모서리에 시안 타겟 브래킷이 즉시 점등됩니다.'},
+  mem_warn:{cpu:50,gpu:35,mem:86,dsk:74,net:30,agent:false,alert:'!MEM',crit:false,msg:'메모리 압박 주의(86%): MEM 행과 칩 하단이 앰버 도트로 전환됩니다.'},
+  mem_crit:{cpu:82,gpu:55,mem:95,dsk:74,net:60,agent:true,alert:'!MEM95%',crit:true,msg:'메모리 압박 심각: 역상 네온 레드 도트 캡슐(!MEM95%)이 자동 전개됩니다.'},
+  dsk_crit:{cpu:20,gpu:18,mem:58,dsk:98,net:20,agent:false,alert:'!DSK4.7G',crit:true,msg:'디스크 부족(<10 GiB): 역상 도트 경보(!DSK4.7G)로 즉시 용량 위기를 알립니다.'},
+  tmp_crit:{cpu:94,gpu:88,mem:76,dsk:74,net:20,agent:false,alert:'!TMP',crit:true,msg:'발열 제한(serious): 칩 전체 외곽과 역상 배지(!TMP)가 발열 경보를 알립니다.'}
+};
+function p(ctx,x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(x,y,w,h);}
+function txt(ctx,str,x,y,c){
+  let cx=x;
+  for(const ch of str){
+    const g=F[ch]; if(!g){cx+=2;continue;}
+    for(let r=0;r<5;r++) for(let col=0;col<g[r].length;col++) if(g[r][col]==='1') p(ctx,cx+col,y+r,1,1,c);
+    cx+=g[0].length+1;
+  }
+}
+function draw(cv,sc){
+  const d=DATA[st.s];
+  const L=st.t==='light';
+  const ink=L?'#141824':'#E6ECFF';
+  const dim=L?'rgba(20,24,36,.26)':'rgba(230,236,255,.26)';
+  const cyn=L?'#0077B6':'#35F6FF';
+  const amb=L?'#B45309':'#FFB000';
+  const red=L?'#C9184A':'#FF5C7C';
+  const inv=L?'#FFFFFF':'#0B0D18';
+  let w=24;
+  if(st.m==='paired') w+=36;
+  if(st.m==='compact') w+=22;
+  if(d.alert) w+=(d.alert.length*4+8);
+  const H=16;
+  cv.width=w*sc; cv.height=H*sc; cv.style.width=(w*sc)+'px'; cv.style.height=(H*sc)+'px';
+  const ctx=cv.getContext('2d'); ctx.imageSmoothingEnabled=false; ctx.save(); ctx.scale(sc,sc);
+  let x=2;
+  // Live Mac dot chip (18x14)
+  const frameCol = d.crit ? red : (d.alert ? amb : (d.agent ? cyn : ink));
+  p(ctx,x+2,1,14,1,frameCol); p(ctx,x+2,14,14,1,frameCol);
+  p(ctx,x+1,2,1,12,frameCol); p(ctx,x+16,2,1,12,frameCol);
+  if(d.agent){ // corner target ticks
+    p(ctx,x,0,2,1,cyn); p(ctx,x,0,1,2,cyn);
+    p(ctx,x+16,0,2,1,cyn); p(ctx,x+17,0,1,2,cyn);
+    p(ctx,x,15,2,1,cyn); p(ctx,x+16,15,2,1,cyn);
+  }
+  const rows=[
+    {v:d.cpu,y:3,c:ink},
+    {v:d.gpu,y:6,c:ink},
+    {v:d.mem,y:9,c:st.s.startsWith('mem')?(d.crit?red:amb):ink},
+    {v:d.dsk,y:12,c:st.s==='dsk_crit'?red:ink}
+  ];
+  rows.forEach(r=>{
+    const lit=Math.ceil(r.v/10);
+    for(let i=0;i<10;i++) p(ctx,x+4+i,r.y,1,1,i<lit?r.c:dim);
+  });
+  x+=21;
+  if(st.m==='paired'){
+    // 2 columns of horizontal 2px-tall dot bars: [CPU,GPU] and [MEM,DSK] + NET pulse
+    const pairs=[[d.cpu,d.gpu,ink,ink],[d.mem,d.dsk,st.s.startsWith('mem')?(d.crit?red:amb):ink,st.s==='dsk_crit'?red:ink]];
+    pairs.forEach(([a,b,ca,cb])=>{
+      for(let i=0;i<5;i++) p(ctx,x+i*2,3,1,4,i<Math.ceil(a/20)?ca:dim);
+      for(let i=0;i<5;i++) p(ctx,x+i*2,9,1,4,i<Math.ceil(b/20)?cb:dim);
+      x+=13;
+    });
+    // NET twin vertical dots
+    for(let i=0;i<5;i++) p(ctx,x,12-i*2,2,1,i<Math.ceil(d.net/20)?cyn:dim);
+    for(let i=0;i<5;i++) p(ctx,x+3,12-i*2,2,1,i<2?ink:dim);
+    x+=9;
+  } else if(st.m==='compact'){
+    // 5 vertical 1-dot-wide mini bars
+    [d.cpu,d.gpu,d.mem,d.dsk,d.net].forEach((v,idx)=>{
+      const col=(idx===2&&st.s.startsWith('mem'))?(d.crit?red:amb):(idx===3&&st.s==='dsk_crit')?red:ink;
+      for(let i=0;i<6;i++) p(ctx,x+idx*4,12-i*2,2,1,i<Math.ceil(v/17)?col:dim);
+    });
+    x+=22;
+  }
+  if(d.alert){
+    const bw=d.alert.length*4+4;
+    if(d.crit){
+      p(ctx,x,2,bw,11,red);
+      txt(ctx,d.alert,x+2,5,inv);
+    } else {
+      p(ctx,x,2,bw,1,amb); p(ctx,x,12,bw,1,amb); p(ctx,x,2,1,11,amb); p(ctx,x+bw-1,2,1,11,amb);
+      txt(ctx,d.alert,x+2,5,amb);
+    }
+  }
+  ctx.restore();
+}
+function update(){
+  document.getElementById('top-bar').className='macos-bar '+st.t;
+  document.getElementById('note').textContent=DATA[st.s].msg;
+  draw(document.getElementById('c1'),1);
+  draw(document.getElementById('c5'),5);
+}
+document.querySelectorAll('#modes button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#modes button').forEach(x=>x.classList.remove('on'));b.classList.add('on');st.m=b.dataset.m;update();});
+document.querySelectorAll('#states button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#states button').forEach(x=>x.classList.remove('on'));b.classList.add('on');st.s=b.dataset.s;update();});
+document.querySelectorAll('#themes button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#themes button').forEach(x=>x.classList.remove('on'));b.classList.add('on');st.t=b.dataset.t;update();});
+update();
+</script>
+</body>
+</html>

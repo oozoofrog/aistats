@@ -1,7 +1,7 @@
 import CydeckCore
 import Foundation
 
-enum AnatomyMode: String, Equatable, Sendable, CaseIterable {
+enum AnatomyMode: String, Equatable, Sendable, CaseIterable, Codable {
     case `internal`
     case implants
 }

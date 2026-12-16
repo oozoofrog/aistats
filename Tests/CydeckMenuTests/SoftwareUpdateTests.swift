@@ -1,4 +1,5 @@
 import AppKit
+import simd
 import Swiftal
 import Testing
 @testable import CydeckMenu
@@ -69,7 +70,7 @@ struct SoftwareUpdateTests {
                     let scene = engine.buildSceneSync()
                     let action = scene.accessibilityNodes.first { $0.identifier == "update.install" }
                     #expect((action != nil) == (phase.action != nil))
-                    #expect(scene.accessibilityNodes.contains { $0.identifier == "update.dismiss" } == alert)
+                    #expect(scene.accessibilityNodes.contains { $0.identifier == "update.dismiss" } == (alert && phase != .ready))
                     if let box = action?.frame {
                         #expect(box.maxX <= size.width && box.maxY <= size.height)
                         #expect(engine.handleTap(at: Point2D(x: box.x + 8, y: box.y + 10)))
@@ -117,18 +118,26 @@ struct SoftwareUpdateTests {
             let root = SwiftalMainPanelView(state: state, actions: actions, streams: streams)
             let engine = SwiftalEngine(root: root, viewport: size)
             let scene = engine.buildSceneSync()
-            let row = try #require(scene.accessibilityNodes.first { $0.identifier == "update.status" })
-            let button = try #require(scene.accessibilityNodes.first { $0.identifier == "update.install" })
-            let footer = try #require(scene.accessibilityNodes.first { $0.identifier == "panel.status" })
-            #expect(row.frame.maxY < scene.scrollViewport.y && scene.scrollViewport.maxY <= footer.frame.y)
-            let pin = try #require(scene.accessibilityNodes.first { $0.identifier == "panel.pin" })
-            #expect(button.frame.maxX < pin.frame.x && button.frame.maxY <= row.frame.maxY)
-            #expect(engine.handleTap(at: Point2D(x: button.frame.x + 10, y: button.frame.y + 12)))
-            #expect(tapped.value == state.softwareUpdate)
             var ordinary = state
             ordinary.softwareUpdate = nil
             let base = SwiftalMainPanelView(state: ordinary, actions: actions, streams: streams)
-            #expect(SwiftalEngine(root: base, viewport: size).buildSceneSync().scrollViewport == scene.scrollViewport)
+            let baseline = SwiftalEngine(root: base, viewport: size).buildSceneSync()
+            let row = try #require(baseline.accessibilityNodes.first { $0.identifier == "panel.header" })
+            let button = try #require(scene.accessibilityNodes.first { $0.identifier == "update.install" })
+            let footer = try #require(baseline.accessibilityNodes.first { $0.identifier == "panel.status" })
+            #expect(row.frame.maxY < scene.scrollViewport.y && scene.scrollViewport.maxY <= footer.frame.y)
+            let pin = try #require(baseline.accessibilityNodes.first { $0.identifier == "panel.pin" })
+            let core = try #require(baseline.accessibilityNodes.first { $0.identifier == "anatomy.core" })
+            #expect(button.frame.maxX < pin.frame.x && button.frame.y > row.frame.maxY)
+            #expect(abs(button.frame.midX - core.frame.midX) < 1)
+            #expect(button.frame.width >= 30 && button.frame.height >= 30)
+            #expect(scene.accessibilityNodes.compactMap(\.focusID) == ["update.install"])
+            #expect(scene.hitRegions.count == 1)
+            #expect(scene.scrollRegions.allSatisfy { $0.maxOffset == .zero })
+            #expect(button.help?.contains(offer.version) == true)
+            #expect(engine.handleTap(at: Point2D(x: button.frame.x + 10, y: button.frame.y + 12)))
+            #expect(tapped.value == state.softwareUpdate)
+            #expect(baseline.scrollViewport == scene.scrollViewport)
             #expect(scene.primitives.filter(\.isWindowGlass).count == 1)
             if let directory = ProcessInfo.processInfo.environment["CYDECK_UPDATE_SNAPSHOTS"] {
                 let snapshot = try SwiftalSnapshot.render(root: root, viewport: size, scale: 2, clearColor: .clear,
@@ -148,7 +157,7 @@ struct SoftwareUpdateTests {
 
     @MainActor @Test func signalOnlyLightsAfterVerificationAndHonorsReduceMotion() throws {
         var last: Float = 0
-        for phase: UpdatePhase in [.available, .downloading(10), .downloading(88), .verifying, .ready] {
+        for phase: UpdatePhase in [.available, .downloading(10), .downloading(99), .downloading(100), .verifying, .ready] {
             let echo = try #require(UpdateEcho(phase, reduceMotion: false))
             #expect(echo.density > last)
             last = echo.density
@@ -157,9 +166,248 @@ struct SoftwareUpdateTests {
                 let card = UpdateCard(notice: .init(phase: phase, release: offer), width: 320,
                                       install: {}, dismiss: {}, options: .init(reduceMotion: reduce))
                 let scene = SwiftalEngine(root: card, viewport: .init(width: 320, height: UpdateCard.alertHeight)).buildSceneSync()
+                let package = phase == .downloading(100) || phase == .verifying || phase == .ready
+                #expect(scene.spatialLayers.contains { $0.id == "update.cube" } == package)
                 #expect(scene.primitives.contains { $0.motion.isAnimated } == !reduce)
                 #expect(scene.accessibilityNodes.contains { $0.identifier == "update.install" } == (phase == .ready))
+                if phase == .ready {
+                    if reduce { #expect(scene.particleAttraction == nil) }
+                    else { #expect(scene.particleAttraction?.protectedRegion == Rect2D.zero) }
+                }
             }
+        }
+    }
+
+    @MainActor @Test func onlyTheVerifiedCubeCanInstallAndItOwnsItsHitArea() throws {
+        let screen = try PanelFixtures.screen()
+        let streams = SwiftalPanelChartStreams(screen)
+        let taps = Signal<[UpdateNotice]>([])
+        let behind = Signal(0)
+        let actions = SwiftalPanelActions(onSelectMetric: { _ in behind.value += 1 },
+                                          onSelectAnatomyMode: { _ in behind.value += 1 },
+                                          onUpdate: { taps.value.append($0) })
+        for width: Float in [320, 380] {
+            for mode in AnatomyMode.allCases {
+                let size = Size2D(width: width, height: 760)
+                var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: CGFloat(width), height: 760),
+                                              anatomyMode: mode, implantBlend: mode == .implants ? 1 : 0, language: .ko)
+                func panel() -> SwiftalEngine {
+                    let root = SwiftalMainPanelView(state: state, actions: actions, streams: streams)
+                    return SwiftalEngine(root: root, viewport: size)
+                }
+                let baseline = panel().buildSceneSync()
+                let header = try #require(baseline.accessibilityNodes.first { $0.identifier == "panel.header" })
+                func headerText(_ scene: RenderScene) -> [String] {
+                    scene.textRuns.filter { $0.frame.maxY <= header.frame.maxY }.map(\.text)
+                }
+                let ready = UpdateNotice(phase: .ready, release: offer, attemptID: UUID())
+                state.softwareUpdate = ready
+                let engine = panel()
+                let scene = engine.buildSceneSync()
+                let button = try #require(scene.accessibilityNodes.first { $0.identifier == "update.install" })
+                #expect(scene.particleAttraction?.protectedRegion == Rect2D.zero)
+                #expect(headerText(scene) == headerText(baseline))
+                #expect(!scene.accessibilityNodes.contains { $0.identifier == "panel.header" })
+                #expect(button.help?.contains(ready.versionLine) == true)
+                let point = Point2D(x: button.frame.x + button.frame.width / 2, y: button.frame.y + button.frame.height / 2)
+                #expect(button.label == "설치·재실행")
+                #expect(engine.hitRegion(at: point)?.cursor == .pointingHand)
+                taps.value = []
+                for phase: UpdatePhase in [.available, .downloading(63), .downloading(100), .verifying] {
+                    state.softwareUpdate = .init(phase: phase, release: offer)
+                    let preview = panel()
+                    let frame = preview.buildSceneSync()
+                    #expect(!frame.accessibilityNodes.contains { $0.identifier == "update.install" })
+                    #expect(headerText(frame) == headerText(baseline))
+                    if case .downloading = phase {
+                        let accessible = frame.accessibilityNodes.first { $0.identifier == "panel.header" }
+                        #expect(accessible?.label?.contains("%") == true)
+                    }
+                    if phase == .downloading(100) || phase == .verifying { _ = preview.handleTap(at: point) }
+                    #expect(taps.value.isEmpty && behind.value == 0)
+                }
+                #expect(engine.handleTap(at: point))
+                #expect(taps.value == [ready] && behind.value == 0)
+                taps.value = []
+                engine.setFocus(id: "update.install")
+                #expect(engine.activateFocus())
+                #expect(taps.value == [ready] && behind.value == 0)
+            }
+        }
+    }
+
+    @MainActor @Test func signalRemainsCenteredWhenAnatomyIsUnavailable() throws {
+        for width: Float in [320, 380] {
+            for (tab, settings) in [(PanelStratum.processes, false), (.agents, false), (.system, true), (.system, false)] {
+                var screen = try PanelFixtures.screen()
+                screen.overlayOptions = OverlayHUDOptions(isEnabled: true, style: .xray)
+                if tab == .system && !settings { screen.sample = nil }
+                let size = Size2D(width: width, height: 760)
+                let streams = SwiftalPanelChartStreams(screen)
+                var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: CGFloat(width), height: 760),
+                                              stratum: tab, showSettingsSheet: settings, standalone: true, language: .ko)
+                let taps = Signal<[UpdateNotice]>([])
+                let settingsTaps = Signal(0)
+                let actions = SwiftalPanelActions(onUpdate: { taps.value.append($0) }, onClose: {},
+                                                  onToggleSettings: { settingsTaps.value += 1 })
+                func panel() -> SwiftalEngine {
+                    SwiftalEngine(root: SwiftalMainPanelView(state: state, actions: actions, streams: streams), viewport: size)
+                }
+                let baseline = panel().buildSceneSync()
+                let pin = try #require(baseline.accessibilityNodes.first { $0.identifier == "panel.pin" })
+                for phase: UpdatePhase in [.downloading(96), .verifying, .ready] {
+                    let notice = UpdateNotice(phase: phase, release: offer, attemptID: UUID(),
+                                              verifiedAt: phase == .ready ? 255.5 : nil)
+                    state.softwareUpdate = notice
+                    let engine = panel()
+                    let scene = engine.buildSceneSync()
+                    #expect(scene.scrollViewport == baseline.scrollViewport)
+                    let flow = try #require(scene.particleAttraction)
+                    #expect(flow.pulseStart == notice.verifiedAt)
+                    #expect((flow.playback == .orbit(commit: nil, release: nil)) == (phase == .ready))
+                    #expect(flow.protectedRegion == .zero)
+                    #expect((flow.strength == 1) == (phase == .ready))
+                    #expect(abs(flow.center.x - width / 2) < 0.1 && abs(flow.center.y - 380) < 0.1)
+                    #expect(scene.accessibilityNodes.contains { $0.identifier == "panel.pin" } == (phase != .ready))
+                    #expect(scene.spatialLayers.contains { $0.id == "update.cube" } == (phase != .downloading(96)))
+                    let buttons = scene.accessibilityNodes.filter { $0.identifier == "update.install" }
+                    #expect(buttons.count == (phase == .ready ? 1 : 0))
+                    let header = try #require(baseline.accessibilityNodes.first { $0.identifier == "panel.header" })
+                    if phase != .ready {
+                        let current = try #require(scene.accessibilityNodes.first { $0.identifier == "panel.header" })
+                        #expect(current.label?.contains(offer.version) == true)
+                    }
+                    let labels = scene.textRuns.filter { $0.frame.maxY <= header.frame.maxY }.map(\.text)
+                    #expect(!labels.contains("설치 준비 완료") && !labels.contains { $0.contains("96%") })
+                    if let button = buttons.first {
+                        let f = button.frame
+                        #expect(f.width >= 44 && f.height >= 44 && f.maxX < pin.frame.x)
+                        let toggle = try #require(baseline.accessibilityNodes.first { $0.identifier == PanelFocus.menuBarToggle.id })
+                        #expect(!engine.handleTap(at: Point2D(x: toggle.frame.midX, y: toggle.frame.midY)))
+                        #expect(settingsTaps.value == 0 && taps.value.isEmpty)
+                        #expect(abs(f.midX - size.width / 2) < 0.1 && abs(f.midY - size.height / 2) < 0.1)
+                        #expect(engine.handleTap(at: Point2D(x: f.x + 6, y: f.midY)))
+                        #expect(taps.value == [notice])
+                    } else {
+                        _ = engine.handleTap(at: Point2D(x: pin.frame.x - 18, y: pin.frame.midY))
+                        #expect(taps.value.isEmpty)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func handoffKeepsTheCubeAtItsScreenPositionAcrossDisplayOrigins() throws {
+        let source = CGRect(x: -1040, y: 675, width: 380, height: 210)
+        let request = UpdateHandoff(frame: source, focus: Point2D(x: 190, y: 105))
+        let decoded = try #require(UpdateHandoff(arguments: ["CydeckMenu"] + request.arguments))
+        #expect(request == decoded)
+        let bounds = CGRect(x: -1440, y: 0, width: 1440, height: 900)
+        let placement = decoded.placement(size: CGSize(width: 320, height: 760), in: bounds)
+        #expect(bounds.contains(placement.frame))
+        #expect(placement.frame.minX + CGFloat(placement.focus.x) == request.cube.x)
+        #expect(placement.frame.maxY - CGFloat(placement.focus.y) == request.cube.y)
+        #expect(UpdateHandoff(arguments: [UpdateHandoff.flag,"0","nan","0","0"]) == nil)
+        #expect(UpdateHandoff(arguments: [UpdateHandoff.flag,"0"]) == nil)
+    }
+
+    @MainActor @Test func updateHasOneMovingFocusUntilTheNewSceneArrives() throws {
+        let screen = try PanelFixtures.screen()
+        let streams = SwiftalPanelChartStreams(screen)
+        let size = Size2D(width: 380, height: 760)
+        var state = SwiftalPanelState(data: PanelData(screen), size: CGSize(width: 380, height: 760),
+                                      standalone: true, language: .ko)
+        func scene(_ phase: UpdatePhase, _ transit: UpdateTransit? = nil) -> RenderScene {
+            state.softwareUpdate = UpdateNotice(phase: phase, release: offer, verifiedAt: 12, transit: transit)
+            let view = SwiftalMainPanelView(state: state, streams: streams)
+            return SwiftalEngine(root: view, viewport: size).buildSceneSync()
+        }
+        let ready = scene(.ready)
+        let center = try #require(ready.particleAttraction?.center)
+        for phase: UpdatePhase in [.installing, .restarting] {
+            let departing = scene(phase, .departing(commit: 13, release: 16))
+            let flow = try #require(departing.particleAttraction)
+            #expect(flow.playback == .orbit(commit: 13, release: 16))
+            #expect(flow.center == center && flow.pulseStart == 12 && flow.focalDiameter > 0)
+            #expect(departing.spatialLayers.contains { $0.id == "update.cube" })
+            #expect(!departing.accessibilityNodes.contains { $0.identifier == "update.install" })
+            #expect(departing.accessibilityNodes.contains { $0.identifier == "update.status" })
+        }
+        let receiving = scene(.complete, .arriving(origin: center, release: 16))
+        #expect(receiving.particleAttraction?.playback == .burst)
+        #expect(receiving.particleAttraction?.pulseStart == 16 && receiving.particleAttraction?.center == center)
+        #expect(!receiving.spatialLayers.contains { $0.id == "update.cube" })
+        #expect(receiving.hitRegions.isEmpty)
+        for phase: UpdatePhase in [.complete, .failed(.restored)] {
+            let recovered = scene(phase)
+            #expect(recovered.particleAttraction == nil)
+            #expect(recovered.accessibilityNodes.contains { $0.identifier == "panel.header" })
+        }
+    }
+
+    @Test func supportingHandStaysJoinedThroughExpansionAndReversal() {
+        let wrist = UpdateRig.wrist, elbow = UpdateRig.elbow
+        let tip = wrist + UpdateRig.restingHand.act([13.5, -3.4, 0])
+        let panel = UpdatePose(focus: Point2D(x: 190, y: 300), spread: 260, side: 50, turn: -0.19)
+        for xray in [true, false] {
+            let hud = UpdatePose.compact(xray: xray, bounds: Rect2D(width: 292, height: xray ? 88 : 48))
+            var previous = UpdateRig(hud).skin(tip, wristWeight: 1)
+            #expect(previous.x > 0)
+            for step in 0...32 {
+                let t = Float(step) / 32
+                let rig = UpdateRig(hud.toward(panel, at: t))
+                let reverse = UpdateRig(panel.toward(hud, at: 1 - t))
+                let root = rig.skin(wrist, wristWeight: 1)
+                #expect(simd_distance(rig.forearm(wrist), root) < 0.001)
+                #expect(simd_distance(rig.upperArm(elbow), rig.forearm(elbow)) < 0.001)
+                #expect(abs(simd_distance(root, rig.upperArm(elbow)) - simd_distance(wrist, elbow)) < 0.001)
+                let fingertip = rig.skin(tip, wristWeight: 1)
+                #expect(simd_distance(fingertip, reverse.skin(tip, wristWeight: 1)) < 0.001)
+                #expect(simd_distance(fingertip, previous) < 1)
+                previous = fingertip
+            }
+        }
+    }
+
+    @MainActor @Test func cubeTurnsWithoutLayoutAndFreezesUnderReduceMotion() throws {
+        let renderer = try MetalBackgroundRenderer()
+        let size = Size2D(width: 320, height: UpdateCard.alertHeight)
+        for reduce in [false, true] {
+            let card = UpdateCard(notice: .init(phase: .ready, release: offer), width: size.width,
+                                  install: {}, dismiss: {}, options: .init(reduceMotion: reduce))
+            let engine = SwiftalEngine(root: card, consumer: renderer, viewport: size, scale: 2)
+            let scene = engine.buildSceneSync()
+            let button = try #require(scene.accessibilityNodes.first { $0.identifier == "update.install" })
+            let f = button.frame
+            #expect(abs(f.midX - size.width / 2) < 0.1 && abs(f.midY - size.height / 2) < 0.1)
+            let cube = try #require(scene.spatialLayers.first { $0.id == "update.cube" })
+            let dots = scene.primitives.filter { $0.scrollGroup == cube.groupId }
+            #expect(!dots.isEmpty)
+            #expect(dots.allSatisfy { dot in
+                dot.isSpinningPoint && dot.motion.isAnimated == !reduce &&
+                    hypot(dot.param0 - dot.param2, dot.param1 - dot.param3) < 0.1
+            })
+            #expect(Set(dots.map(\.motion.pivot)).count == 1)
+            #expect(Set(dots.map(\.cornerRadius)).count > 4)
+            let left = try #require(dots.map(\.param0).min())
+            let right = try #require(dots.map(\.param0).max())
+            #expect(right - left < f.width / 3)
+            let crop = CGRect(x: CGFloat(f.x * 2), y: CGFloat(f.y * 2),
+                              width: CGFloat(f.width * 2), height: CGFloat(f.height * 2))
+            func box(at time: Double) throws -> Data {
+                let image = try renderer.renderOffscreen(scene: scene, animationClock: time)
+                let pixels = try #require(image.cropping(to: crop)?.dataProvider?.data)
+                return pixels as Data
+            }
+            let start = try box(at: 0)
+            let turned = try box(at: 0.4)
+            #expect((start == turned) == reduce)
+            let wrapped = try box(at: GPUMotionClock.wrapPeriod + 22)
+            let waiting = try box(at: 22)
+            #expect(wrapped == waiting)
+            let spinning = try box(at: 22.45)
+            #expect((waiting == spinning) == reduce)
+            #expect(engine.layoutPassCount == 1)
         }
     }
 
@@ -173,6 +421,16 @@ struct SoftwareUpdateTests {
         let progress = Signal(0)
         try await release.download(to: disk) { if (1..<100).contains($0) { progress.value = $0 } }
         #expect(progress.value > 0)
+        // Simulate a kill after the first third was flushed. GitHub may use either
+        // a partial response or a full response via the signed redirect.
+        let partial = try FileHandle(forWritingTo: disk)
+        try partial.truncate(atOffset: UInt64(release.bytes / 3))
+        try partial.close()
+        let resumed = Signal(-1)
+        try await release.download(to: disk) { value in
+            if resumed.peek() < 0 { resumed.value = value }
+        }
+        #expect(resumed.peek() == 33)
         let app = try UpdateInstaller.stage(release, disk: disk, in: dir)
         #expect(FileManager.default.fileExists(atPath: app.appendingPathComponent("Contents/MacOS/CydeckMenu").path))
         print("Verified release \(release.version), \(release.bytes) bytes with intermediate progress \(progress.value)%")
@@ -191,6 +449,37 @@ struct SoftwareUpdateTests {
         let ready = await probe.launch(app)
         try #require(ready)
         try await probe.finish()
+    }
+
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_UPDATE_HANDOFF_APP"] != nil))
+    func replacementPresentsTheBurstBeforeConfirmingLaunch() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["CYDECK_UPDATE_HANDOFF_APP"])
+        let dir = try sandbox()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = dir.appendingPathComponent("Cydeck.app", isDirectory: true)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: app)
+        let screen = try #require(NSScreen.main?.visibleFrame)
+        let frame = CGRect(x: screen.maxX - 400, y: screen.maxY - 760, width: 380, height: 760)
+        let request = UpdateHandoff(frame: frame, focus: Point2D(x: 190, y: 210))
+        let storage = try #require(UpdateStorage.live(installed: app.resolvingSymlinksInPath()))
+        defer { try? FileManager.default.removeItem(at: storage.root) }
+        let probe = LaunchProbe()
+        var releases: [Double] = []
+        probe.instance = await SoftwareUpdate.launchReplacement(at: app, reopenPanel: true, handoff: request) {
+            releases.append($0)
+        }
+        let confirmed = GPUMotionClock.now()
+        let arrival = storage.load()
+        if probe.instance != nil {
+            try await Task.sleep(for: .seconds(2.8))
+            try await probe.finish()
+        }
+        #expect(probe.instance != nil)
+        #expect(releases.count == 1)
+        let release = try #require(releases.first)
+        #expect(confirmed >= release + 0.65)
+        #expect(arrival?.burstAt != nil && arrival?.geometry == request)
+        #expect(storage.load()?.burstAt == nil && storage.load()?.phase == .complete)
     }
 
     /// Only the startup handshake decides whether to keep the new bundle. Stopping the test
@@ -226,7 +515,12 @@ struct SoftwareUpdateTests {
         let latest = try await UpdateRelease.latest(current: current)
         let release = try #require(latest)
         let probe = LaunchProbe()
-        let prepared = try await UpdateInstaller.prepare(release, installed: installed, report: { _ in })
+        let storage = UpdateStorage(root: dir.appendingPathComponent("continuity"))
+        let first = try await UpdateInstaller.prepare(release, installed: installed, storage: storage, report: { _ in })
+        let prepared = try await UpdateInstaller.prepare(release, installed: installed, storage: storage) {
+            #expect($0 == .verifying)
+        }
+        #expect(first.candidate == prepared.candidate)
         #expect(NSDictionary(contentsOf: info)?["CFBundleShortVersionString"] as? String == current)
         #expect(FileManager.default.fileExists(atPath: prepared.candidate.path))
         try await UpdateInstaller.commit(prepared, installed: installed) {

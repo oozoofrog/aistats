@@ -92,6 +92,10 @@ public struct AgentSessions: Encodable {
                 let omitted = busy?[i].omittedNodes ?? 0
                 busy?[i].chain?.removeLast()
                 busy?[i].omittedNodes = omitted + 1
+            } else if busy?.count == 1, let index = sessions.lastIndex(where: { $0.name != caller }) {
+                // Keep the top process and the calling session together under the wire limit.
+                sessions.remove(at: index)
+                sessionsOmitted = (sessionsOmitted ?? 0) + 1
             } else if busy?.isEmpty == false {
                 if originMode { omittedRows = (omittedRows ?? 0) + 1 }
                 busy?.removeLast()

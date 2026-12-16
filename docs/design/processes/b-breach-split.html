@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>B · 브리치 마스터-디테일</title>
+<style>
+  :root {
+    --ground: #0B0D18; --surface: #12182C; --elev: #1A2340;
+    --cyan: #35F6FF; --blue: #607FFF; --amber: #F59E0B;
+    --danger: #FF5C77; --green: #34D399; --text: #E6ECFF; --muted: #9FB0D6; --border: #2B3559;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 18px; background: #05060D; color: var(--text); font: 11px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .toolbar { display: flex; gap: 8px; }
+  .toolbar button { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; font: 700 11px ui-monospace, monospace; cursor: pointer; }
+  .toolbar button.active { background: var(--cyan); color: var(--ground); border-color: var(--cyan); }
+  .panel { width: 380px; background: var(--ground); border: 1px solid var(--border); border-radius: 8px; padding: 12px; transition: width .15s ease; }
+  .panel.narrow { width: 320px; }
+  .top-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: rgba(255,92,119,.14); border: 1px solid var(--danger); border-radius: 6px; padding: 6px 8px; margin-bottom: 10px; }
+  .top-banner strong { color: var(--danger); font-family: ui-monospace, monospace; }
+  .split { display: grid; grid-template-columns: 158px 1fr; gap: 8px; }
+  .panel.narrow .split { grid-template-columns: 1fr; }
+  .master { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+  .m-head { display: flex; justify-content: space-between; font: 700 10px ui-monospace, monospace; color: var(--muted); padding: 2px 4px 4px; border-bottom: 1px solid var(--border); }
+  .m-item { padding: 6px; border-radius: 5px; background: rgba(11,13,24,.55); border: 1px solid transparent; cursor: pointer; }
+  .m-item.active { background: var(--elev); border-color: var(--cyan); }
+  .m-item.orphan { border-left: 3px solid var(--danger); }
+  .m-row1 { display: flex; justify-content: space-between; gap: 4px; font-weight: 600; }
+  .m-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m-val { font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--cyan); }
+  .m-item.orphan .m-val { color: var(--danger); }
+  .m-sub { font: 10px ui-monospace, monospace; color: var(--muted); margin-top: 2px; }
+  .detail { background: var(--elev); border: 1px solid var(--border); border-radius: 6px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .d-title { font-size: 13px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+  .pill { font: 700 9px ui-monospace, monospace; padding: 2px 6px; border-radius: 4px; background: rgba(53,246,255,.18); color: var(--cyan); }
+  .pill.crit { background: var(--danger); color: #fff; }
+  .lineage { background: var(--ground); border: 1px solid var(--border); border-radius: 5px; padding: 6px 8px; font: 10px ui-monospace, monospace; color: var(--green); }
+  .kv { display: grid; grid-template-columns: 44px 1fr; gap: 4px 6px; font: 10.5px ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  .kv span:nth-child(odd) { color: var(--muted); }
+  .meter { height: 6px; background: var(--ground); border-radius: 3px; overflow: hidden; margin-top: 2px; }
+  .meter b { display: block; height: 100%; background: linear-gradient(90deg, var(--cyan), var(--blue)); }
+  .meter.crit b { background: var(--danger); }
+  .d-actions { display: flex; gap: 6px; margin-top: auto; }
+  .btn { flex: 1; padding: 6px; border-radius: 5px; font: 700 11px -apple-system, sans-serif; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
+  .btn.kill { border-color: var(--danger); color: var(--danger); background: rgba(255,92,119,.1); }
+  .foot-bar { margin-top: 8px; display: flex; align-items: center; justify-content: space-between; font: 10px ui-monospace, monospace; color: var(--muted); padding: 6px 8px; background: var(--surface); border-radius: 6px; border: 1px solid var(--border); }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <button id="b380" class="active" onclick="setW(false)">380pt 2분할</button>
+    <button id="b320" onclick="setW(true)">320pt 스택 폴백</button>
+  </div>
+  <section class="panel" id="panel">
+    <div class="top-banner">
+      <div><strong>▲ ORPHANS 2</strong> · 종료 세션 잔여 532 MB</div>
+      <button class="btn kill" style="flex:0;padding:3px 8px" onclick="sel(1)">보기</button>
+    </div>
+    <div class="split">
+      <div class="master">
+        <div class="m-head"><span>TARGET INDEX</span><span>CPU</span></div>
+        <div class="m-item active" onclick="sel(0)">
+          <div class="m-row1"><span class="m-name">⚡ Fixture</span><span class="m-val" style="color:var(--danger)">132%</span></div>
+          <div class="m-sub">PID 1 · Claude</div>
+        </div>
+        <div class="m-item orphan" onclick="sel(1)">
+          <div class="m-row1"><span class="m-name">▲ node-server</span><span class="m-val">412M</span></div>
+          <div class="m-sub">PID 4821 · 고아</div>
+        </div>
+        <div class="m-item" onclick="sel(2)">
+          <div class="m-row1"><span class="m-name">swift-frontend</span><span class="m-val" style="color:var(--amber)">88%</span></div>
+          <div class="m-sub">PID 9104 · Codex</div>
+        </div>
+        <div class="m-item" onclick="sel(3)">
+          <div class="m-row1"><span class="m-name">WindowServer</span><span class="m-val">12%</span></div>
+          <div class="m-sub">PID 2 · launchd</div>
+        </div>
+      </div>
+      <div class="detail" id="detail"></div>
+    </div>
+    <div class="foot-bar">
+      <span>ALERT ≥ 85% CPU</span>
+      <span>[ ◂ ] 85% [ ▸ ] · ON</span>
+    </div>
+  </section>
+<script>
+const ITEMS = [
+  { name: '프로세스 이름이 긴 Fixture', tag: '⚡원인', crit: true, route: 'Claude Code ▸ zsh ▸ Fixture', pid: '1', up: '3분 12초', cpu: '132.5% / 12C', cpuW: 78, mem: '931 MB', memW: 28, orphan: false },
+  { name: 'node-server', tag: '고아 · 4분 전 종료', crit: true, route: 'claude-7f3a (종료됨) ▸ node-server', pid: '4821', up: '14분 02초', cpu: 'CPU 누적 12초', cpuW: 18, mem: '412 MB', memW: 16, orphan: true },
+  { name: 'swift-frontend', tag: '주의', crit: false, route: 'Codex ▸ eyebuild ▸ swift-frontend', pid: '9104', up: '42초', cpu: '88.4% / 12C', cpuW: 52, mem: '1.2 GB', memW: 36, orphan: false },
+  { name: 'WindowServer', tag: '시스템', crit: false, route: 'launchd ▸ WindowServer', pid: '2', up: '4일 3시간', cpu: '12.3% / 12C', cpuW: 10, mem: '535 MB', memW: 18, orphan: false },
+];
+function sel(idx) {
+  document.querySelectorAll('.m-item').forEach((el,i) => el.classList.toggle('active', i === idx));
+  const d = ITEMS[idx];
+  document.getElementById('detail').innerHTML = `
+    <div class="d-title"><span>${d.name}</span><span class="pill ${d.crit?'crit':''}">${d.tag}</span></div>
+    <div class="lineage">◆ ${d.route}</div>
+    <div class="kv">
+      <span>PID</span><span>${d.pid} · 경과 ${d.up}</span>
+      <span>CPU</span><div>${d.cpu}<div class="meter ${d.crit?'crit':''}"><b style="width:${d.cpuW}%"></b></div></div>
+      <span>MEM</span><div>${d.mem}<div class="meter"><b style="width:${d.memW}%"></b></div></div>
+    </div>
+    <div class="d-actions">
+      ${d.orphan ? '<button class="btn kill">⊗ SIGTERM 종료…</button>' : '<button class="btn">트리에서 펼치기</button>'}
+    </div>`;
+}
+function setW(n) {
+  document.getElementById('panel').classList.toggle('narrow', n);
+  document.getElementById('b380').classList.toggle('active', !n);
+  document.getElementById('b320').classList.toggle('active', n);
+}
+sel(0);
+</script>
+</body>
+</html>

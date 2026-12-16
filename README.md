@@ -23,7 +23,7 @@ brew install --cask oozoofrog/tap/cydeck && open -a Cydeck
 
 | Get it | Link |
 |---|---|
-| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.9.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.9.0/Cydeck-1.9.0-universal.dmg) |
+| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.10.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.10.0/Cydeck-1.10.0-universal.dmg) |
 | Landing page | [oozoofrog.dev/cydeck](https://oozoofrog.dev/cydeck/) |
 | Swiftal, the open-source background-layout Metal UI DSL that draws the HUD and charts | [github.com/oozoofrog/Swiftal](https://github.com/oozoofrog/Swiftal) |
 
@@ -35,7 +35,25 @@ To connect a coding agent, press **Connect** (**연결**) next to the agent in t
 
 ### Updating Cydeck
 
-Cydeck downloads new releases in the background and checks the SHA-256 digest, Developer ID signatures and macOS assessment. Follow progress in the menu bar alert or the panel header. Closing the alert leaves the download running. When verification finishes, select **Install & Relaunch** in either place to replace the app and its bundled CLI. On v1.8.0, select **Update** to start the download and installation.
+Cydeck downloads new releases in the background and checks the SHA-256 digest, Developer ID signatures and macOS assessment. Closing the menu bar alert leaves the download running.
+
+Starting with v1.10.0, a particle silhouette takes shape over the device as the download progresses. It appears in the center of the alert, Processes, Agents and Settings. When the download finishes, a small blue cube spins above the open palms. Its dotted edges rotate about a tilted axis while the click target stays still.
+
+Once verification succeeds, four yellow dots light up around the cube. The text, charts and cards closest to the figure break into fragments first. More distant fragments follow a tilted spiral. They sweep across the foreground and shrink as they pass behind the cube. Even the bezel and background dissolve, revealing the desktop.
+
+The screen dissolves once. The figure grows, and the cube grows faster and glows brighter. The fragments orbit the cube until you select it in the panel or alert. Hidden controls stop responding. You can still use the menu bar.
+
+Selecting the cube installs the update and relaunches Cydeck. When both versions support this transition, the old copy stays on screen until the new copy can draw. The figure dissolves and particles burst from the cube to form the new panel. Reduce Motion keeps the image still. Reduce Transparency and Increase Contrast keep the panel intact.
+
+With sound effects on, a low rushing sound narrows toward the center as the screen dissolves. The orbit is silent. The new app plays a short stereo burst as the panel reappears.
+
+If you quit, force quit or restart your Mac, Cydeck restores the panel or HUD and counts the time away. A finished dissolve stays in orbit around the cube. A finished burst opens directly on the updated app. Closing the panel and opening it again yourself starts a new transition.
+
+Cydeck keeps partial downloads and verified updates in your Application Support folder. Downloads resume from the bytes on disk when the server supports range requests. An interrupted installation can continue only after you selected the cube for that staged release. Cydeck verifies the app again before replacing it. If the staged copy is missing, Cydeck prepares a fresh copy and waits for another click.
+
+In both compact HUD styles, one hand extends from the left under the cube. The HUD dissolves toward the cube while the hand stays visible. Clicking the HUD opens the panel. The same hand carries the cube into the full figure as the panel expands.
+
+On v1.9.0, select **Install & Relaunch** in the alert or panel header. On v1.8.0, select **Update** to start the download and installation.
 
 Cydeck rechecks the signed app and the installed version before replacing any files. The running copy stays alive until the new app confirms startup. If startup fails, Cydeck attempts to restore the previous bundle.
 
@@ -76,7 +94,7 @@ Cydeck checks GitHub Releases after launch and every six hours. Hardware reading
   <sub>Overlay HUD states: X-Ray Card variants, Overdrive, Move Mode, High Contrast, Minimal Strip.</sub>
 </p>
 
-- The Minimal HUD, the Liquid Glass X-Ray Overlay HUD, and the Bezelless Main Panel share one [Swiftal](https://github.com/oozoofrog/Swiftal) 0.12.0 pure-Metal component tree (`SwiftalMetalContext.shared()`).
+- The Minimal HUD, the Liquid Glass X-Ray Overlay HUD, and the Bezelless Main Panel share one [Swiftal](https://github.com/oozoofrog/Swiftal) 0.13.1 pure-Metal component tree (`SwiftalMetalContext.shared()`).
 - One transparent Swiftal `WindowGlass(.clear)` lens follows the bezel through CRT and HUD transitions. The desktop shows through the tint. Refraction samples only Cydeck’s own scene, without screen capture. Reduce Transparency and Increase Contrast restore an opaque background.
 - On hover, the Mac schematic, spinning GPU fan, strain gauge, and metric cells move directly into their Main Panel slots with zero double-draw.
 
@@ -197,11 +215,14 @@ cydeck --help
 
 ```sh
 swift build -c release            # builds `cydeck` and `CydeckMenu`
-swift test                        # unit & integration tests
+swift test --no-parallel          # unit tests and subprocess integration tests
 scripts/bundle.sh                 # builds and installs /Applications/Cydeck.app
+scripts/bundle.sh /tmp            # stages an independent /tmp/Cydeck.app
 CYDECK_SIGN_IDENTITY=<SHA-1> scripts/bundle.sh
 scripts/smoke-mcp.sh /Applications/Cydeck.app/Contents/MacOS/cydeck
 ```
+
+Open `Package.swift` in Xcode to work with the macOS targets. The Swift smoke driver uses a private temporary directory to exercise the CLI and MCP server. With Accessibility access and a running app, `scripts/check-popover.swift com.oozoofrog.cydeck` checks the menu bar button and panel transition.
 
 ## License
 

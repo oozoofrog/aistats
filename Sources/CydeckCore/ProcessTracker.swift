@@ -675,6 +675,13 @@ final class ProcessTrack {
 
     func finish(state newState: String, reason: String) {
         guard isRunning else { return }
+        // A manual stop can reach the queue before the target's pending exit event.
+        // Account for a departed root before stopping the watcher and saving the report.
+        if newState == "stopped" {
+            for member in members.values where member.isRoot && member.exitedAt == nil && !Proc.isAlive(member.key) {
+                memberExited(member, at: Date())
+            }
+        }
         state = newState
         endReason = reason
         endedAt = Date()

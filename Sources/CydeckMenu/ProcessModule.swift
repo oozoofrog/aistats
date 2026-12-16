@@ -28,7 +28,7 @@ struct TraceRequest: Equatable {
     let startToken: String?
 }
 
-enum ProcessTab: String, CaseIterable {
+enum ProcessTab: String, CaseIterable, Codable {
     case scan, trace, orphan
 
     var title: String {

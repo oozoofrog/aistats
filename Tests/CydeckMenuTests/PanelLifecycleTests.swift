@@ -290,6 +290,7 @@ private func waitUntil(seconds: Double = 3, sourceLocation: SourceLocation = #_s
     panel.attachExposedContent()
     defer { panel.close() }
     let host = try #require(panel.swiftalHostView)
+    panel.selectStratum(.agents, animated: false)
     await host.engine.waitUntilIdle()
     panel.restoreFocus(.agent(.codex), presentation: original)
     #expect(panel.appliedFocusRequest == nil)
@@ -343,6 +344,8 @@ private func waitUntil(seconds: Double = 3, sourceLocation: SourceLocation = #_s
     #expect(host.engine.latestScene?.primitives.first { $0.kind == .sparklineSlot }?.streamID == slot.streamID)
     #expect(try pixels() != original)
 
+    panel.selectStratum(.agents, animated: false)
+    await host.engine.waitUntilIdle()
     let replace = PanelFocus.action(.claudeDesktop, L10n.text("agent.replace")).id
     host.setFocus(id: replace)
     #expect(host.engine.activateFocus())
@@ -352,7 +355,15 @@ private func waitUntil(seconds: Double = 3, sourceLocation: SourceLocation = #_s
     source.send(screen)
     panel.restoreFocus(.agent(.claudeDesktop), presentation: panel.presentation)
     try await waitUntil { host.focusedID == PanelFocus.row(.claudeDesktop).id }
+    panel.selectStratum(.processes, animated: false)
+    await host.engine.waitUntilIdle()
+    host.setFocus(id: "process.tab.orphan")
+    try #require(host.engine.activateFocus())
+    // The tab action restores its focus asynchronously after layout.
+    host.setFocus(id: nil)
+    try await waitUntil { host.focusedID == "process.tab.orphan" }
     let orphan = try #require(screen.orphans?.processes.last)
+    try await waitUntil { host.engine.latestScene?.accessibilityNodes.contains { $0.focusID == orphan.terminationFocusID } == true }
     panel.restoreFocus(.orphan(orphan.pid, orphan.startToken), presentation: panel.presentation)
     try await waitUntil { host.focusedID == orphan.terminationFocusID }
 }

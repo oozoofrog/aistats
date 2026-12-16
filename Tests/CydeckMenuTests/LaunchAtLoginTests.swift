@@ -30,7 +30,7 @@ private func waitUntil(_ condition: () -> Bool) async throws {
 
     let approval = LaunchAtLoginState.refreshed(from: .requiresApproval)
     #expect(!approval.isEnabled)
-    #expect(approval.message == "시스템 설정 › 로그인 항목에서 Cydeck를 허용하세요.")
+    #expect(approval.message == "시스템 설정 › 로그인 항목에서 Cydeck을 허용하세요.")
     #expect(!approval.messageIsError && approval.offerSettings)
 
     let notFound = LaunchAtLoginState.refreshed(from: .notFound)
@@ -113,7 +113,7 @@ private func waitUntil(_ condition: () -> Bool) async throws {
         #expect(view.engine.activateFocus())
         await Task.yield()
     }
-    await activate("cydeck.menuBarToggle")
+    host.toggleSettings()
     try await waitUntil { view.engine.latestScene?.accessibilityNodes.contains { $0.identifier == "cydeck.launchAtLogin" } == true }
     await activate("cydeck.launchAtLogin")
     try await waitUntil { host.appliedData?.screen.launchAtLogin.status == .enabled && host.appliedData?.screen.launchAtLogin.busy == false }

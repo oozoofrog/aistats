@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C · 전술 픽셀 티커</title>
+<style>
+  :root { --bg:#0E1019; --surf:#161B2E; --elev:#1F2640; --line:#3A4266; --txt:#EEF1FF; --mut:#AEB8D8; --mag:#FF63BF; --yel:#FCEE09; --cyn:#35F6FF; --red:#FF4D6D; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.55 "SF Mono","Apple SD Gothic Neo",sans-serif; padding:20px; max-width:920px; margin-inline:auto; }
+  .pillbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; background:var(--surf); border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin-bottom:16px; }
+  .pillbar strong { color:var(--mag); letter-spacing:.05em; }
+  .pills { display:flex; gap:6px; flex-wrap:wrap; }
+  .pills button { border:1px solid var(--line); background:var(--elev); color:var(--txt); padding:5px 12px; border-radius:999px; cursor:pointer; font:12px inherit; }
+  .pills button.on { background:var(--mag); color:var(--bg); border-color:var(--mag); font-weight:700; }
+  table { width:100%; border-collapse:collapse; background:var(--surf); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  th, td { padding:10px 12px; border-bottom:1px solid var(--line); text-align:left; vertical-align:middle; }
+  th { font-size:11px; color:var(--mut); text-transform:uppercase; letter-spacing:.08em; background:var(--elev); }
+  .strip { display:inline-flex; align-items:center; padding:5px 10px; border-radius:4px; }
+  .strip.dark { background:#181B26; }
+  .strip.light { background:#ECEFF3; }
+  canvas { image-rendering:pixelated; display:block; }
+  .legend { margin-top:14px; background:var(--surf); border:1px solid var(--line); border-radius:8px; padding:12px 14px; font-size:12px; color:var(--mut); }
+</style>
+</head>
+<body>
+  <div class="pillbar">
+    <strong>C // TACTICAL PIXEL TICKER (7×7 하드웨어 픽토그램 + 우측 경보 셀)</strong>
+    <div class="pills" id="theme-pills">
+      <button data-t="dark" class="on">다크 메뉴 막대</button>
+      <button data-t="light">라이트 메뉴 막대</button>
+      <button data-z="1" class="zbtn">1× 실사이즈</button>
+      <button data-z="2" class="zbtn on">2× 확대 비교</button>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr><th style="width:170px">시나리오</th><th>메뉴 막대 실물 표현 (전부 비트맵 도트)</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <div class="legend">
+    <b>핵심 차이점</b>: 영문 3글자 약어 대신 <b>7×7 도트 픽토그램</b>(CPU 칩 · GPU 팬 · RAM 모듈 · SSD 드라이브 · NET 화살표)으로 각 부위를 구분하고, 우측 끝에 <b>전용 압박 경보 셀</b>(주의 <code>[▲MEM]</code> / 심각 역상 <code>[■CRIT:MEM]</code>)을 분리 배치합니다.
+  </div>
+
+<script>
+const PICT={
+  cpu:['0101010','1111111','0100010','1101011','0100010','1111111','0101010'],
+  gpu:['0111110','1001001','1011101','1110111','1011101','1001001','0111110'],
+  mem:['1111111','1010101','1111111','1010101','1111111','0101010','0101010'],
+  dsk:['1111110','1000011','1011001','1000001','1111111','1010101','1111111'],
+  net:['0010000','0111000','0010010','0010010','0000111','0000010','0000000']
+};
+const NUM={
+  '0':['111','101','101','101','111'],'1':['010','110','010','010','111'],'2':['111','001','111','100','111'],
+  '3':['111','001','111','001','111'],'4':['101','101','111','001','001'],'5':['111','100','111','001','111'],
+  '6':['111','100','111','101','111'],'7':['111','001','001','010','010'],'8':['111','101','111','101','111'],
+  '9':['111','101','111','001','111'],'%':['101','001','010','100','101'],'G':['111','100','101','101','111'],
+  'M':['101','111','101','101','101'],'E':['111','100','110','100','111'],'D':['110','101','101','101','110'],
+  'S':['111','100','111','001','111'],'K':['101','110','100','110','101'],'T':['111','010','010','010','010'],
+  'P':['111','101','111','100','100'],'C':['111','100','100','100','111'],'R':['110','101','110','101','101'],
+  'I':['111','010','010','010','111'],'.':['000','000','000','000','010'],'-':['000','000','111','000','000'],
+  '!':['010','010','010','000','010'],':':['000','010','000','010','000']
+};
+const CASES=[
+  {label:'정상 (5종 풀 티커)', items:[['cpu','23%'],['gpu','46%'],['mem','61%'],['dsk','104G'],['net','1.2M']], agent:false, alarm:null},
+  {label:'아이콘 단독 (압박 레이더)', radar:2, agent:true, alarm:null},
+  {label:'에이전트 조회 중', items:[['cpu','38%'],['gpu','52%'],['mem','64%'],['dsk','104G']], agent:true, alarm:null},
+  {label:'메모리 압박 주의', items:[['cpu','44%'],['gpu','31%'],['mem','86%'],['dsk','104G']], agent:false, alarm:{lvl:'warn',txt:'MEM'}},
+  {label:'메모리 압박 심각', items:[['cpu','79%'],['gpu','55%'],['mem','95%'],['dsk','104G']], agent:true, alarm:{lvl:'crit',txt:'MEM'}},
+  {label:'디스크 <10G + 발열', items:[['cpu','91%'],['gpu','--'],['mem','72%'],['dsk','4.7G']], agent:false, alarm:{lvl:'crit',txt:'DSK'}}
+];
+let theme='dark', zoom=2;
+function px(ctx,x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(x,y,w,h);}
+function drawGlyph(ctx,map,x,y,c){ for(let r=0;r<map.length;r++) for(let k=0;k<map[r].length;k++) if(map[r][k]==='1') px(ctx,x+k,y+r,1,1,c); }
+function drawStr(ctx,s,x,y,c){ let cx=x; for(const ch of s){ const g=NUM[ch]||NUM['-']; drawGlyph(ctx,g,cx,y,c); cx+=4; } return cx-x; }
+function drawRow(cv, row){
+  const L=theme==='light';
+  const ink=L?'#141820':'#EEF1FF';
+  const dim=L?'rgba(20,24,32,.32)':'rgba(238,241,255,.32)';
+  const cyn=L?'#0077B6':'#35F6FF';
+  const amb=L?'#B45309':'#FFB000';
+  const red=L?'#C9184A':'#FF4D6D';
+  const inv=L?'#FFFFFF':'#0E1019';
+  let w=8;
+  if(row.radar!==undefined) w+=28;
+  else {
+    if(row.agent) w+=8;
+    w+=row.items.reduce((a,[,v])=>a+10+v.length*4+4,0);
+    if(row.alarm) w+=(row.alarm.lvl==='crit'?32:22);
+  }
+  const H=16;
+  cv.width=w*zoom; cv.height=H*zoom; cv.style.width=(w*zoom)+'px'; cv.style.height=(H*zoom)+'px';
+  const ctx=cv.getContext('2d'); ctx.imageSmoothingEnabled=false; ctx.save(); ctx.scale(zoom,zoom);
+  // outer pixel bracket [ ... ]
+  px(ctx,1,2,3,1,dim); px(ctx,1,2,1,12,dim); px(ctx,1,13,3,1,dim);
+  px(ctx,w-4,2,3,1,dim); px(ctx,w-2,2,1,12,dim); px(ctx,w-4,13,3,1,dim);
+  let x=5;
+  if(row.radar!==undefined){
+    // Concentric pixel pressure radar (14x14)
+    for(let i=0;i<14;i++){ px(ctx,x+i,1,1,1,dim); px(ctx,x+i,14,1,1,dim); px(ctx,x,1+i,1,1,dim); px(ctx,x+13,1+i,1,1,dim); }
+    for(let i=2;i<12;i++){ px(ctx,x+i,3,1,1,ink); px(ctx,x+i,12,1,1,ink); px(ctx,x+2,1+i,1,1,ink); px(ctx,x+11,1+i,1,1,ink); }
+    px(ctx,x+5,6,4,4,cyn);
+    if(row.agent) px(ctx,x+16,6,3,3,cyn);
+  } else {
+    if(row.agent){ px(ctx,x+1,6,2,2,cyn); px(ctx,x,7,4,1,cyn); x+=7; }
+    row.items.forEach(([k,v])=>{
+      const warnHit = row.alarm && ((row.alarm.txt==='MEM'&&k==='mem')||(row.alarm.txt==='DSK'&&k==='dsk'));
+      const col = warnHit ? (row.alarm.lvl==='crit'?red:amb) : (v==='--'?dim:ink);
+      drawGlyph(ctx,PICT[k],x,4,col);
+      drawStr(ctx,v,x+9,5,col);
+      x+=10+v.length*4+4;
+    });
+    if(row.alarm){
+      const isCrit=row.alarm.lvl==='crit';
+      const bw=isCrit?28:18;
+      if(isCrit){
+        px(ctx,x,2,bw,12,red);
+        drawStr(ctx,'!'+row.alarm.txt,x+4,5,inv);
+      } else {
+        px(ctx,x,2,bw,1,amb); px(ctx,x,13,bw,1,amb); px(ctx,x,2,1,12,amb); px(ctx,x+bw-1,2,1,12,amb);
+        drawStr(ctx,row.alarm.txt,x+3,5,amb);
+      }
+    }
+  }
+  ctx.restore();
+}
+function render(){
+  const tbody=document.getElementById('rows');
+  tbody.innerHTML='';
+  CASES.forEach(row=>{
+    const tr=document.createElement('tr');
+    const td1=document.createElement('td'); td1.textContent=row.label;
+    const td2=document.createElement('td');
+    const box=document.createElement('div'); box.className='strip '+theme;
+    const cv=document.createElement('canvas');
+    box.appendChild(cv); td2.appendChild(box);
+    tr.appendChild(td1); tr.appendChild(td2); tbody.appendChild(tr);
+    drawRow(cv,row);
+  });
+}
+document.querySelectorAll('#theme-pills button[data-t]').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#theme-pills button[data-t]').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on'); theme=b.dataset.t; render();
+});
+document.querySelectorAll('.zbtn').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.zbtn').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on'); zoom=Number(b.dataset.z); render();
+});
+render();
+</script>
+</body>
+</html>
