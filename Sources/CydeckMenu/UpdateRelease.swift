@@ -15,7 +15,7 @@ struct UpdateRelease: Equatable, Sendable, Codable {
 
     var fileName: String { "Cydeck-\(version)-universal.dmg" }
     var url: URL { URL(string: "https://github.com/oozoofrog/cydeck/releases/download/v\(version)/\(fileName)")! }
-    static let feed = URL(string: "https://api.github.com/repos/oozoofrog/cydeck/releases/latest")!
+    static let feed = URL(string: "https://github.com/oozoofrog/cydeck/releases/latest/download/cydeck-update.json")!
 
     private struct Release: Decodable {
         let tag_name: String
@@ -51,13 +51,63 @@ struct UpdateRelease: Equatable, Sendable, Codable {
         return release
     }
 
+    struct LookupFailure: Error, Sendable {
+        let detail: String
+        static func reason(_ error: Error) -> String {
+            if let failure = error as? Self { return failure.detail }
+            guard let url = error as? URLError else { return "JSON" }
+            switch url.code {
+            case .cannotFindHost, .dnsLookupFailed: return "DNS"
+            case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+                 .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot: return "TLS"
+            case .timedOut: return "Timeout"
+            case .notConnectedToInternet: return "Offline"
+            default: return "URL \(url.errorCode)"
+            }
+        }
+    }
+
     static func latest(current: String) async throws -> Self? {
-        var request = URLRequest(url: feed, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        try await lookup(current: current) { try await metadata(at: $0, current: current) }
+    }
+
+    static func lookup(current: String, read: (URL) async throws -> Data) async throws -> Self? {
+        do {
+            return try decode(try await read(feed), current: current)
+        } catch let failure as UpdateFailure {
+            throw failure
+        } catch {
+            try Task.checkCancellation()
+            let primary = LookupFailure.reason(error)
+            do {
+                return try decode(try await read(UpdateStream.endpoint), current: current)
+            } catch let failure as UpdateFailure {
+                throw failure
+            } catch {
+                try Task.checkCancellation()
+                throw LookupFailure(detail: "GitHub · \(primary) / Cydeck · \(LookupFailure.reason(error))")
+            }
+        }
+    }
+
+    static func metadata(at source: URL, current: String) async throws -> Data {
+        var request = URLRequest(url: source, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("Cydeck/\(current)", forHTTPHeaderField: "User-Agent")
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return try decode(data, current: current)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (stream, response) = try await URLSession.shared.bytes(for: request)
+        defer { stream.task.cancel() }
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard http.statusCode == 200 else { throw LookupFailure(detail: "HTTP \(http.statusCode)") }
+        guard response.url?.scheme == "https", let host = response.url?.host,
+              source == feed ? (host == "github.com" || host == "release-assets.githubusercontent.com")
+                             : response.url == UpdateStream.endpoint && response.mimeType == "application/json"
+        else { throw URLError(.badServerResponse) }
+        var data = Data()
+        for try await byte in stream {
+            guard data.count < 4096 else { throw UpdateFailure.invalid }
+            data.append(byte)
+        }
+        return data
     }
 
     func download(to destination: URL, progress: @Sendable (Int) async -> Void) async throws {

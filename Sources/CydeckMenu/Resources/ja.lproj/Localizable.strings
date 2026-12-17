@@ -361,7 +361,8 @@
 "update.location" = "保存場所と書き込み権限を確認してください。";
 "update.kept" = "現在のアプリを引き続き使用します。";
 "update.preserved" = "設定とHUDの位置を維持しました。";
-"update.autoCheck" = "更新を自動確認してダウンロード";
+"update.autoCheck" = "アップデートを自動インストール";
+"update.installSoon" = "まもなくインストールして再起動します。";
 "stratum.history" = "履歴";
 "settings.panelTheme" = "テーマ";
 "history.scans" = "観測 %@回";

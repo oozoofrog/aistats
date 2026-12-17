@@ -513,6 +513,43 @@ struct SoftwareUpdateTests {
         }
     }
 
+    /// Install in a disposable copy without any synthetic UI action or shortened grace period.
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_UPDATE_PRIOR"] != nil))
+    func automaticInstallOfSignedRelease() async throws {
+        let prior = try #require(ProcessInfo.processInfo.environment["CYDECK_UPDATE_PRIOR"])
+        let dir = try sandbox()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let installed = dir.appendingPathComponent("Cydeck.app")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: prior), to: installed)
+        let info = installed.appendingPathComponent("Contents/Info.plist")
+        let current = try #require(NSDictionary(contentsOf: info)?["CFBundleShortVersionString"] as? String)
+        let probe = LaunchProbe()
+        let storage = UpdateStorage(root: dir.appendingPathComponent("continuity"))
+        var operations = SoftwareUpdate.Operations()
+        operations.latest = { try await UpdateRelease.latest(current: current) }
+        operations.prepare = { release, report in
+            try await UpdateInstaller.prepare(release, installed: installed, storage: storage, report: report)
+        }
+        operations.commit = { prepared, _ in
+            try await UpdateInstaller.commit(prepared, installed: installed) { await probe.launch(installed) }
+        }
+        var finished = false
+        operations.terminate = { finished = true }
+        let suite = "cydeck-update-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let subject = SoftwareUpdate(operations: operations, defaults: defaults, storage: storage)
+        await subject.check()
+        let target = try #require(subject.notice?.release?.version)
+        let install = try #require(subject.scheduledInstall)
+        await install.value
+        #expect(finished)
+        try await probe.finish()
+        #expect(NSDictionary(contentsOf: info)?["CFBundleShortVersionString"] as? String == target)
+        try UpdateInstaller.verifySignature(installed, identifier: UpdateInstaller.bundleID)
+        print("Automatic installation from \(current) to \(target) verified")
+    }
+
     /// Exercise the complete public download → atomic replacement → relaunch pipeline against a
     /// disposable copy of a previous signed release. Never target the source or the installed app.
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_UPDATE_PRIOR"] != nil))

@@ -361,7 +361,8 @@
 "update.location" = "請檢查程式位置與寫入權限。";
 "update.kept" = "繼續使用目前版本。";
 "update.preserved" = "已保留設定與 HUD 位置。";
-"update.autoCheck" = "自動檢查並下載更新";
+"update.autoCheck" = "自動安裝更新";
+"update.installSoon" = "即將安裝並重新啟動應用程式。";
 "stratum.history" = "歷史記錄";
 "settings.panelTheme" = "主題";
 "history.scans" = "取樣 %@ 次";

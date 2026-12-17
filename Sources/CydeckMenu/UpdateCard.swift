@@ -65,7 +65,7 @@ struct UpdateCard: SwiftalView {
                                       side: signalWidth * UpdateEcho.package.width / 150)
                 UpdateSignal(echo: echo, pose: pose, size: Size2D(width: width, height: height), options: options,
                              animated: !options.reduceMotion, install: install, language: language, pulse: notice.verifiedAt,
-                             versionLine: notice.versionLine)
+                             versionLine: notice.versionLine, automaticInstall: notice.automaticInstall)
             }
             if !(alert && notice.phase == .ready), let action = notice.phase.action {
                 Canvas { frame, out in

@@ -361,7 +361,8 @@
 "update.location" = "Vérifier le dossier et les droits.";
 "update.kept" = "Version actuelle conservée.";
 "update.preserved" = "Réglages et position du HUD conservés.";
-"update.autoCheck" = "Rechercher et télécharger les mises à jour automatiquement";
+"update.autoCheck" = "Installer les mises à jour automatiquement";
+"update.installSoon" = "Installation et redémarrage imminents.";
 "stratum.history" = "Historique";
 "settings.panelTheme" = "Thème";
 "history.scans" = "%@ relevés";

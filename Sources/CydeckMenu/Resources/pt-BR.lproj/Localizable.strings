@@ -361,7 +361,8 @@
 "update.location" = "Confira a pasta e as permissões.";
 "update.kept" = "O app atual continua em uso.";
 "update.preserved" = "Ajustes e posição do HUD mantidos.";
-"update.autoCheck" = "Buscar e baixar atualizações automaticamente";
+"update.autoCheck" = "Instalar atualizações automaticamente";
+"update.installSoon" = "Instalação e reinício em breve.";
 "stratum.history" = "Histórico";
 "settings.panelTheme" = "Tema";
 "history.scans" = "%@ amostras";

@@ -1,4 +1,5 @@
 import Foundation
+import CydeckCore
 import Testing
 @testable import CydeckMenu
 
@@ -21,9 +22,12 @@ struct UpdatePreparationTests {
         var lastFolder: URL?
         var subject: SoftwareUpdate!
 
-        init() throws {
+        init(installGate: AsyncStream<Void>? = nil) throws {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             var operations = SoftwareUpdate.Operations()
+            if let installGate {
+                operations.waitForInstall = { for await _ in installGate { break } }
+            }
             operations.latest = { [unowned self] in
                 checks += 1
                 duringLookup?()
@@ -84,7 +88,7 @@ struct UpdatePreparationTests {
         #expect(f.terminations == 1 && updates.notice == nil)
     }
 
-    @Test func checkingAndVerificationNeverCommitAndTwoSurfacesShareOneAction() async throws {
+    @Test func twoSurfacesShareOneActionDuringTheGracePeriod() async throws {
         let f = try Fixture()
         let updates = try #require(f.subject)
         await updates.check()
@@ -103,6 +107,70 @@ struct UpdatePreparationTests {
         await commit.value
         #expect(f.commits == 1 && f.terminations == 1)
         #expect(updates.notice == nil)
+    }
+
+    @Test func aHintOnlyTriggersOneAuthoritativeCheckAndOneInstall() async throws {
+        let (stream, gate) = AsyncStream<Void>.makeStream()
+        defer { gate.finish() }
+        let f = try Fixture(installGate: stream)
+        let updates = try #require(f.subject)
+        await updates.receiveReleaseHint("1.0.0")
+        await updates.receiveReleaseHint("99.0.0/other")
+        await updates.receiveReleaseHint(CydeckVersion.current)
+        await updates.checkIfDue()
+        #expect(f.checks == 0)
+        await updates.receiveReleaseHint("88.0.0")
+        let task = try #require(updates.scheduledInstall)
+        await updates.receiveReleaseHint("88.0.0")
+        #expect(updates.notice?.release == f.offer)
+        #expect(f.commits == 0)
+        gate.yield()
+        await task.value
+        #expect(f.checks == 1 && f.stages == 1)
+        #expect(f.commits == 1 && f.terminations == 1)
+        #expect(updates.notice == nil)
+    }
+
+    @Test func disabledChecksCancelAutoInstallButKeepManualInstallAvailable() async throws {
+        let f = try Fixture()
+        let updates = try #require(f.subject)
+        await updates.check()
+        let pending = try #require(updates.scheduledInstall)
+        #expect(updates.notice?.automaticInstall == true)
+        updates.automaticChecks = false
+        await pending.value
+        await updates.receiveReleaseHint("10.0.0")
+        await updates.didWake()
+        #expect(f.checks == 1 && f.commits == 0 && updates.scheduledInstall == nil)
+        let notice = try #require(updates.notice)
+        #expect(!notice.automaticInstall)
+        await updates.act(notice)?.value
+        #expect(f.commits == 1)
+    }
+
+    @Test func failedVerificationAndWithdrawalNeverAutoInstall() async throws {
+        let f = try Fixture()
+        let updates = try #require(f.subject)
+        f.failPreparation = true
+        await updates.check()
+        #expect(updates.scheduledInstall == nil)
+        f.failPreparation = false
+        await updates.check()
+        let pending = try #require(updates.scheduledInstall)
+        f.offer = nil
+        await updates.check()
+        await pending.value
+        #expect(updates.scheduledInstall == nil && f.commits == 0)
+    }
+
+    @Test func shutdownCancelsInstallationDuringTheGracePeriod() async throws {
+        let f = try Fixture()
+        let updates = try #require(f.subject)
+        await updates.check()
+        let pending = try #require(updates.scheduledInstall)
+        await updates.shutdown()
+        await pending.value
+        #expect(f.commits == 0 && f.terminations == 0)
     }
 
     @Test func retryPreparesAgainAndRejectsThePreviousClickEvenForTheSameRelease() async throws {

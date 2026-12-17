@@ -361,7 +361,8 @@
 "update.location" = "Check app write access.";
 "update.kept" = "Current app unchanged.";
 "update.preserved" = "Settings and HUD position kept.";
-"update.autoCheck" = "Automatically Check for and Download Updates";
+"update.autoCheck" = "Install Updates Automatically";
+"update.installSoon" = "Installing shortly. Cydeck will reopen.";
 "stratum.history" = "History";
 "settings.panelTheme" = "Theme";
 "history.scans" = "%@ scans";

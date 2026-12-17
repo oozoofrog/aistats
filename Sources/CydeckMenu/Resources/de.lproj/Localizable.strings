@@ -361,7 +361,8 @@
 "update.location" = "Ort und Schreibrechte prüfen.";
 "update.kept" = "Bisherige App bleibt aktiv.";
 "update.preserved" = "Einstellungen und HUD-Position beibehalten.";
-"update.autoCheck" = "Updates automatisch suchen und laden";
+"update.autoCheck" = "Updates automatisch installieren";
+"update.installSoon" = "Installation und Neustart in Kürze.";
 "stratum.history" = "Verlauf";
 "settings.panelTheme" = "Design";
 "history.scans" = "%@ Messungen";
