@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var statusPresentation: StatusPresentation?
     private var statusReadingsWritten: TimeInterval?
     private var dialog: ConfirmationDialog?
+    private weak var statusMenu: NSMenu?
     private var observers = Set<AnyCancellable>()
     private var appearanceObservation: NSKeyValueObservation?
     private var eventMonitor: Any?
@@ -59,6 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.statusUpdates.sink { [weak self] in self?.updateButton() }.store(in: &observers)
         updateButton()
         deck.statusItemFrame = { [weak self] in self?.statusItemFrame }
+        deck.onUpdateTakeover = { [weak self] in
+            self?.statusMenu?.cancelTracking()
+            self?.dialog?.cancel()
+        }
         deck.enableContinuity(.live())
         var restored = false
         updates.start(panel: deck.panel, anchor: { [weak self] in self?.statusItemFrame }, open: {
@@ -127,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Menu "Open", app reopen and `CYDECK_OPEN_WINDOW`: the HUD expands in place, or (HUD off) the deck opens
     /// under the status item.
     private func openDeck() {
+        guard !updates.updateOwnsInput else { return }
         guard dialog == nil else { return }
         deck.open(statusItemFrame: statusItemFrame, screen: statusItem.button?.window?.screen)
     }
@@ -144,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     @objc private func handleStatusItemClick() {
+        guard !updates.updateOwnsInput else { return }
         guard let event = NSApp.currentEvent,
               event.type == .rightMouseUp || (event.type == .leftMouseUp && event.modifierFlags.contains(.control)) else {
             toggleDeck()
@@ -202,6 +209,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         menu.addItem(withTitle: L10n.text("update.check"), action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: L10n.text("action.starLabel"), action: #selector(openGitHubRepository), keyEquivalent: "").target = self
         menu.addItem(withTitle: L10n.text("action.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
+        statusMenu = menu
+        defer { statusMenu = nil }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
     }
 
@@ -260,6 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     /// Status item click. HUD on: compact ↔ expanded in place. HUD off: open under the status item ↔ hidden.
     @objc private func toggleDeck() {
+        guard !updates.updateOwnsInput else { return }
         guard dialog == nil else { return }
         updates.hideAlert()
         deck.toggle(statusItemFrame: statusItemFrame, screen: statusItem.button?.window?.screen)
@@ -279,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// One app-modal panel per action (ADR 0007). The consent runs its action only after an explicit confirmation.
     /// Focus returns to the initiating row or action if the Host remains open.
     private func present(_ consent: some Consent, from host: PanelHost) {
-        guard dialog == nil, host.isExposed, !host.isClosingCRT else { return }
+        guard !updates.updateOwnsInput, dialog == nil, host.isExposed, !host.isClosingCRT else { return }
         let modal = ConfirmationDialog(consent.dialog, theme: theme, screen: host.window?.screen)
         let presentation = host.presentation
         dialog = modal
@@ -287,9 +297,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let confirmed = modal.run()
         dialog = nil
         deck.setModalSuspended(false)
+        guard !updates.updateOwnsInput else { return }
         if confirmed { consent.confirm(model) }
         let focus = consent.focus
-        DispatchQueue.main.async { [weak host] in host?.restoreFocus(focus, presentation: presentation) }
+        DispatchQueue.main.async { [weak host] in
+            guard let host, host.softwareUpdate?.ownsInput != true else { return }
+            host.restoreFocus(focus, presentation: presentation)
+        }
     }
 }
 

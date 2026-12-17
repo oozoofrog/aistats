@@ -49,7 +49,7 @@ struct UpdateCard: SwiftalView {
             }
             .frame(width: width, height: height)
             .accessibility(identifier: "update.status", label: status, role: .staticText)
-            if let dismiss {
+            if let dismiss, !notice.ownsInput {
                 Canvas { frame, out in
                     out.label("×", frame, FontSpec(size: 19, weight: .bold), Ink.muted.rgba)
                 }
@@ -57,7 +57,6 @@ struct UpdateCard: SwiftalView {
                 .focusable(id: "update.dismiss", action: dismiss)
                 .cursor(.pointingHand)
                 .accessibility(identifier: "update.dismiss", label: L10n.text("action.close"), role: .button)
-                .inert(notice.holdsScreen(options))
                 .padding(EdgeInsets(top: 10, leading: width - 39))
             }
             if alert, let echo = UpdateEcho(notice.phase, reduceMotion: options.reduceMotion, transit: notice.transit) {
@@ -212,7 +211,12 @@ final class UpdateAlert {
         let commit: @Sendable (UpdateNotice) -> Void = { [weak self] displayed in
             Task { @MainActor in self?.install?(displayed) }
         }
-        let close: @Sendable () -> Void = { [weak self] in Task { @MainActor in self?.onDismiss?() ?? self?.close() } }
+        let close: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor in
+                guard let self, self.state === signal, !signal.value.ownsInput else { return }
+                self.onDismiss?() ?? self.close()
+            }
+        }
         guard let host = try? SwiftalHostView(clearColor: .clear, context: SwiftalMetalContext.shared(), content: {
             let displayed = signal.value
             UpdateCard(notice: displayed, width: Float(size.width), install: { commit(displayed) }, dismiss: close, options: options.value)

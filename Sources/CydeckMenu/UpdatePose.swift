@@ -22,6 +22,15 @@ struct UpdatePose: Equatable, Sendable, Codable {
                     spread: (xray ? 308 : 194) * scale, side: (xray ? 54 : 36) * scale, expansion: 0)
     }
 
+    static func hud(_ presentation: OverlayPresentation, bounds: Rect2D, scale: Float = 1) -> Self {
+        guard let board = presentation.historyBoard else {
+            return compact(xray: presentation.style == .xray, bounds: bounds, scale: scale)
+        }
+        let layout = MacAnatomyLayout(presentation.formFactor, historyBoard: board)
+        let geo = AnatomyStageGeometry(layout: layout, width: bounds.width)
+        return device(geo, blend: 0).moved(x: bounds.x, y: bounds.y)
+    }
+
     static func device(_ geo: AnatomyStageGeometry, blend: Float) -> Self {
         let recess = AnatomyChoreography(blend).recess
         let y = geo.pivot.y - SwiftalSharedComponents.lerp(24, 3, recess)

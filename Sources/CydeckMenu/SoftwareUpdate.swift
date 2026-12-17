@@ -54,25 +54,31 @@ enum UpdateTransit: Equatable, Sendable {
 /// geometry only. The new process renders its own live scene, never a screenshot.
 struct UpdateHandoff: Equatable, Sendable, Codable {
     static let flag = "--cydeck-update-origin"
+    private static let hudFlag = "--cydeck-update-hud"
+    // Older persisted handoffs omitted the surface and always opened a panel.
+    private let compact: Bool?
+    var isHUD: Bool { compact == true }
     let topLeft: CGPoint
     let cube: CGPoint
     var isValid: Bool {
         [topLeft.x, topLeft.y, cube.x, cube.y].allSatisfy { $0.isFinite && abs($0) < 1_000_000 }
     }
 
-    init(frame: CGRect, focus: Point2D) {
+    init(frame: CGRect, focus: Point2D, hud: Bool = false) {
+        compact = hud ? true : nil
         topLeft = CGPoint(x: frame.minX, y: frame.maxY)
         cube = CGPoint(x: frame.minX + CGFloat(focus.x), y: frame.maxY - CGFloat(focus.y))
     }
 
     var arguments: [String] {
-        [Self.flag] + [topLeft.x, topLeft.y, cube.x, cube.y].map { String(Double($0)) }
+        [Self.flag] + [topLeft.x, topLeft.y, cube.x, cube.y].map { String(Double($0)) } + (isHUD ? [Self.hudFlag] : [])
     }
 
     init?(arguments: [String]) {
         guard let index = arguments.firstIndex(of: Self.flag) else { return nil }
         let p = arguments.dropFirst(index + 1).prefix(4).compactMap { Double($0) }
         guard p.count == 4, p.allSatisfy({ $0.isFinite && abs($0) < 1_000_000 }) else { return nil }
+        compact = arguments.dropFirst(index + 5).first == Self.hudFlag ? true : nil
         topLeft = CGPoint(x: p[0], y: p[1])
         cube = CGPoint(x: p[2], y: p[3])
     }
@@ -191,6 +197,10 @@ final class SoftwareUpdate {
     private static let launchFlag = "--cydeck-update-ready"
     private static let ready = Notification.Name("com.oozoofrog.cydeck.updateReady")
     private static let release = Notification.Name("com.oozoofrog.cydeck.updateRelease")
+    var updateOwnsInput: Bool {
+        notice?.ownsInput == true && (alert.isVisible || panel?.window?.isVisible == true)
+    }
+
     var replacing: Bool { notice?.phase == .installing || notice?.phase == .restarting }
 
     func start(panel: PanelHost, anchor: @escaping () -> CGRect?, open: () -> Void,
@@ -214,7 +224,7 @@ final class SoftwareUpdate {
                 Task { await self.receive(token: token, focus: focus) }
             } else {
                 if args.contains("--cydeck-restore-panel") { open() }
-                show(.complete, notify: !panel.isExposed)
+                show(.complete, notify: !panel.isExposed && !panel.deck.isCompact)
                 Self.acknowledge(token)
             }
         } else { restoreSavedState(restoreWindow: restore) }
@@ -531,7 +541,10 @@ final class SoftwareUpdate {
         }
         panel?.softwareUpdate = notice
         guard let notice else { alert.close(); persist(); return }
-        if panel != nil && (notify || alert.isVisible) {
+        let visibleHUD = panel?.deck.isCompact == true && panel?.window?.isVisible == true
+        if notice.ownsInput && (visibleHUD || panel?.isExposed == true) {
+            alert.close()
+        } else if panel != nil && (notify || alert.isVisible || (visibleHUD && notice.phase.action != nil)) {
             alert.show(notice, under: anchor(), avoiding: panel?.isExposed == true ? panel?.window?.frame : nil)
         }
         if !notice.phase.busy && notice.phase != .checking && notice.phase != .ready && transit == nil {
@@ -568,7 +581,10 @@ final class SoftwareUpdate {
         preparation?.cancel() // A background metadata refresh may still be in flight.
         self.prepared = nil
         handoff = nil
-        if presented.holdsScreen(.current) {
+        if !fromAlert, let panel, panel.deck.isCompact, let hud = panel.deck.hud,
+           let window = panel.window, window.isVisible {
+            handoff = UpdateHandoff(frame: window.frame, focus: hud.updatePose.focus, hud: true)
+        } else if presented.holdsScreen(.current) {
             if fromAlert, let frame = alert.visibleFrame {
                 handoff = UpdateHandoff(frame: frame, focus: Point2D(x: Float(frame.width / 2), y: Float(frame.height / 2)))
             } else if let panel, panel.isExposed, let frame = panel.window?.frame,
@@ -589,7 +605,9 @@ final class SoftwareUpdate {
                          notify: Bool) -> Task<Void, Never> {
         approval = click
         let commit = min(click.time, now())
-        show(.installing, notify: notify, transit: handoff == nil ? nil : .departing(commit: commit, release: nil))
+        let options = DisplayOptions.current
+        let animate = handoff != nil && options.gutterEffects && !options.reduceMotion
+        show(.installing, notify: notify, transit: animate ? .departing(commit: commit, release: nil) : nil)
         return Task {
             do {
                 try await operations.commit(prepared) {
@@ -651,7 +669,7 @@ final class SoftwareUpdate {
 
     private func relaunch(at installed: URL) async -> Bool {
         show(.restarting, transit: notice?.transit)
-        return await Self.launchReplacement(at: installed, reopenPanel: panel?.isExposed == true || handoff != nil,
+        return await Self.launchReplacement(at: installed, reopenPanel: handoff.map { !$0.isHUD } ?? (panel?.isExposed == true),
                                             handoff: handoff) { [weak self] release in
             guard let self, case .departing(let commit, _) = self.notice?.transit else { return }
             self.show(.restarting, transit: .departing(commit: commit, release: release))

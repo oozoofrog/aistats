@@ -201,7 +201,7 @@ struct SwiftalMorphState: Sendable {
 
     var updatePose: UpdatePose? {
         guard let landing else { return nil }
-        return UpdatePose.compact(xray: hud.style == .xray, bounds: hudRectInPanel, scale: startScale)
+        return UpdatePose.hud(hud, bounds: hudRectInPanel, scale: startScale)
             .toward(landing, at: geometry)
     }
 
@@ -279,6 +279,32 @@ struct SwiftalMorphBackdrop: SwiftalView {
     }
 }
 
+/// A single update projection stays above both surfaces for the whole flight.
+private struct UpdateFlight: SwiftalView {
+    let state: SwiftalMorphState
+    let clip: Rect2D
+
+    var body: some SwiftalView {
+        ZStack(alignment: .topLeading) {
+            if let pose = state.updatePose, let notice = state.update, let phase = notice.signalPhase,
+               let echo = UpdateEcho(phase, reduceMotion: state.theme.options.reduceMotion, transit: notice.transit) {
+                let t = state.geometry
+                let gain: Float = state.hud.worstFault == .none ? 1 : t
+                Viewport3D(id: "update.flight", depthBuffer: .off) {
+                    UpdateArtwork(echo: echo, pose: pose.moved(x: -clip.x, y: -clip.y), size: clip.size,
+                                  animated: true, gain: state.theme.options.gutterEffects ? gain : 0,
+                                  pulse: notice.verifiedAt)
+                }
+                .frame(width: clip.width, height: clip.height)
+                .clipped()
+                .padding(EdgeInsets(top: clip.y, leading: clip.x))
+
+            }
+        }.frame(width: state.panelBounds.width, height: state.panelBounds.height)
+        .zIndex(3)
+    }
+}
+
 /// Unified shared-element layer of the deck: renders the exact same `SwiftalMacSchematic`, `SwiftalStrainGauge`
 /// and `SwiftalMetricCell` components shared by the compact HUD and the Main Panel, interpolating them directly
 /// from HUD positions (`expansion = 0`) to `Z0 SYS` slots (`expansion = 1`) while the real Main Panel chrome fades
@@ -297,21 +323,7 @@ struct SwiftalMorphView: SwiftalView {
                 drawMovingCards(&out)
             }
             .zIndex(1)
-            if let pose = state.updatePose, let notice = state.update, let phase = notice.signalPhase,
-               let echo = UpdateEcho(phase, reduceMotion: state.theme.options.reduceMotion, transit: notice.transit) {
-                let t = state.geometry
-                let clip = state.containerRect().rect
-                let gain: Float = state.hud.worstFault == .none ? 1 : t
-                Viewport3D(id: "update.flight", depthBuffer: .off) {
-                    UpdateArtwork(echo: echo, pose: pose.moved(x: -clip.x, y: -clip.y), size: clip.size,
-                                  animated: true, gain: state.theme.options.gutterEffects ? gain : 0,
-                                  pulse: notice.verifiedAt)
-                }
-                .frame(width: clip.width, height: clip.height)
-                .clipped()
-                .padding(EdgeInsets(top: clip.y, leading: clip.x))
-                .zIndex(2)
-            }
+            UpdateFlight(state: state, clip: state.containerRect().rect)
         }
         .frame(width: state.targets.panelSize.width, height: state.targets.panelSize.height)
         .zIndex(10)
@@ -598,10 +610,14 @@ struct SwiftalDeckView: SwiftalView {
     let panel: SwiftalMainPanelView?
     let onOpenPanel: @Sendable () -> Void
 
-    init(layer: SwiftalDeckLayer, panel: SwiftalMainPanelView?, onOpenPanel: @escaping @Sendable () -> Void = {}) {
+    let onUpdate: @Sendable (UpdateNotice) -> Void
+
+    init(layer: SwiftalDeckLayer, panel: SwiftalMainPanelView?, onOpenPanel: @escaping @Sendable () -> Void = {},
+         onUpdate: @escaping @Sendable (UpdateNotice) -> Void = { _ in }) {
         self.layer = layer
         self.panel = panel
         self.onOpenPanel = onOpenPanel
+        self.onUpdate = onUpdate
     }
 
     /// The flight state, or `nil` at rest (or without a HUD to fly from).
@@ -638,6 +654,7 @@ struct SwiftalDeckView: SwiftalView {
         let alpha = SwiftalSharedComponents.smoothstep(0.47, 0.96, t)
         let deviceAlpha: Float = shared ? 1 : 1 - SwiftalSharedComponents.smoothstep(0.12, 0.52, t)
         var device = hud
+        device.update = nil
         device.availableWidth = CGFloat(frame.width)
         return AnySwiftalView(ZStack(alignment: .topLeading) {
             Canvas(size: full.size) { _, out in
@@ -650,12 +667,13 @@ struct SwiftalDeckView: SwiftalView {
                     .padding(EdgeInsets(top: frame.y, leading: frame.x))
                     .zIndex(2)
             }
+            UpdateFlight(state: morph, clip: paper)
         }.frame(width: full.width, height: full.height))
     }
 
     private var content: AnySwiftalView {
         if let hud = layer.hud, layer.isCompact || panel == nil {
-            return AnySwiftalView(SwiftalOverlayHUDView(state: hud, onOpenPanel: onOpenPanel))
+            return AnySwiftalView(SwiftalOverlayHUDView(state: hud, onOpenPanel: onOpenPanel, onUpdate: onUpdate))
         }
         guard let panel else { return AnySwiftalView(Canvas { _, _ in }) }
         let width = Float(panel.state.size.width), height = Float(panel.state.size.height)

@@ -171,10 +171,18 @@ final class PanelHost {
     }
 
     var onUpdate: (@MainActor (UpdateNotice) -> Void)?
+    var onUpdateInputChange: (@MainActor () -> Void)?
     var onCompactUpdate: (@MainActor () -> Void)?
     var softwareUpdate: UpdateNotice? {
         didSet {
             guard oldValue != softwareUpdate else { return }
+            if (oldValue?.ownsInput == true) != (softwareUpdate?.ownsInput == true) {
+                if softwareUpdate?.ownsInput == true { pointerMoved(nil) }
+                if bezelless && standalone && embedded == nil {
+                    swiftalHostView?.allowsWindowDrag = softwareUpdate?.ownsInput != true
+                }
+                onUpdateInputChange?()
+            }
             if oldValue?.holdsScreen(theme.options) != softwareUpdate?.holdsScreen(theme.options) {
                 syncWindowShadow()
             }
@@ -669,11 +677,17 @@ final class PanelHost {
         let open: @Sendable () -> Void = { [weak self] in
             Task { @MainActor [weak self] in self?.onOpenPanel?() }
         }
+        let activateCube: @Sendable (UpdateNotice) -> Void = { [weak self] notice in
+            Task { @MainActor [weak self] in
+                guard let self, self.deck.isCompact, self.softwareUpdate == notice else { return }
+                self.onUpdate?(notice)
+            }
+        }
         let host: SwiftalHostView
         do {
             host = try SwiftalHostView(clearColor: .clear,
                                        context: SwiftalMetalContext.shared()) {
-                SwiftalDeckView(layer: deck.value, panel: panel.value, onOpenPanel: open)
+                SwiftalDeckView(layer: deck.value, panel: panel.value, onOpenPanel: open, onUpdate: activateCube)
             }
         } catch {
             NSLog("Cannot initialize Swiftal deck: %@", error.localizedDescription)
@@ -683,7 +697,7 @@ final class PanelHost {
         host.autoresizingMask = [.width, .height]
         host.allowsKeyboardFocus = true
         if bezelless {
-            host.allowsWindowDrag = standalone && embedded == nil
+            host.allowsWindowDrag = standalone && embedded == nil && softwareUpdate?.ownsInput != true
             host.acceptsFirstMouseClick = true
             host.wantsLayer = true
             host.layer?.cornerRadius = CydeckDeckPanel.cornerRadius
@@ -733,7 +747,7 @@ final class PanelHost {
     private func actions(for token: Exposure) -> SwiftalPanelActions {
         let run: @Sendable (@escaping @MainActor @Sendable (PanelHost) -> Void) -> Void = { [weak self] action in
             Task { @MainActor [weak self] in
-                guard let self, self.exposure === token, token.isCurrent else { return }
+                guard let self, self.exposure === token, token.isCurrent, self.softwareUpdate?.ownsInput != true else { return }
                 action(self)
             }
         }
@@ -763,7 +777,12 @@ final class PanelHost {
             setICEShield: { level in run { $0.viewModel.send(.shield(level)) } },
             setSound: { enabled in run { $0.viewModel.send(.sound(enabled)) } },
             openLoginItemsSettings: { run { $0.viewModel.send(.loginSettings) } },
-            onUpdate: { notice in run { $0.onUpdate?(notice) } },
+            onUpdate: { [weak self] notice in
+                Task { @MainActor [weak self] in
+                    guard let self, self.exposure === token, token.isCurrent, self.softwareUpdate == notice else { return }
+                    self.onUpdate?(notice)
+                }
+            },
             onStarGitHub: { run { host in
                 if let embedded = host.embedded { embedded.unavailable() } else { host.triggerGitHubStar() }
             } },
@@ -1110,7 +1129,7 @@ final class PanelHost {
         } else if point == nil {
             proximityFocus.resetState()
         }
-        guard let point, active, !theme.options.reduceMotion else {
+        guard let point, active, softwareUpdate?.ownsInput != true, !theme.options.reduceMotion else {
             applyParallax(.zero, animated: point == nil && !theme.options.reduceMotion)
             return
         }
@@ -1213,7 +1232,7 @@ final class PanelHost {
     // MARK: - Causal Z-strata navigation
 
     func memoryAction(_ action: MemoryAction) {
-        guard softwareUpdate?.holdsScreen(theme.options) != true,
+        guard softwareUpdate?.ownsInput != true,
               let effect = viewModel.memoryAction(action) else { return }
         switch effect {
         case .focus(let id):
@@ -1237,7 +1256,7 @@ final class PanelHost {
     }
 
     func historyAction(_ action: HistoryAction) {
-        guard softwareUpdate?.holdsScreen(theme.options) != true, viewModel.historyAction(action) else { return }
+        guard softwareUpdate?.ownsInput != true, viewModel.historyAction(action) else { return }
         if case .live = action, let host = swiftalHostView { Self.setScroll(host, stratum.scrollRegion, 0) }
         render()
     }
@@ -1280,7 +1299,8 @@ final class PanelHost {
 
     /// `Esc` closes the CFG sheet first, then the panel.
     func handleEscape() {
-        if viewModel.showSettingsSheet && softwareUpdate?.holdsScreen(theme.options) != true {
+        guard softwareUpdate?.ownsInput != true else { return }
+        if viewModel.showSettingsSheet {
             toggleSettings()
         } else if memoryPanel != .closed {
             memoryAction(.close)
@@ -1511,7 +1531,7 @@ final class PanelHost {
     /// Window-level panel shortcuts. Never bare digits, never vertical scroll.
     func handleShortcut(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, isExposed, !hidesShared, deck.expansion >= 1,
-              softwareUpdate?.holdsScreen(theme.options) != true else { return false }
+              softwareUpdate?.ownsInput != true else { return false }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
             cycleStratum(flags.contains(.shift) ? -1 : 1)

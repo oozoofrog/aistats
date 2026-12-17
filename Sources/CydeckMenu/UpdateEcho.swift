@@ -3,6 +3,11 @@ import simd
 import Swiftal
 
 extension UpdateNotice {
+    /// The update owns input even if accessibility settings disable the dissolve.
+    var ownsInput: Bool {
+        signalPhase != nil || transit != nil || phase == .installing || phase == .restarting
+    }
+
     func holdsScreen(_ options: DisplayOptions) -> Bool {
         (phase == .ready || transit != nil) && options.gutterEffects && !options.reduceMotion
     }
@@ -10,7 +15,7 @@ extension UpdateNotice {
     // Retry, installation and error messages keep their own status or action.
     var signalPhase: UpdatePhase? {
         switch phase {
-        case .available, .downloading, .verifying, .ready: phase
+        case .available, .downloading, .offline, .verifying, .ready: phase
         case .installing, .restarting: transit == nil ? nil : phase
         default: nil
         }
@@ -344,6 +349,7 @@ struct UpdateSignal: SwiftalView {
     var pulse: Double? = nil
     var moving = false
     var versionLine: String?
+    var gain: Float = 1
 
     var body: some SwiftalView {
         let (action, hint) = L10n.withLocale(language.rawValue) {
@@ -351,7 +357,7 @@ struct UpdateSignal: SwiftalView {
         }
         return ZStack(alignment: .topLeading) {
             UpdateArtwork(echo: echo, pose: pose, size: size, animated: animated,
-                          gain: options.gutterEffects ? 1 : 0, pulse: pulse)
+                          gain: options.gutterEffects ? gain : 0, pulse: pulse)
             if echo.packageVisible {
                 let hit = Canvas { _, _ in }.frame(width: pose.side, height: pose.side)
                 let inset = EdgeInsets(top: pose.focus.y - pose.side / 2, leading: pose.focus.x - pose.side / 2)
@@ -362,8 +368,6 @@ struct UpdateSignal: SwiftalView {
                                        help: versionLine.map { $0 + " · " + hint } ?? hint, role: .button)
                         .proximityFocus(id: "update.install", ink: Ink.yellow.rgba, cut: 4, options: options)
                         .padding(inset)
-                } else {
-                    hit.onTap {}.padding(inset)
                 }
             }
         }.frame(width: size.width, height: size.height)

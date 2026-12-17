@@ -75,7 +75,7 @@ struct SoftwareUpdateTests {
                         _ = engine.handleTap(at: Point2D(x: 2, y: 2))
                         #expect(taps.value == 0)
                     }
-                    #expect(scene.accessibilityNodes.contains { $0.identifier == "update.dismiss" } == (alert && phase != .ready))
+                    #expect(scene.accessibilityNodes.contains { $0.identifier == "update.dismiss" } == (alert && !card.notice.ownsInput))
                     if let box = action?.frame {
                         #expect(box.maxX <= size.width && box.maxY <= size.height)
                         #expect(engine.handleTap(at: Point2D(x: box.x + 8, y: box.y + 10)))
@@ -225,7 +225,8 @@ struct SoftwareUpdateTests {
                     #expect(!frame.accessibilityNodes.contains { $0.identifier == "update.install" })
                     #expect(headerText(frame) == headerText(baseline))
                     if case .downloading = phase {
-                        let accessible = frame.accessibilityNodes.first { $0.identifier == "panel.header" }
+                        #expect(frame.hitRegions.isEmpty)
+                        let accessible = frame.accessibilityNodes.first { $0.identifier == "update.status" }
                         #expect(accessible?.label?.contains("%") == true)
                     }
                     if phase == .downloading(100) || phase == .verifying { _ = preview.handleTap(at: point) }
@@ -273,13 +274,14 @@ struct SoftwareUpdateTests {
                     #expect(flow.protectedRegion == .zero)
                     #expect((flow.strength == 1) == (phase == .ready))
                     #expect(abs(flow.center.x - width / 2) < 0.1 && abs(flow.center.y - 380) < 0.1)
-                    #expect(scene.accessibilityNodes.contains { $0.identifier == "panel.pin" } == (phase != .ready))
+                    #expect(!scene.accessibilityNodes.contains { $0.identifier == "panel.pin" })
                     #expect(scene.spatialLayers.contains { $0.id == "update.cube" } == (phase != .downloading(96)))
                     let buttons = scene.accessibilityNodes.filter { $0.identifier == "update.install" }
                     #expect(buttons.count == (phase == .ready ? 1 : 0))
                     let header = try #require(baseline.accessibilityNodes.first { $0.identifier == "panel.header" })
                     if phase != .ready {
-                        let current = try #require(scene.accessibilityNodes.first { $0.identifier == "panel.header" })
+                        #expect(scene.hitRegions.isEmpty)
+                        let current = try #require(scene.accessibilityNodes.first { $0.identifier == "update.status" })
                         #expect(current.label?.contains(offer.version) == true)
                     }
                     let labels = scene.textRuns.filter { $0.frame.maxY <= header.frame.maxY }.map(\.text)
@@ -302,11 +304,58 @@ struct SoftwareUpdateTests {
         }
     }
 
+    @MainActor @Test(arguments: PanelAppearance.allCases)
+    func updateExclusivelyOwnsEverySurface(_ appearance: PanelAppearance) throws {
+        var screen = try PanelFixtures.screen()
+        screen.panelAppearance = appearance
+        let streams = SwiftalPanelChartStreams(screen)
+        for width: CGFloat in [320, 380] {
+            let options = DisplayOptions(reduceMotion: width == 320, increaseContrast: width == 380)
+            let theme = Theme(options: options)
+            for phase: UpdatePhase in [.available, .downloading(90), .offline, .verifying, .ready] {
+                let notice = UpdateNotice(phase: phase, release: offer)
+                func check(_ engine: SwiftalEngine) throws {
+                    let scene = engine.buildSceneSync()
+                    #expect(scene.accessibilityNodes.contains { $0.identifier == "update.status" })
+                    #expect(scene.hitRegions.count == (phase == .ready ? 1 : 0))
+                    #expect(!engine.handleTap(at: Point2D(x: 2, y: 2)))
+                    let buttons = scene.accessibilityNodes.compactMap(\.focusID)
+                    if phase == .ready {
+                        #expect(buttons == ["update.install"])
+                        let cube = try #require(scene.spatialLayers.first { $0.id == "update.cube" })
+                        #expect(engine.handleTap(at: Point2D(x: cube.frame.midX, y: cube.frame.midY)))
+                    } else {
+                        #expect(buttons.isEmpty)
+                    }
+                }
+                for style in OverlayStyle.allCases {
+                    screen.overlayOptions.style = style
+                    let presentation = OverlayPresentation(screen: screen, agentActiveRecently: true,
+                                                           options: options, panelWidth: width)
+                    let hud = SwiftalOverlayState(presentation: presentation, theme: theme, update: notice)
+                    try check(SwiftalEngine(root: SwiftalOverlayHUDView(state: hud), viewport: hud.viewport))
+                }
+                for (tab, settings) in [(PanelStratum.system, false), (.processes, false), (.agents, false), (.system, true)] {
+                    let state = SwiftalPanelState(data: PanelData(screen), theme: theme, size: .init(width: width, height: 760),
+                                                  stratum: tab, showSettingsSheet: settings, softwareUpdate: notice)
+                    let root = SwiftalMainPanelView(state: state, streams: streams)
+                    try check(SwiftalEngine(root: root, viewport: .init(width: Float(width), height: 760)))
+                }
+            }
+        }
+    }
+
     @Test func handoffKeepsTheCubeAtItsScreenPositionAcrossDisplayOrigins() throws {
         let source = CGRect(x: -1040, y: 675, width: 380, height: 210)
         let request = UpdateHandoff(frame: source, focus: Point2D(x: 190, y: 105))
         let decoded = try #require(UpdateHandoff(arguments: ["CydeckMenu"] + request.arguments))
-        #expect(request == decoded)
+        #expect(request == decoded && !decoded.isHUD)
+        let hud = UpdateHandoff(frame: source, focus: Point2D(x: 47, y: 35), hud: true)
+        #expect(UpdateHandoff(arguments: hud.arguments) == hud)
+        let receipt = try JSONEncoder().encode(hud)
+        #expect(try JSONDecoder().decode(UpdateHandoff.self, from: receipt).isHUD)
+        let legacy = try JSONEncoder().encode(request)
+        #expect(try !JSONDecoder().decode(UpdateHandoff.self, from: legacy).isHUD)
         let bounds = CGRect(x: -1440, y: 0, width: 1440, height: 900)
         let placement = decoded.placement(size: CGSize(width: 320, height: 760), in: bounds)
         #expect(bounds.contains(placement.frame))
@@ -464,7 +513,9 @@ struct SoftwareUpdateTests {
         let app = dir.appendingPathComponent("Cydeck.app", isDirectory: true)
         try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: app)
         let probe = LaunchProbe()
-        try probe.requestHandoff(to: app)
+        // Opt in on a Mac with its compact HUD enabled. Never change the user's defaults.
+        let hud = ProcessInfo.processInfo.environment["CYDECK_UPDATE_HANDOFF_HUD"] == "1"
+        try probe.requestHandoff(to: app, hud: hud)
         let ready = await probe.launch(app)
         try #require(ready)
         try await probe.finish()
@@ -478,16 +529,16 @@ struct SoftwareUpdateTests {
         private var storage: UpdateStorage?
         private var releases: [Double] = []
 
-        func requestHandoff(to app: URL) throws {
+        func requestHandoff(to app: URL, hud: Bool = false) throws {
             let screen = try #require(NSScreen.main?.visibleFrame)
             let frame = CGRect(x: screen.maxX - 400, y: screen.maxY - 760, width: 380, height: 760)
-            handoff = UpdateHandoff(frame: frame, focus: Point2D(x: 190, y: 210))
+            handoff = UpdateHandoff(frame: frame, focus: Point2D(x: 190, y: 210), hud: hud)
             let live = try #require(UpdateStorage.live(installed: app.resolvingSymlinksInPath()))
             storage = live
         }
 
         func launch(_ url: URL) async -> Bool {
-            instance = await SoftwareUpdate.launchReplacement(at: url, reopenPanel: handoff != nil,
+            instance = await SoftwareUpdate.launchReplacement(at: url, reopenPanel: handoff.map { !$0.isHUD } ?? false,
                 handoff: handoff) { self.releases.append($0) }
             if let handoff, let storage, instance != nil {
                 let confirmed = GPUMotionClock.now()
@@ -495,6 +546,7 @@ struct SoftwareUpdateTests {
                 #expect(releases.count == 1)
                 if let release = releases.first { #expect(confirmed >= release + 0.65) }
                 #expect(arrival?.burstAt != nil && arrival?.geometry == handoff)
+                if handoff.isHUD { #expect(MotionJournal(storage).load()?.mode == .compact) }
             }
             return instance?.isFinishedLaunching == true
         }
@@ -509,6 +561,7 @@ struct SoftwareUpdateTests {
                 }
                 let receipt = storage.load()
                 #expect(receipt?.burstAt == nil && receipt?.phase == .complete)
+                if handoff?.isHUD == true { #expect(MotionJournal(storage).load()?.mode == .compact) }
                 print("Handoff received \(releases.count) release signal(s), final state \(String(describing: receipt?.phase))")
             }
             print("Relaunch acknowledged by PID \(app.processIdentifier)")

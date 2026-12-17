@@ -380,7 +380,7 @@ struct SwiftalMainPanelView: SwiftalView {
         return AnySwiftalView(Viewport3D(id: PanelSpatial.viewportID, camera: PanelSpatial.panelCamera(size), depthBuffer: .off) {
             ZStack(alignment: .topLeading) {
                 if state.isHistoryScreen {
-                    historyScreen.inert(state.holdsUpdate)
+                    historyScreen.inert(state.softwareUpdate?.ownsInput == true)
                 } else {
                     Canvas { frame, out in
                         // During a HUD ↔ Panel morph the morph layer owns the one bezel (fill, rim, brackets).
@@ -397,7 +397,7 @@ struct SwiftalMainPanelView: SwiftalView {
                         }
                         .frame(width: size.width, height: size.height)
                     }
-                    content.inert(state.holdsUpdate)
+                    content.inert(state.softwareUpdate?.ownsInput == true)
                 }
                 if state.holdsUpdate, case .arriving(let origin, let release) = state.softwareUpdate?.transit {
                     Canvas(size: size) { frame, out in
@@ -405,13 +405,13 @@ struct SwiftalMainPanelView: SwiftalView {
                         out.attractParticles(UpdateEcho.arrival(at: point, viewport: size, release: release))
                     }
                 }
-                if state.holdsUpdate, let notice = state.softwareUpdate, notice.transit != nil {
+                if !state.hideSharedElements, let notice = state.softwareUpdate, notice.ownsInput {
                     Canvas(size: size) { _, _ in }
                         .accessibility(identifier: "update.status", label: notice.spokenStatus, role: .staticText)
                 }
                 // A verified package stays in the viewport even if the system
                 // view was scrolled out of sight before the download finished.
-                if !state.hideSharedElements, state.holdsUpdate || !state.hasAnatomy || state.transitions.updateFrom != nil,
+                if !state.hideSharedElements,
                    let notice = state.softwareUpdate, let phase = notice.signalPhase,
                    let echo = UpdateEcho(phase, reduceMotion: state.theme.options.reduceMotion, transit: notice.transit) {
                     UpdateSignal(echo: echo, pose: state.updatePose(scroll: state.transitions.updateScroll),

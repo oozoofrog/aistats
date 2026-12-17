@@ -19,12 +19,10 @@ struct SwiftalOverlayState: Equatable, Sendable {
     var availableWidth: CGFloat?
     var fanRotors: [GPURotor] = []
     var sparkPhaseOverride: Double? = nil
-    var updatePhase: UpdatePhase?
-    var updateVerifiedAt: Double?
-    var updateTransit: UpdateTransit?
+    var update: UpdateNotice?
 
-    var updateEcho: UpdateEcho? {
-        updatePhase.flatMap { UpdateEcho($0, reduceMotion: theme.options.reduceMotion, transit: updateTransit) }
+    var updatePose: UpdatePose {
+        .hud(presentation, bounds: Rect2D(width: viewport.width, height: viewport.height))
     }
 
     var proceduralSparks: Bool {
@@ -37,18 +35,20 @@ struct SwiftalOverlayState: Equatable, Sendable {
     }
 }
 
-/// The compact deck (`expansion = 0`). It is always directly interactive: the deck window turns a clean click
-/// into `expansion 0 → 1` and a drag of 4 pt or more into a window move, so the HUD carries no lock, grip or
-/// hover button. The whole HUD is one accessible button that opens the panel (VoiceOver / keyboard press).
+/// A normal HUD opens the panel. During an update only its verified cube is interactive.
 struct SwiftalOverlayHUDView: SwiftalView {
     static let accessibilityID = "cydeck.overlay"
 
     let state: SwiftalOverlayState
     let onOpenPanel: @Sendable () -> Void
 
-    init(state: SwiftalOverlayState, onOpenPanel: @escaping @Sendable () -> Void = {}) {
+    let onUpdate: @Sendable (UpdateNotice) -> Void
+
+    init(state: SwiftalOverlayState, onOpenPanel: @escaping @Sendable () -> Void = {},
+         onUpdate: @escaping @Sendable (UpdateNotice) -> Void = { _ in }) {
         self.state = state
         self.onOpenPanel = onOpenPanel
+        self.onUpdate = onUpdate
     }
 
     private var p: OverlayPresentation { state.presentation }
@@ -61,6 +61,35 @@ struct SwiftalOverlayHUDView: SwiftalView {
     private var badgeWidth: CGFloat { p.showsAgentBadge ? p.badgeWidth - (xray ? 10 : 0) : 0 }
 
     var body: some SwiftalView {
+        let size = state.viewport
+        return ZStack(alignment: .topLeading) {
+            surface.inert(state.update?.ownsInput == true)
+            if let notice = state.update, notice.ownsInput {
+                Viewport3D(id: "update.hud", depthBuffer: .off) {
+                    ZStack(alignment: .topLeading) {
+                        Canvas(size: size) { frame, out in
+                            if case .arriving(let origin, let release) = notice.transit {
+                                let point = Point2D(x: frame.x + origin.x, y: frame.y + origin.y)
+                                out.attractParticles(UpdateEcho.arrival(at: point, viewport: size, release: release))
+                            }
+                        }
+                        .accessibility(identifier: "update.status", label: notice.spokenStatus, role: .staticText)
+                        if let phase = notice.signalPhase,
+                           let echo = UpdateEcho(phase, reduceMotion: options.reduceMotion, transit: notice.transit) {
+                            UpdateSignal(echo: echo, pose: state.updatePose, size: size, options: options,
+                                         animated: !options.reduceMotion, install: { onUpdate(notice) },
+                                         pulse: notice.verifiedAt, versionLine: notice.versionLine,
+                                         gain: p.worstFault == .none ? 1 : 0)
+                        }
+                    }
+                }
+                .frame(width: size.width, height: size.height)
+                .zIndex(3)
+            }
+        }.frame(width: size.width, height: size.height).clipped()
+    }
+
+    private var surface: AnySwiftalView {
         if let board = p.historyBoard {
             return AnySwiftalView(historyDevice(board))
         }
@@ -90,11 +119,11 @@ struct SwiftalOverlayHUDView: SwiftalView {
         let pillWidth = telemetry.isEmpty ? 0 : min(available, CGFloat(telemetry.count * 6 + 12))
         let footerRight = xray ? (90 + right + pillWidth + badgeWidth) / 2 : right
         let summary = ([L10n.text("hud.label")] + p.cells.map(\.spoken)).joined(separator: ", ")
-            + (state.updatePhase.map { ", " + $0.title } ?? "")
+            + (state.update?.signalPhase.map { ", " + $0.title } ?? "")
         let size = state.viewport
-        let x = HUDElementGeometry.gaugeX(xray: xray, hasUpdate: state.updateEcho != nil)
+        let x = HUDElementGeometry.gaugeX(xray: xray, hasUpdate: state.update?.signalPhase != nil)
         let y: CGFloat = xray ? 26 : 24
-        let start = x + (xray || state.updateEcho != nil ? 16 : 22)
+        let start = x + (xray || state.update?.signalPhase != nil ? 16 : 22)
         let reserved = xray ? 0 : badgeWidth
         let cellWidth = p.cells.isEmpty ? 0 : (right - reserved - start) / CGFloat(p.cells.count)
         let cellTop = Float(max(2, y - 19))
@@ -106,12 +135,6 @@ struct SwiftalOverlayHUDView: SwiftalView {
                 }
                 if xray {
                     xrayCutawayLayer
-                }
-                if let echo = state.updateEcho {
-                    let pose = UpdatePose.compact(xray: xray, bounds: Rect2D(width: size.width, height: size.height))
-                    UpdateArtwork(echo: echo, pose: pose, size: size, animated: true,
-                                  gain: options.gutterEffects && p.worstFault == .none ? 1 : 0,
-                                  pulse: state.updateVerifiedAt)
                 }
                 gaugeLayer(originX: x, originY: y)
                 if p.cells.isEmpty {

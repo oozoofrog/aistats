@@ -14,6 +14,7 @@ This document preserves Cydeck's graphics architecture, visual language, shared-
 3. **Never Shed Animations at 100% CPU**: `HighLoadPolicy` throttles heavy process-table scans (2s/4s/6s backoff) and acquires a latency-critical `ActivityLease` (`HighLoadPolicy.swift:53-65`), but MUST NOT pause or drop UI animations under CPU saturation. Motion pauses only for visibility/occlusion, sleep, or `Reduce Motion`.
 4. **Zero Retained GPU Resources When Hidden**: Closing or hiding a panel/HUD host MUST detach its `SwiftalHostView`, release recreatable Metal resources back to `0 bytes`, and discard snapshots. Guarded by the 100-cycle regression test (`PanelLifecycleTests.swift`).
 5. **Panel and HUD backgrounds**. Swiftal draws the bezel inside the Metal scene so the CRT shader can transform it together with the controls. See the [archived window glass comparison](experiments/crt-window-glass/README.md).
+6. **Alt owns input from first appearance**. Render one update layer above every Cydeck surface in both themes, including HUD transitions. Use `UpdateNotice.ownsInput` for interaction and `holdsScreen` for visual effects. Only a fresh activation of the verified cube can install. Block underlying controls, scrolling, hover expansion, dragging and dismissal until the transition ends or preparation fails. A HUD install must relaunch directly into the HUD. Keep this behavior with Reduce Motion, Reduce Transparency and Increase Contrast.
 
 ---
 

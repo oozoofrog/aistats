@@ -119,8 +119,10 @@ final class ConfirmationDialog: NSObject, NSWindowDelegate {
         return result == .OK
     }
 
+    func cancel() { finish(.cancel) }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        finish(.cancel)
+        cancel()
         return false
     }
 

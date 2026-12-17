@@ -280,15 +280,6 @@ struct SwiftalMacAnatomySection: SwiftalView {
                 out.emitTranslated(local, dx: frame.x, dy: frame.y)
             }
             .frame(width: size.width, height: size.height)
-            // Above the core return and die targets, below the slot previews.
-            if !state.hideSharedElements, !state.holdsUpdate, state.transitions.updateFrom == nil, let notice = state.softwareUpdate,
-               let phase = notice.signalPhase, let echo = UpdateEcho(phase, reduceMotion: options.reduceMotion) {
-                let pose = UpdatePose.device(geo, blend: state.implantBlend)
-                UpdateSignal(echo: echo, pose: pose, size: size, options: options, animated: state.animated,
-                             install: { actions.onUpdate(notice) }, language: state.language,
-                             pulse: notice.verifiedAt)
-                    .zIndex(1)
-            }
             if !state.hideSharedElements && state.implantBlend >= 0.5 {
                 for slot in ImplantSlotID.left + ImplantSlotID.right {
                     implantPreviewOverlay(slot: slot, geo: geo, phases: phases)
