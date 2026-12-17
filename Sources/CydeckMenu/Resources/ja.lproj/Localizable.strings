@@ -356,13 +356,12 @@
 "update.invalid" = "検証に失敗";
 "update.restored" = "前のバージョンに復元";
 "update.failed" = "インストール失敗";
-"update.automatic" = "インストール後に自動で再起動します。";
+"update.cubeHint" = "キューブを押してインストールします。";
 "update.autoRetry" = "自動で再試行中";
 "update.location" = "保存場所と書き込み権限を確認してください。";
 "update.kept" = "現在のアプリを引き続き使用します。";
 "update.preserved" = "設定とHUDの位置を維持しました。";
-"update.autoCheck" = "アップデートを自動インストール";
-"update.installSoon" = "まもなくインストールして再起動します。";
+"update.autoCheck" = "アップデートを自動で確認してダウンロード";
 "stratum.history" = "履歴";
 "settings.panelTheme" = "テーマ";
 "history.scans" = "観測 %@回";

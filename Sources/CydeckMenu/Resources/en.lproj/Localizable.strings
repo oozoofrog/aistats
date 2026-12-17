@@ -356,13 +356,12 @@
 "update.invalid" = "Verification failed";
 "update.restored" = "Restored previous version";
 "update.failed" = "Install failed";
-"update.automatic" = "Restarts automatically.";
+"update.cubeHint" = "Click the cube to install and relaunch.";
 "update.autoRetry" = "Retrying automatically";
 "update.location" = "Check app write access.";
 "update.kept" = "Current app unchanged.";
 "update.preserved" = "Settings and HUD position kept.";
-"update.autoCheck" = "Install Updates Automatically";
-"update.installSoon" = "Installing shortly. Cydeck will reopen.";
+"update.autoCheck" = "Check for and Download Updates Automatically";
 "stratum.history" = "History";
 "settings.panelTheme" = "Theme";
 "history.scans" = "%@ scans";

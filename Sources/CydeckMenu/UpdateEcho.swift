@@ -344,11 +344,10 @@ struct UpdateSignal: SwiftalView {
     var pulse: Double? = nil
     var moving = false
     var versionLine: String?
-    var automaticInstall = false
 
     var body: some SwiftalView {
         let (action, hint) = L10n.withLocale(language.rawValue) {
-            (L10n.text("update.installAction"), L10n.text(automaticInstall ? "update.installSoon" : "update.automatic"))
+            (L10n.text("update.installAction"), L10n.text("update.cubeHint"))
         }
         return ZStack(alignment: .topLeading) {
             UpdateArtwork(echo: echo, pose: pose, size: size, animated: animated,

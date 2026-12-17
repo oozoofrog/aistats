@@ -356,13 +356,12 @@
 "update.invalid" = "Verificación fallida";
 "update.restored" = "Versión anterior restaurada";
 "update.failed" = "Error de instalación";
-"update.automatic" = "Reinicio automático al instalar.";
+"update.cubeHint" = "Haz clic en el cubo para instalar.";
 "update.autoRetry" = "Reintento automático";
 "update.location" = "Revisa ubicación y permisos.";
 "update.kept" = "La app actual sigue activa.";
 "update.preserved" = "Se mantienen los ajustes y la posición del HUD.";
-"update.autoCheck" = "Instalar actualizaciones automáticamente";
-"update.installSoon" = "Se instalará y reiniciará en breve.";
+"update.autoCheck" = "Buscar y descargar actualizaciones automáticamente";
 "stratum.history" = "Historial";
 "settings.panelTheme" = "Tema";
 "history.scans" = "%@ muestras";

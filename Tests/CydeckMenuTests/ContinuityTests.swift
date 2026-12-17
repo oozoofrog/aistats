@@ -90,6 +90,11 @@ struct ContinuityTests {
         let orbit = try #require(rebooted.notice)
         #expect(orbit.phase == .ready && orbit.verifiedAt == ready.verifiedAt)
         #expect(f.checks == 1 && f.stages == 1 && f.validations == 2 && f.commits == 0)
+        await rebooted.checkIfDue()
+        f.time += 86_400
+        await rebooted.checkIfDue()
+        #expect(rebooted.notice == orbit && f.commits == 0 && f.checks == 3)
+        #expect(f.storage.load()?.approval == nil)
         await rebooted.act(orbit)?.value
         #expect(f.commits == 1)
     }
@@ -208,7 +213,7 @@ struct ContinuityTests {
         f.exhaustRetries = false
         await updates.act(stopped)?.value
         #expect(updates.notice?.phase == .ready)
-        #expect(f.stages == 2 && f.commits == 0 && updates.scheduledInstall == nil)
+        #expect(f.stages == 2 && f.commits == 0 && !updates.replacing)
         await updates.shutdown()
     }
 

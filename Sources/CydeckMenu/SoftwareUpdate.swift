@@ -94,12 +94,11 @@ struct UpdateNotice: Equatable, Sendable {
     /// Shared by the panel and alert. Reopening an offer must not replay its pulse.
     var verifiedAt: Double? = nil
     var transit: UpdateTransit? = nil
-    var automaticInstall = false
     var diagnostic: String?
 
     var detail: String {
         switch phase {
-        case .ready: return L10n.text(automaticInstall ? "update.installSoon" : "update.automatic")
+        case .ready: return L10n.text("update.cubeHint")
         case .unavailable: return diagnostic ?? versionLine
         case .downloading(let n):
             let total = Double(release?.bytes ?? 0) / 1_000_000
@@ -138,9 +137,6 @@ final class SoftwareUpdate {
             try await UpdateInstaller.commit($0, installed: Bundle.main.bundleURL, launch: $1)
         }
         var terminate: @MainActor () -> Void = { NSApp.terminate(nil) }
-        var waitForInstall: @MainActor () async throws -> Void = {
-            try await Task.sleep(for: .seconds(12))
-        }
     }
 
     private let operations: Operations
@@ -163,7 +159,6 @@ final class SoftwareUpdate {
     private var lastHint: Double?
     private var lastLookup: Double?
     private var currentSignalAt: Double?
-    private(set) var scheduledInstall: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
     private(set) var notice: UpdateNotice?
     private let alert = UpdateAlert()
@@ -188,10 +183,6 @@ final class SoftwareUpdate {
         set {
             defaults.set(!newValue, forKey: "update.disableChecks")
             if !newValue && automaticPreparation { preparation?.cancel() }
-            if !newValue {
-                cancelScheduledInstall()
-                if notice?.automaticInstall == true { show(.ready) }
-            }
             if polling != nil { restartStream() }
         }
     }
@@ -473,10 +464,7 @@ final class SoftwareUpdate {
             try Task.checkCancellation()
             let manual = !automaticPreparation
             if let prepared, prepared.release == latest {
-                scheduleInstall()
-                if manual || notice?.automaticInstall != (scheduledInstall != nil) {
-                    show(.ready, notify: manual)
-                }
+                if manual { show(.ready, notify: true) }
                 return
             }
 
@@ -498,7 +486,6 @@ final class SoftwareUpdate {
             await obsolete?.discard()
             try Task.checkCancellation()
             try await prepareOffer(latest)
-            scheduleInstall()
             show(.ready)
         } catch {
             if Task.isCancelled {
@@ -533,7 +520,6 @@ final class SoftwareUpdate {
 
     private func show(_ phase: UpdatePhase?, notify: Bool = false, transit: UpdateTransit? = nil,
                       deadline: Double? = nil, diagnostic: String? = nil) {
-        if phase != .ready { cancelScheduledInstall() }
         defer { updateSound?.setNotice(notice) }
         let previous = notice?.phase
         expiration = nil
@@ -541,7 +527,7 @@ final class SoftwareUpdate {
         notice = phase.map {
             UpdateNotice(phase: $0, release: offer, attemptID: attemptID,
                          verifiedAt: $0 == .ready || transit != nil ? verifiedAt : nil, transit: transit,
-                         automaticInstall: $0 == .ready && scheduledInstall != nil, diagnostic: diagnostic)
+                         diagnostic: diagnostic)
         }
         panel?.softwareUpdate = notice
         guard let notice else { alert.close(); persist(); return }
@@ -573,40 +559,12 @@ final class SoftwareUpdate {
         if notice != nil { persist() }
     }
 
-    private func cancelScheduledInstall() {
-        scheduledInstall?.cancel()
-        scheduledInstall = nil
-    }
-
-    /// Schedule only after an authoritative feed check. Restoring a cached
-    /// ready state alone must never start an unattended exchange.
-    private func scheduleInstall() {
-        guard automaticChecks, !stopping, !Task.isCancelled, scheduledInstall == nil,
-              let attemptID, let staged = prepared else { return }
-        let wait = operations.waitForInstall
-        scheduledInstall = Task { [weak self] in
-            do { try await wait() } catch { return }
-            guard let self, !Task.isCancelled, !self.stopping, self.automaticChecks,
-                  let shown = self.notice, shown.attemptID == attemptID,
-                  shown.automaticInstall, shown.release == staged.release,
-                  self.prepared?.folder == staged.folder else { return }
-            self.scheduledInstall = nil
-            let useAlert = self.panel?.isExposed != true && self.alert.isExposed
-            await self.accept(shown, fromAlert: useAlert, automatic: true)?.value
-        }
-    }
-
     /// The panel and alert must both present the current offer. Retries only prepare another candidate.
     @discardableResult
     func act(_ presented: UpdateNotice, fromAlert: Bool = false) -> Task<Void, Never>? {
-        accept(presented, fromAlert: fromAlert, automatic: false)
-    }
-
-    private func accept(_ presented: UpdateNotice, fromAlert: Bool, automatic: Bool) -> Task<Void, Never>? {
         guard !stopping, notice == presented, presented.phase.action != nil else { return nil }
         guard presented.phase == .ready else { return beginCheck(manual: true) }
         guard let prepared, prepared.release == presented.release else { return nil }
-        cancelScheduledInstall()
         preparation?.cancel() // A background metadata refresh may still be in flight.
         self.prepared = nil
         handoff = nil
@@ -619,9 +577,6 @@ final class SoftwareUpdate {
             }
         }
         if !fromAlert { alert.close() }
-        // Automatic installs never manufacture a durable click. A restart
-        // before the swap will require another feed check and verification.
-        if automatic { return install(prepared, click: nil, notify: false) }
         let click = UpdateStorage.Approval(id: UUID(), release: prepared.release, time: now())
         if storage != nil {
             do { try click.record(in: prepared) }
@@ -630,10 +585,10 @@ final class SoftwareUpdate {
         return install(prepared, click: click, notify: false)
     }
 
-    private func install(_ prepared: UpdateInstaller.Prepared, click: UpdateStorage.Approval?,
+    private func install(_ prepared: UpdateInstaller.Prepared, click: UpdateStorage.Approval,
                          notify: Bool) -> Task<Void, Never> {
         approval = click
-        let commit = min(click?.time ?? now(), now())
+        let commit = min(click.time, now())
         show(.installing, notify: notify, transit: handoff == nil ? nil : .departing(commit: commit, release: nil))
         return Task {
             do {
@@ -680,7 +635,6 @@ final class SoftwareUpdate {
         updateSound?.setNotice(nil)
         polling?.cancel()
         stream?.cancel()
-        cancelScheduledInstall()
         expiry?.cancel()
         preparation?.cancel()
         await preparation?.value

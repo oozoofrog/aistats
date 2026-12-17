@@ -356,13 +356,12 @@
 "update.invalid" = "Błąd weryfikacji";
 "update.restored" = "Przywrócono starą wersję";
 "update.failed" = "Błąd instalacji";
-"update.automatic" = "Automatyczny restart aplikacji.";
+"update.cubeHint" = "Kliknij kostkę, aby zainstalować.";
 "update.autoRetry" = "Ponawianie próby";
 "update.location" = "Sprawdź folder i uprawnienia.";
 "update.kept" = "Obecna wersja nadal działa.";
 "update.preserved" = "Zachowano ustawienia i pozycję HUD.";
-"update.autoCheck" = "Instaluj aktualizacje automatycznie";
-"update.installSoon" = "Za chwilę instalacja i ponowne uruchomienie.";
+"update.autoCheck" = "Automatycznie sprawdzaj i pobieraj uaktualnienia";
 "stratum.history" = "Historia";
 "settings.panelTheme" = "Motyw";
 "history.scans" = "Pomiary %@";

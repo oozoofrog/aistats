@@ -356,13 +356,12 @@
 "update.invalid" = "서명 또는 파일 확인 실패";
 "update.restored" = "이전 버전으로 복구했습니다";
 "update.failed" = "설치 실패";
-"update.automatic" = "설치 후 자동으로 다시 열립니다.";
+"update.cubeHint" = "큐브를 누르면 설치 후 다시 열립니다.";
 "update.autoRetry" = "자동 재시도 중";
 "update.location" = "앱 위치와 쓰기 권한을 확인하세요.";
 "update.kept" = "기존 앱을 계속 사용합니다.";
 "update.preserved" = "설정과 HUD 위치를 유지했습니다.";
-"update.autoCheck" = "업데이트 자동 설치";
-"update.installSoon" = "잠시 후 설치하고 다시 엽니다.";
+"update.autoCheck" = "업데이트 자동 확인 및 다운로드";
 "stratum.history" = "기록";
 "settings.panelTheme" = "테마";
 "history.scans" = "관측 %@회";

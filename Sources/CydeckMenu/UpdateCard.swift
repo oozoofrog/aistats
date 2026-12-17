@@ -44,7 +44,7 @@ struct UpdateCard: SwiftalView {
             Canvas { frame, out in
                 L10n.withLocale(language.rawValue) {
                     if alert { drawAlert(&out, frame) }
-                    else if notice.phase.action == nil { drawBadge(&out, frame) }
+                    else if notice.phase.action == nil || notice.phase == .ready { drawBadge(&out, frame) }
                 }
             }
             .frame(width: width, height: height)
@@ -65,9 +65,9 @@ struct UpdateCard: SwiftalView {
                                       side: signalWidth * UpdateEcho.package.width / 150)
                 UpdateSignal(echo: echo, pose: pose, size: Size2D(width: width, height: height), options: options,
                              animated: !options.reduceMotion, install: install, language: language, pulse: notice.verifiedAt,
-                             versionLine: notice.versionLine, automaticInstall: notice.automaticInstall)
+                             versionLine: notice.versionLine)
             }
-            if !(alert && notice.phase == .ready), let action = notice.phase.action {
+            if notice.phase != .ready, let action = notice.phase.action {
                 Canvas { frame, out in
                     L10n.withLocale(language.rawValue) { drawAction(&out, frame, action) }
                 }
@@ -82,34 +82,17 @@ struct UpdateCard: SwiftalView {
     }
 
     private func drawAction(_ out: inout PrimitiveEmitter, _ frame: Rect2D, _ action: String) {
-        let ready = notice.phase == .ready
         let ink = alert ? Ink.ground.rgba : color
         out.chamferRect(frame, cut: 4, fill: alert ? color : Ink.ground.rgba)
-        if !options.reduceMotion && !options.increaseContrast && ready {
-            out.effect(.init(kind: .shimmer, speed: 0.48), in: frame,
-                       color: (alert ? Ink.text : Ink.cyan).rgba.opacity(0.28), cornerRadius: 5)
-        }
         let font = FontSpec(size: alert ? 13 : 11.5, weight: .bold)
-        let chevron = ready && CoreTextMeasurer.shared.measure(action, font: font).width + 23 <= frame.width
-        let inset: Float = chevron ? 18 : 3
-        if chevron {
-            let x = frame.x + 11, y = frame.y + frame.height / 2
-            for offset: Float in [-2, 2] {
-                let mid = Point2D(x: x, y: y + offset - 1.5)
-                for d: Float in [-4, 4] {
-                    out.line(from: Point2D(x: x + d, y: y + offset + 1.5), to: mid,
-                             color: alert ? ink : Ink.cyan.rgba, width: 1.45, glow: 0)
-                }
-            }
-        }
         let detailFont = FontSpec(size: 8.5)
-        let retryDetail = !ready && !alert && CoreTextMeasurer.shared.measure(notice.phase.title, font: detailFont).width <= frame.width - 6
+        let retryDetail = !alert && CoreTextMeasurer.shared.measure(notice.phase.title, font: detailFont).width <= frame.width - 6
         if retryDetail {
             out.fitted(notice.phase.title, Rect2D(x: frame.x + 3, y: frame.y, width: frame.width - 6, height: 11),
                        detailFont, Ink.text.rgba, alignment: .center)
         }
-        fitBadge(&out, action, Rect2D(x: frame.x + inset, y: frame.y + (retryDetail ? 10 : 0),
-                                  width: frame.width - inset - 3, height: frame.height - (retryDetail ? 10 : 0)),
+        fitBadge(&out, action, Rect2D(x: frame.x + 3, y: frame.y + (retryDetail ? 10 : 0),
+                                  width: frame.width - 6, height: frame.height - (retryDetail ? 10 : 0)),
                    font, ink)
     }
 
@@ -192,7 +175,7 @@ struct UpdateCard: SwiftalView {
             }
             out.fitted(notice.detail, rect(width - textWidth - 16, 177, textWidth, 18), mono, Ink.text.rgba)
         } else if hasSignal {
-            out.fitted(phase.action ?? phase.title, rect(16, 173, width - 32, 24),
+            out.fitted(phase == .ready ? notice.detail : phase.title, rect(16, 173, width - 32, 24),
                        FontSpec(size: 14, weight: .bold), color, alignment: .center)
         } else {
             let hint = notice.detail == notice.versionLine ? L10n.text("update.source") : notice.detail

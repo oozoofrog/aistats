@@ -286,7 +286,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
                 let pose = UpdatePose.device(geo, blend: state.implantBlend)
                 UpdateSignal(echo: echo, pose: pose, size: size, options: options, animated: state.animated,
                              install: { actions.onUpdate(notice) }, language: state.language,
-                             pulse: notice.verifiedAt, automaticInstall: notice.automaticInstall)
+                             pulse: notice.verifiedAt)
                     .zIndex(1)
             }
             if !state.hideSharedElements && state.implantBlend >= 0.5 {

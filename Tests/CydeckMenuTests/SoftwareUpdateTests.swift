@@ -69,7 +69,12 @@ struct SoftwareUpdateTests {
                     let engine = SwiftalEngine(root: card, viewport: size)
                     let scene = engine.buildSceneSync()
                     let action = scene.accessibilityNodes.first { $0.identifier == "update.install" }
-                    #expect((action != nil) == (phase.action != nil))
+                    // Only the alert contains a cube. A plain header badge cannot install.
+                    #expect((action != nil) == (phase == .ready ? alert : phase.action != nil))
+                    if phase == .ready {
+                        _ = engine.handleTap(at: Point2D(x: 2, y: 2))
+                        #expect(taps.value == 0)
+                    }
                     #expect(scene.accessibilityNodes.contains { $0.identifier == "update.dismiss" } == (alert && phase != .ready))
                     if let box = action?.frame {
                         #expect(box.maxX <= size.width && box.maxY <= size.height)
@@ -513,9 +518,9 @@ struct SoftwareUpdateTests {
         }
     }
 
-    /// Install in a disposable copy without any synthetic UI action or shortened grace period.
+    /// Wait past the former 12-second timer on a disposable signed app before activating its cube.
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["CYDECK_UPDATE_PRIOR"] != nil))
-    func automaticInstallOfSignedRelease() async throws {
+    func signedReleaseWaitsForCubeActivation() async throws {
         let prior = try #require(ProcessInfo.processInfo.environment["CYDECK_UPDATE_PRIOR"])
         let dir = try sandbox()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -541,13 +546,27 @@ struct SoftwareUpdateTests {
         let subject = SoftwareUpdate(operations: operations, defaults: defaults, storage: storage)
         await subject.check()
         let target = try #require(subject.notice?.release?.version)
-        let install = try #require(subject.scheduledInstall)
+        let ready = try #require(subject.notice)
+        #expect(ready.phase == .ready)
+        subject.hideAlert()
+        try await Task.sleep(for: .seconds(15))
+        #expect(!finished)
+        #expect(NSDictionary(contentsOf: info)?["CFBundleShortVersionString"] as? String == current)
+        if finished {
+            try await probe.finish()
+            return
+        }
+        #expect(subject.notice == ready)
+        #expect(storage.load()?.approval == nil)
+        print("No exchange before cube activation after 15 seconds on \(current)")
+        let install = try #require(subject.act(ready))
+        #expect(subject.act(ready) == nil)
         await install.value
         #expect(finished)
         try await probe.finish()
         #expect(NSDictionary(contentsOf: info)?["CFBundleShortVersionString"] as? String == target)
         try UpdateInstaller.verifySignature(installed, identifier: UpdateInstaller.bundleID)
-        print("Automatic installation from \(current) to \(target) verified")
+        print("Cube-confirmed installation from \(current) to \(target) verified")
     }
 
     /// Exercise the complete public download → atomic replacement → relaunch pipeline against a

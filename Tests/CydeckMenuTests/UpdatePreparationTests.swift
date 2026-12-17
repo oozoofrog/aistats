@@ -22,12 +22,9 @@ struct UpdatePreparationTests {
         var lastFolder: URL?
         var subject: SoftwareUpdate!
 
-        init(installGate: AsyncStream<Void>? = nil) throws {
+        init() throws {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             var operations = SoftwareUpdate.Operations()
-            if let installGate {
-                operations.waitForInstall = { for await _ in installGate { break } }
-            }
             operations.latest = { [unowned self] in
                 checks += 1
                 try await duringLookup?()
@@ -103,7 +100,7 @@ struct UpdatePreparationTests {
         #expect(f.stages == (expected == .ready ? 1 : 0))
         #expect(updates.notice?.phase == expected)
         #expect(updates.notice?.diagnostic == (expected == .unavailable ? diagnostic : nil))
-        #expect((updates.scheduledInstall != nil) == (expected == .ready))
+        #expect(f.commits == 0 && f.terminations == 0)
         await updates.shutdown()
     }
 
@@ -121,7 +118,7 @@ struct UpdatePreparationTests {
         #expect(f.terminations == 1 && updates.notice == nil)
     }
 
-    @Test func twoSurfacesShareOneActionDuringTheGracePeriod() async throws {
+    @Test func twoSurfacesShareOneCubeActionUntilConfirmed() async throws {
         let f = try Fixture()
         let updates = try #require(f.subject)
         await updates.check()
@@ -142,10 +139,8 @@ struct UpdatePreparationTests {
         #expect(updates.notice == nil)
     }
 
-    @Test func aHintOnlyTriggersOneAuthoritativeCheckAndOneInstall() async throws {
-        let (stream, gate) = AsyncStream<Void>.makeStream()
-        defer { gate.finish() }
-        let f = try Fixture(installGate: stream)
+    @Test func releaseHintsPrepareOnceAndWaitForTheDisplayedCube() async throws {
+        let f = try Fixture()
         let updates = try #require(f.subject)
         await updates.receiveReleaseHint("1.0.0")
         await updates.receiveReleaseHint("99.0.0/other")
@@ -153,56 +148,55 @@ struct UpdatePreparationTests {
         await updates.checkIfDue()
         #expect(f.checks == 0)
         await updates.receiveReleaseHint("88.0.0")
-        let task = try #require(updates.scheduledInstall)
+        let ready = try #require(updates.notice)
+        updates.hideAlert()
         await updates.receiveReleaseHint("88.0.0")
-        #expect(updates.notice?.release == f.offer)
-        #expect(f.commits == 0)
-        gate.yield()
-        await task.value
-        #expect(f.checks == 1 && f.stages == 1)
+        #expect(ready.phase == .ready && ready.release == f.offer)
+        #expect(updates.notice == ready)
+        #expect(f.checks == 1 && f.stages == 1 && f.commits == 0 && f.terminations == 0)
+        await updates.act(ready, fromAlert: true)?.value
         #expect(f.commits == 1 && f.terminations == 1)
         #expect(updates.notice == nil)
     }
 
-    @Test func disabledChecksCancelAutoInstallButKeepManualInstallAvailable() async throws {
+    @Test func togglingAutomaticChecksNeverConfirmsTheCube() async throws {
         let f = try Fixture()
         let updates = try #require(f.subject)
         await updates.check()
-        let pending = try #require(updates.scheduledInstall)
-        #expect(updates.notice?.automaticInstall == true)
+        let ready = try #require(updates.notice)
         updates.automaticChecks = false
-        await pending.value
         await updates.receiveReleaseHint("10.0.0")
         await updates.didWake()
-        #expect(f.checks == 1 && f.commits == 0 && updates.scheduledInstall == nil)
-        let notice = try #require(updates.notice)
-        #expect(!notice.automaticInstall)
-        await updates.act(notice)?.value
+        #expect(f.checks == 1 && f.commits == 0)
+        updates.automaticChecks = true
+        await updates.check()
+        #expect(updates.notice == ready && f.commits == 0 && f.stages == 1)
+        await updates.act(ready)?.value
         #expect(f.commits == 1)
     }
 
-    @Test func failedVerificationAndWithdrawalNeverAutoInstall() async throws {
+    @Test func failedVerificationAndWithdrawalCannotBeConfirmed() async throws {
         let f = try Fixture()
         let updates = try #require(f.subject)
         f.failPreparation = true
         await updates.check()
-        #expect(updates.scheduledInstall == nil)
+        #expect(updates.notice?.phase == .failed(.invalid))
         f.failPreparation = false
         await updates.check()
-        let pending = try #require(updates.scheduledInstall)
+        let withdrawn = try #require(updates.notice)
         f.offer = nil
         await updates.check()
-        await pending.value
-        #expect(updates.scheduledInstall == nil && f.commits == 0)
+        #expect(updates.act(withdrawn) == nil)
+        #expect(updates.notice == nil && f.commits == 0)
     }
 
-    @Test func shutdownCancelsInstallationDuringTheGracePeriod() async throws {
+    @Test func shutdownLeavesAnUnconfirmedUpdateUninstalled() async throws {
         let f = try Fixture()
         let updates = try #require(f.subject)
         await updates.check()
-        let pending = try #require(updates.scheduledInstall)
+        let ready = try #require(updates.notice)
         await updates.shutdown()
-        await pending.value
+        #expect(updates.act(ready) == nil)
         #expect(f.commits == 0 && f.terminations == 0)
     }
 

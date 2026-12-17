@@ -356,13 +356,12 @@
 "update.invalid" = "Verifica non riuscita";
 "update.restored" = "Versione ripristinata";
 "update.failed" = "Installazione non riuscita";
-"update.automatic" = "Riavvio automatico al termine.";
+"update.cubeHint" = "Fai clic sul cubo per installare.";
 "update.autoRetry" = "Nuovo tentativo automatico";
 "update.location" = "Controlla cartella e permessi.";
 "update.kept" = "Resta attiva la versione attuale.";
 "update.preserved" = "Impostazioni e posizione HUD mantenute.";
-"update.autoCheck" = "Installa aggiornamenti automaticamente";
-"update.installSoon" = "Installazione e riavvio a breve.";
+"update.autoCheck" = "Cerca e scarica automaticamente gli aggiornamenti";
 "stratum.history" = "Cronologia";
 "settings.panelTheme" = "Tema";
 "history.scans" = "%@ campioni";

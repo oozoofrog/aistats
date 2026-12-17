@@ -356,13 +356,12 @@
 "update.invalid" = "验证失败";
 "update.restored" = "已恢复上一版本";
 "update.failed" = "安装失败";
-"update.automatic" = "安装后自动重新启动。";
+"update.cubeHint" = "点击立方体安装并重新打开 Cydeck。";
 "update.autoRetry" = "正在自动重试";
 "update.location" = "请检查应用位置和写入权限。";
 "update.kept" = "继续使用当前版本。";
 "update.preserved" = "已保留设置和 HUD 位置。";
-"update.autoCheck" = "自动安装更新";
-"update.installSoon" = "即将安装并重新启动应用。";
+"update.autoCheck" = "自动检查并下载更新";
 "stratum.history" = "历史记录";
 "settings.panelTheme" = "主题";
 "history.scans" = "采样 %@ 次";
