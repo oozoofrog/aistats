@@ -16,7 +16,7 @@ struct UpdatePreparationTests {
         var terminations = 0
         var failPreparation = false
         var failCommit: UpdateFailure?
-        var duringLookup: (() -> Void)?
+        var duringLookup: (() async throws -> Void)?
         var afterVerification: (() -> Void)?
         var lastProgress: UpdateInstaller.Progress?
         var lastFolder: URL?
@@ -30,7 +30,7 @@ struct UpdatePreparationTests {
             }
             operations.latest = { [unowned self] in
                 checks += 1
-                duringLookup?()
+                try await duringLookup?()
                 return offer
             }
             operations.prepare = { [unowned self] release, report in
@@ -72,6 +72,39 @@ struct UpdatePreparationTests {
             UserDefaults.standard.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: root)
         }
+    }
+
+    @Test(arguments: [UpdatePhase.current, .unavailable, .ready])
+    func manualCheckDuringBackgroundLookupShowsProgressAndResult(expected: UpdatePhase) async throws {
+        let f = try Fixture()
+        let updates = try #require(f.subject)
+        if expected != .ready { f.offer = nil }
+        let (started, start) = AsyncStream<Void>.makeStream()
+        let (response, finish) = AsyncStream<Void>.makeStream()
+        let diagnostic = "GitHub · HTTP 503 / Cydeck · DNS"
+        f.duringLookup = {
+            start.finish()
+            for await _ in response {}
+            if expected == .unavailable { throw UpdateRelease.LookupFailure(detail: diagnostic) }
+        }
+        let background = Task { await updates.check() }
+        for await _ in started {}
+        #expect(updates.notice == nil)
+
+        // The main actor can release the lookup once the manual check suspends.
+        let reply = Task { @MainActor in
+            #expect(updates.notice?.phase == .checking)
+            finish.finish()
+        }
+        await updates.check(manual: true)
+        await reply.value
+        await background.value
+        #expect(f.checks == 1)
+        #expect(f.stages == (expected == .ready ? 1 : 0))
+        #expect(updates.notice?.phase == expected)
+        #expect(updates.notice?.diagnostic == (expected == .unavailable ? diagnostic : nil))
+        #expect((updates.scheduledInstall != nil) == (expected == .ready))
+        await updates.shutdown()
     }
 
     @Test func acceptingTheDisplayedReleaseWinsOverAPendingMetadataRefresh() async throws {

@@ -23,7 +23,7 @@ brew install --cask oozoofrog/tap/cydeck && open -a Cydeck
 
 | Get it | Link |
 |---|---|
-| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.12.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.12.0/Cydeck-1.12.0-universal.dmg) |
+| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.12.1-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.12.1/Cydeck-1.12.1-universal.dmg) |
 | Landing page | [oozoofrog.dev/cydeck](https://oozoofrog.dev/cydeck/) |
 | Swiftal, the open-source background-layout Metal UI DSL that draws the HUD and charts | [github.com/oozoofrog/Swiftal](https://github.com/oozoofrog/Swiftal) |
 
@@ -39,7 +39,7 @@ Choose **HIS** in Settings to see readings directly on the internal hardware lay
 
 ### Updating Cydeck
 
-Starting with 1.12.0, **Install Updates Automatically** is enabled by default. To opt out, uncheck it in the menu bar menu. This also closes the update connection and cancels any pending automatic install before replacement starts. You can still check manually and select the cube to install. Users of earlier versions need to complete the upgrade to 1.12.0 once using the existing cube, DMG or Homebrew.
+Starting with 1.12.0, **Install Updates Automatically** is enabled by default. To opt out, uncheck it in the menu bar menu. This also closes the update connection and cancels any pending automatic install before replacement starts. You can still check manually and select the cube to install. Users of earlier versions need to upgrade once to 1.12.0 or later using the existing cube, DMG or Homebrew.
 
 While running, Cydeck listens for public version announcements at `cydeck-updates.oozoofrog.dev`. The stream carries only a version number. The client sends no device token or project data. As with any HTTPS request, network providers can see connection metadata such as the IP address. The app checks the small update file hosted on GitHub when a newer version is announced. If GitHub is unreachable, the client can retrieve the same public metadata from the announcement server for up to 30 minutes after its last successful refresh. The image still comes from the fixed GitHub release URL. Checks at launch, on wake and roughly every six hours cover missed announcements. Recent checks and an up-to-date signal suppress redundant requests.
 
@@ -155,7 +155,7 @@ Cydeck checks GitHub Releases after launch and every six hours. Hardware reading
 Choose one connection method per client. Your client can read local hardware metrics and information about your processes.
 
 - **VS Code** — Install Cydeck in `/Applications`, then select **Add to VS Code** on the [setup page](https://oozoofrog.dev/cydeck/#connect). Review the local command before accepting.
-- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 14+](https://github.com/oozoofrog/cydeck/releases/download/v1.12.0/Cydeck-1.12.0-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
+- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 14+](https://github.com/oozoofrog/cydeck/releases/download/v1.12.1/Cydeck-1.12.1-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
 - **Other stdio clients** — Set the command to `/Applications/Cydeck.app/Contents/MacOS/cydeck` and the arguments to `["mcp"]`. Adjust the path if you moved the app.
 
 Homebrew also installs the CLI on your PATH. To register it from Terminal, run one of the following commands.

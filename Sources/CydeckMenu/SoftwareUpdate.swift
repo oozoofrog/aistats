@@ -440,32 +440,38 @@ final class SoftwareUpdate {
     private func beginCheck(manual: Bool) -> Task<Void, Never>? {
         guard !stopping, !replacing, notice?.transit == nil, manual || automaticChecks,
               notice?.phase != .failed(.recovery) else { return nil }
-        if let preparation {
-            if manual, let phase = notice?.phase { show(phase, notify: true) }
-            return preparation
+        let previous = offer
+        if manual {
+            // A menu request can join a silent lookup while it is awaiting the network.
+            // Keep one transfer, but report its result to the user who asked for it.
+            automaticPreparation = false
+            manualOffer = true
+            if preparation != nil, let phase = notice?.phase,
+               phase.busy || phase == .ready || phase == .checking {
+                show(phase, notify: true)
+            } else if prepared == nil {
+                offer = nil
+                attemptID = UUID()
+                show(.checking, notify: true)
+            }
         }
+        if let preparation { return preparation }
         automaticPreparation = !manual
         let task = Task {
             defer { preparation = nil }
-            await prepareLatest(manual: manual)
+            await prepareLatest(previous: previous)
         }
         preparation = task
         return task
     }
 
-    private func prepareLatest(manual: Bool) async {
+    private func prepareLatest(previous: UpdateRelease?) async {
         guard !Task.isCancelled else { return }
         lastLookup = now()
-        let previous = offer
-        if manual && prepared == nil {
-            manualOffer = true
-            offer = nil
-            attemptID = UUID()
-            show(.checking, notify: true)
-        }
         do {
             let latest = try await operations.latest()
             try Task.checkCancellation()
+            let manual = !automaticPreparation
             if let prepared, prepared.release == latest {
                 scheduleInstall()
                 if manual || notice?.automaticInstall != (scheduledInstall != nil) {
@@ -499,10 +505,10 @@ final class SoftwareUpdate {
                 if !stopping && (notice?.phase == .checking || (notice?.phase.busy == true && !replacing)) { show(nil) }
             } else if prepared != nil {
                 // A failed metadata refresh does not invalidate a previous verified download.
-                if manual { show(.ready, notify: true) }
+                if !automaticPreparation { show(.ready, notify: true) }
             } else if let failure = error as? UpdateFailure {
                 show(.failed(failure))
-            } else if manual || notice?.phase.busy == true {
+            } else if !automaticPreparation || notice?.phase.busy == true {
                 if let lookup = error as? UpdateRelease.LookupFailure {
                     show(.unavailable, diagnostic: lookup.detail)
                 } else if storage != nil && offer != nil && error is URLError { show(.offline) }
