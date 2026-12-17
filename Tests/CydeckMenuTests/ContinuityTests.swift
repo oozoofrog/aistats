@@ -22,6 +22,7 @@ struct ContinuityTests {
         var validations = 0
         var commits = 0
         var invalid = false
+        var exhaustRetries = false
 
         init() throws {
             storage = UpdateStorage(root: FileManager.default.temporaryDirectory.appendingPathComponent(id))
@@ -34,7 +35,12 @@ struct ContinuityTests {
             ops.latest = { [self] in checks += 1; return release }
             ops.prepare = { [self] release, report in
                 stages += 1
-                await report(.downloading(0))
+                await report(.downloading(storage.downloaded(release)))
+                if exhaustRetries {
+                    await report(.offline)
+                    await report(.downloading(storage.downloaded(release)))
+                    throw URLError(.networkConnectionLost)
+                }
                 await report(.verifying)
                 let candidate = UpdateInstaller.Prepared(release: release, folder: try storage.workspace(for: release))
                 try UpdateStorage.directory(candidate.candidate)
@@ -179,6 +185,31 @@ struct ContinuityTests {
         let next = f.controller()
         next.restoreSavedState()
         #expect(next.notice?.phase == .failed(.recovery) && next.notice?.phase.action == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func exhaustedDownloadOffersManualRetryAndKeepsPartialBytes(restoring: Bool) async throws {
+        let f = try Fixture()
+        let file = try f.storage.workspace(for: f.release).appendingPathComponent(f.release.fileName)
+        try Data(repeating: 42, count: 38).write(to: file)
+        let updates = f.controller()
+        updates.automaticChecks = false
+        f.exhaustRetries = true
+        if restoring {
+            try f.seed(.offline)
+            await updates.restoreSavedState()?.value
+        } else {
+            await updates.check(manual: true)
+        }
+        let stopped = try #require(updates.notice)
+        #expect(stopped.phase == .unavailable)
+        #expect(!stopped.phase.busy && stopped.phase.action != nil)
+        #expect(f.storage.downloaded(f.release) == 38)
+        f.exhaustRetries = false
+        await updates.act(stopped)?.value
+        #expect(updates.notice?.phase == .ready)
+        #expect(f.stages == 2 && f.commits == 0 && updates.scheduledInstall == nil)
+        await updates.shutdown()
     }
 
     @Test func transferResumesFromRealBytesAndNeverConvertsTimeToProgress() async throws {

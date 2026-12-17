@@ -423,7 +423,7 @@ final class SoftwareUpdate {
                 }
                 prepared = nil
                 if let candidate { await candidate.discard() }
-                if error is URLError { show(.offline) }
+                if error is URLError { show(.unavailable) }
                 else { show(.failed(error as? UpdateFailure ?? .install)) }
             }
         }
@@ -511,8 +511,9 @@ final class SoftwareUpdate {
             } else if !automaticPreparation || notice?.phase.busy == true {
                 if let lookup = error as? UpdateRelease.LookupFailure {
                     show(.unavailable, diagnostic: lookup.detail)
-                } else if storage != nil && offer != nil && error is URLError { show(.offline) }
-                else { show(error is URLError ? .unavailable : .failed(.install)) }
+                } else {
+                    show(error is URLError ? .unavailable : .failed(.install))
+                }
             }
         }
     }
