@@ -14,6 +14,8 @@ struct MacAnatomyLayout: Equatable {
     static let stageHeight = 3 * slotHeight + 2 * gap
 
     let factor: MacFormFactor
+    let historyBoard: HistoryBoard?
+    var onBoard: Bool { historyBoard != nil }
     let aspect: CGFloat
     let fans: [CGRect]
     let components: [MetricID: [CGRect]]
@@ -28,6 +30,7 @@ struct MacAnatomyLayout: Equatable {
 
     /// The chassis rect inside the schematic canvas.
     func board(in size: CGSize) -> CGRect {
+        if onBoard { return HistoryBoard.bounds(in: size) }
         let width = max(1, min(size.width - 18, (size.height - 26) * aspect))
         let height = width / aspect
         return CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
@@ -40,6 +43,7 @@ struct MacAnatomyLayout: Equatable {
 
     /// Callout trace from a slot card's edge to the component, in canvas points.
     func leader(_ id: MetricID, in size: CGSize) -> [CGPoint] {
+        guard !onBoard else { return [] }
         let row = CGFloat((MetricID.left.firstIndex(of: id) ?? MetricID.right.firstIndex(of: id)) ?? 0)
         let h = Self.slotHeight
         let start = CGPoint(x: id.onLeft ? 0 : size.width, y: h / 2 + row * (h + Self.gap))
@@ -88,14 +92,21 @@ struct MacAnatomyLayout: Equatable {
         return [start, CGPoint(x: elbow.x, y: start.y), elbow, CGPoint(x: elbow.x + sign * length, y: end.y), end]
     }
 
-    init(_ factor: MacFormFactor) {
+    init(_ factor: MacFormFactor, historyBoard: HistoryBoard? = nil) {
         self.factor = factor
+        self.historyBoard = historyBoard
         func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
             CGRect(x: x / 100, y: y / 100, width: w / 100, height: h / 100)
         }
         func cells(_ count: Int, top: CGFloat) -> [CGRect] {
             let step = 90 / CGFloat(count)
             return (0..<count).reversed().map { box(6 + CGFloat($0) * step, top, step - 2, 94 - top) }
+        }
+        if let historyBoard {
+            aspect = 1.25
+            fans = historyBoard.rotors
+            components = historyBoard.packages
+            return
         }
         switch factor {
         case .macMini:

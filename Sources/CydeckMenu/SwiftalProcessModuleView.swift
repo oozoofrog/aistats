@@ -150,6 +150,25 @@ struct SwiftalProcessModuleView: SwiftalView {
     private var detail: Ink { panel.theme.options.increaseContrast ? .text : .muted }
     private var boundary: Float { Float(panel.theme.boundary) }
 
+    private func color(_ ink: Ink) -> ColorRGBA {
+        panel.isHistoryScreen ? HistorySheet.inkColor(ink) : ink.rgba
+    }
+
+    // Live memory review shares TRACE and ORPHAN actions, including identity checks and confirmation.
+    var memoryReview: AnySwiftalView {
+        let value = controller.state.value
+        return AnySwiftalView(VStack(alignment: .leading, spacing: 12) {
+            if value.tab == .orphan {
+                orphanSettings(value).padding(horizontal: Float(S.cardInset), vertical: 0)
+                if let report = screen.orphans, OrphanDangerCard.isShown(report, results: screen.terminations) {
+                    dangerCard(report)
+                }
+            } else {
+                trace(value).padding(horizontal: Float(S.cardInset), vertical: 0)
+            }
+        }.padding(horizontal: Float(S.panelInset), vertical: 6))
+    }
+
     /// Whole module (heading, sort, tabs, body and danger card) in one column; used by fixtures and probes.
     var body: some SwiftalView {
         L10n.withLocale(panel.language.rawValue) {
@@ -286,6 +305,11 @@ struct SwiftalProcessModuleView: SwiftalView {
                       enabled: Bool = true, help: String? = nil, backdrop: Bool = true, covered: Bool? = nil,
                       adjust: (@Sendable (Int) -> Void)? = nil,
                       action: @escaping @Sendable () -> Void) -> AnySwiftalView {
+        if panel.isHistoryScreen {
+            return HistorySheet.control(id, role == .checkBox ? label : title, w, label: label, help: help,
+                                        role: role, selected: selected, enabled: enabled, options: panel.theme.options,
+                                        height: 24, destructive: ink == .danger, adjust: adjust, action: action)
+        }
         let on = selected && role == .radioButton
         let dark = covered ?? on
         let foreground: Ink = !enabled ? .muted : dark ? .ground : role == .radioButton ? .text : ink
@@ -310,11 +334,11 @@ struct SwiftalProcessModuleView: SwiftalView {
     private func line(_ text: String, _ w: Float, _ color: Ink, bold: Bool = false) -> AnySwiftalView {
         return AnySwiftalView(Text(text, lineLimit: 1, truncationMode: .middle)
             .font(FontSpec(size: 11, weight: bold ? .bold : .regular, monospacedDigits: true))
-            .foregroundColor(color.rgba).frame(width: w, height: 18, alignment: .leading))
+            .foregroundColor(self.color(color)).frame(width: w, height: 18, alignment: .leading))
     }
 
     private func message(_ text: String, _ color: Ink, id: String, inset: Float = 0, help: String? = nil) -> AnySwiftalView {
-        return AnySwiftalView(Text(text).font(FontSpec(size: 12)).foregroundColor(color.rgba)
+        return AnySwiftalView(Text(text).font(FontSpec(size: 12)).foregroundColor(self.color(color))
             .frame(width: width - inset, alignment: .leading)
             .accessibility(identifier: id, label: text, help: help, role: .staticText))
     }
@@ -325,10 +349,10 @@ struct SwiftalProcessModuleView: SwiftalView {
             let stride = (w + gap) / Float(slots)
             for i in 0..<slots {
                 var r = Rect2D(x: f.x + Float(i) * stride, y: f.y, width: stride - gap, height: 5)
-                out.roundedRect(r, fill: fraction == nil ? detail.rgba : Ink.track.rgba)
+                out.roundedRect(r, fill: panel.isHistoryScreen ? HistorySheet.rule : (fraction == nil ? detail.rgba : Ink.track.rgba))
                 if let fraction {
                     r.width *= Float(HeatBar.fill(fraction, slot: i, of: slots))
-                    if r.width > 0 { out.roundedRect(r, fill: ink.rgba) }
+                    if r.width > 0 { out.roundedRect(r, fill: color(ink)) }
                 }
             }
         }.frame(width: w, height: 5))
@@ -406,8 +430,9 @@ struct SwiftalProcessModuleView: SwiftalView {
             chip("process.decrease", "◂", 26, label: "− " + label, role: .button,
                  enabled: value.threshold > range.lowerBound) { controller.adjust(-1) }
             Text(number + " " + metric.thresholdUnit).font(FontSpec(size: 14, weight: .bold))
-                .foregroundColor(Ink.amber.rgba).frame(width: width - 108, height: 24)
-                .background(Ink.ground.rgba).chamfer(4, border: Ink.amber.rgba, borderWidth: boundary)
+                .foregroundColor(color(.amber)).frame(width: width - 108, height: 24)
+                .background(panel.isHistoryScreen ? HistorySheet.paper : Ink.ground.rgba)
+                .chamfer(panel.isHistoryScreen ? 0 : 4, border: color(.amber), borderWidth: panel.isHistoryScreen ? 0 : boundary)
                 .focusable(id: "process.threshold", onAdjust: { controller.adjust($0) })
                 .accessibility(identifier: "process.threshold", label: label,
                                value: number + " " + ThresholdStepper.spokenUnit(metric), help: help, role: .slider)
@@ -483,7 +508,7 @@ struct SwiftalProcessModuleView: SwiftalView {
         } ?? .none
         let agent = node.map { tree.agents.contains($0.pid) } ?? false
         let server = tree.sessions.contains { $0.serverPid == node?.pid }
-        let role = item.link ? "↗ " : agent ? "◆ " : server ? "▣ " : ""
+        let role = item.link ? (panel.isHistoryScreen ? "" : "↗ ") : agent ? "◆ " : server ? "▣ " : ""
         let title = role + item.title + (fault == .none ? "" : " ▲")
         let ink: Ink = item.section ? .cyan : ProcessHeat.ink(fault, calm: agent ? .green : .text)
         let prefix = String(item.prefix.suffix(narrow ? 6 : 8))
@@ -496,7 +521,7 @@ struct SwiftalProcessModuleView: SwiftalView {
             if indent > 0 {
                 Text(prefix, lineLimit: 1, truncationMode: .none)
                     .font(FontSpec(family: "JetBrainsMono-Regular", size: 11))
-                    .foregroundColor(detail.rgba)
+                    .foregroundColor(color(detail))
                     .frame(width: indent, height: 24, alignment: .leading)
             }
             if item.expandable {
@@ -516,8 +541,8 @@ struct SwiftalProcessModuleView: SwiftalView {
             }.frame(width: max(24, width - leadingUsed), height: 24, alignment: .leading)
                 .focusable(id: id, action: { controller.activate(item, tree: tree) })
                 .accessibility(identifier: id, label: name, isSelected: selected)
-        }.background(Ink.cyan.rgba.opacity(selected ? 0.18 : 0))
-            .proximityFocus(id: id, ink: ProcessHeat.ink(fault, calm: .cyan).rgba, cut: 3, options: panel.theme.options))
+        }.background(color(.cyan).opacity(selected ? 0.18 : 0))
+            .proximityFocus(id: id, ink: color(ProcessHeat.ink(fault, calm: .cyan)), cut: 3, options: panel.theme.options))
     }
 
     private func inspector(_ origin: ProcessOrigin, scale: ProcessScale, fault: ComponentFault) -> AnySwiftalView {
@@ -528,14 +553,15 @@ struct SwiftalProcessModuleView: SwiftalView {
         return AnySwiftalView(VStack(alignment: .leading, spacing: 3) {
             line(heading, width - 16, ink, bold: true)
             Text("ROUTE  " + route, lineLimit: 3, truncationMode: .middle).font(.caption)
-                .foregroundColor(Ink.cyan.rgba).frame(width: width - 16, alignment: .leading)
+                .foregroundColor(color(.cyan)).frame(width: width - 16, alignment: .leading)
             line("UP  " + origin.uptime, width - 16, detail)
             line("ORIGIN  " + origin.origin, width - 16, detail)
             if let target = origin.agentTarget, let jumpToAgent { agentChip(target, jump: jumpToAgent) }
             OriginMetric.allCases.map { metric in
                 inspectorMetric(node, metric, scale, fault)
             }
-        }.padding(8).background(Ink.ground.rgba).chamfer(6, border: ink.rgba, borderWidth: boundary)
+        }.padding(8).background(panel.isHistoryScreen ? HistorySheet.paper : Ink.ground.rgba)
+            .chamfer(panel.isHistoryScreen ? 0 : 6, border: color(ink), borderWidth: panel.isHistoryScreen ? 0 : boundary)
             .accessibility(identifier: "process.inspector", label: [L10n.text("tree.selected"), heading, route,
                             origin.uptime, origin.origin].joined(separator: ", "), role: .group))
     }
@@ -614,28 +640,36 @@ struct SwiftalProcessModuleView: SwiftalView {
         let label = danger ? L10n.text("orphan.count", report.matched) : L10n.text("termination.result")
         let options = panel.theme.options
         let accent = danger && !options.reduceMotion && !options.increaseContrast
-        return AnySwiftalView(ChamferCard(cut: 12, fill: Ink.surface.rgba, border: color.rgba, borderWidth: boundary) {
-            VStack(alignment: .leading, spacing: 6) {
-                if danger {
-                    Canvas { f, out in
-                        out.effect(panel.effect(.stripes, period: Motion.hazard, pitch: 16, stroke: 8),
-                                   in: f, color: Ink.danger.rgba)
-                    }.frame(width: width, height: Float(S.hazardHeight))
-                }
+        let body = VStack(alignment: .leading, spacing: 6) {
+            if danger && !panel.isHistoryScreen {
+                Canvas { f, out in
+                    out.effect(panel.effect(.stripes, period: Motion.hazard, pitch: 16, stroke: 8),
+                               in: f, color: Ink.danger.rgba)
+                }.frame(width: width, height: Float(S.hazardHeight))
+            }
+            if panel.isHistoryScreen {
+                line(label, width, color, bold: true)
+            } else {
                 line(danger ? "▲ // ORPHANS   \(report.matched)" : "✓ // ORPHANS", width, color, bold: true)
-                message(L10n.text(danger ? "orphan.title" : "orphan.none"), .text, id: "orphan.title")
-                report.processes.map { row in
-                    VStack(spacing: 4) {
-                        orphanRow(row, report)
-                        if let result = results.byRow["\(row.pid)/\(row.name)"] { outcome(result) }
-                    }
+            }
+            message(L10n.text(danger ? "orphan.title" : "orphan.none"), .text, id: "orphan.title")
+            report.processes.map { row in
+                VStack(spacing: 4) {
+                    orphanRow(row, report)
+                    if let result = results.byRow["\(row.pid)/\(row.name)"] { outcome(result) }
                 }
-                if report.truncated {
-                    message(L10n.text("orphan.more", max(0, report.matched - report.processes.count)), detail, id: "orphan.more")
-                }
-                results.unmatched.map { result in outcome(result) }
-                message(OrphanCoverage.text(report), OrphanCoverage.tone(report)?.ink ?? detail, id: "orphan.status")
-            }.padding(Float(S.cardInset))
+            }
+            if report.truncated {
+                message(L10n.text("orphan.more", max(0, report.matched - report.processes.count)), detail, id: "orphan.more")
+            }
+            results.unmatched.map { result in outcome(result) }
+            message(OrphanCoverage.text(report), OrphanCoverage.tone(report)?.ink ?? detail, id: "orphan.status")
+        }.padding(Float(S.cardInset))
+        if panel.isHistoryScreen {
+            return AnySwiftalView(body.accessibility(identifier: "orphan.card", label: label, role: .group))
+        }
+        return AnySwiftalView(ChamferCard(cut: 12, fill: Ink.surface.rgba, border: color.rgba, borderWidth: boundary) {
+            body
         }
         .overlay {
             if accent {
@@ -661,7 +695,8 @@ struct SwiftalProcessModuleView: SwiftalView {
             }
             message(row.summary(at: report.observedAt), detail, id: id + ".details", inset: 12,
                     help: row.endedAt == nil ? L10n.text("orphan.estimate") : nil)
-        }.padding(6).background(Ink.ground.rgba).chamfer(5, border: Ink.danger.rgba, borderWidth: boundary))
+        }.padding(6).background(panel.isHistoryScreen ? HistorySheet.paper : Ink.ground.rgba)
+            .chamfer(panel.isHistoryScreen ? 0 : 5, border: color(.danger), borderWidth: panel.isHistoryScreen ? 0 : boundary))
     }
 
     private func outcome(_ result: AppModel.TerminationResult) -> AnySwiftalView {

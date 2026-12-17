@@ -107,7 +107,11 @@ private func point(_ secondsAgo: Double, cpu: Double, mem: Double = 50, disk: UI
         let me = ProcessInfo.processInfo.processIdentifier
         store.updatePresence(.init(name: "claude-code", pid: me, client: "claude-code", connectedAt: Date(), lastSeen: Date()))
         store.updatePresence(.init(name: "ghost", pid: 999_999, client: nil, connectedAt: Date(), lastSeen: Date()))
+        let stale = store.directory.appendingPathComponent("agents/ghost.json")
+        #expect(store.connectedAgents(pruneStale: false).map(\.name) == ["claude-code"])
+        #expect(FileManager.default.fileExists(atPath: stale.path))
         #expect(store.connectedAgents().map(\.name) == ["claude-code"])
+        #expect(!FileManager.default.fileExists(atPath: stale.path))
         #expect(store.uniqueAgentName("claude-code", pid: me) == "claude-code")
         #expect(store.uniqueAgentName("claude-code", pid: me + 1) == "claude-code-2")
         store.removePresence(name: "claude-code", pid: me + 1)

@@ -27,7 +27,7 @@ struct UpdatePose: Equatable, Sendable, Codable {
         let y = geo.pivot.y - SwiftalSharedComponents.lerp(24, 3, recess)
         return Self(focus: Point2D(x: geo.schematic.midX, y: y),
                     spread: min(geo.size.width * 0.82, 220 + 42 * recess),
-                    side: (geo.schematic.width - 12) * UpdateEcho.package.width / 150,
+                    side: ((geo.layout.onBoard ? 150 : geo.schematic.width) - 12) * UpdateEcho.package.width / 150,
                     turn: -0.19 * (1 - recess))
     }
 
@@ -57,9 +57,11 @@ extension SwiftalPanelState {
     func updatePose(scroll: Float = 0) -> UpdatePose {
         let target: UpdatePose
         if hasAnatomy {
-            let geo = AnatomyStageGeometry(layout: MacAnatomyLayout(data.screen.hardware.formFactor), width: contentWidth)
-            target = UpdatePose.device(geo, blend: implantBlend)
-                .moved(x: Float(S.panelInset), y: MorphTargets.stageTop - scroll)
+            let width = isHistoryScreen ? historyWidth : contentWidth
+            let top = isHistoryScreen ? HistorySheet.stageTop : MorphTargets.stageTop
+            let geo = AnatomyStageGeometry(layout: anatomyLayout, width: width)
+            target = UpdatePose.device(geo, blend: isHistoryScreen ? 0 : implantBlend)
+                .moved(x: Float(S.panelInset) + contentWidth - width, y: top - scroll)
         } else {
             let w = Float(size.width), h = Float(size.height)
             let turn: Float = showSettingsSheet ? 0.14 : stratum == .agents ? -0.32 : 0.32

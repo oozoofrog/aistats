@@ -67,7 +67,7 @@ struct CutawayReadings: Equatable {
             }
             return FanReading(rpm: rpm, fraction: fraction)
         }
-        bladeStep = options.reduceMotion || (fanRPM ?? 0) <= 0 ? 0 : Int(screen.revision % 6)
+        bladeStep = options.reduceMotion || (fanRPM ?? 0) <= 0 ? 0 : -Int(screen.revision % 6)
         thermalState = sample?.thermalState
         systemWatts = sensors?.systemWatts
         cpuTempCelsius = sensors?.cpuTempCelsius
@@ -96,6 +96,9 @@ struct CutawayReadings: Equatable {
         guard let reading = fanReading(at: index), reading.rpm > 0 else { return 0 }
         return Self.fanTurnsPerSecond(rpm: reading.rpm, fraction: reading.fraction)
     }
+
+    // Swiftal's screen-space Y axis points down. Negative turns advance counterclockwise.
+    func rotorRate(at index: Int) -> Double { -fanRate(at: index) }
 
     var hasSpinningFan: Bool {
         fans.contains { $0.rpm > 0 }
@@ -166,8 +169,8 @@ struct FanRotorBank: Equatable, Sendable, Codable {
             rotors.removeLast(rotors.count - fanCount)
         }
         for i in 0..<fanCount {
-            let rate = allowMotion ? readings.fanRate(at: i) : 0
-            rotors[i] = rate > 0 ? rotors[i].rebased(rate: rate, at: now) : rotors[i].frozen(at: now)
+            let rate = allowMotion ? readings.rotorRate(at: i) : 0
+            rotors[i] = rate != 0 ? rotors[i].rebased(rate: rate, at: now) : rotors[i].frozen(at: now)
         }
     }
 
@@ -181,6 +184,9 @@ struct FanRotorBank: Equatable, Sendable, Codable {
 struct OverlayPresentation: Equatable {
     // Swiftal builds its scene on a separate queue, outside the caller's task-local scope.
     let style: OverlayStyle
+    let historyBoard: HistoryBoard?
+    let historyMetric: MetricID
+    let boardWidth: Float
     let formFactor: MacFormFactor
     let cutaway: CutawayReadings
     var pCorePercent: Double? { cutaway.pCorePercent }
@@ -221,7 +227,11 @@ struct OverlayPresentation: Equatable {
     var worstFault: ComponentFault { strain.faults.values.max() ?? .none }
     var showsAgentBadge: Bool { agentCount > 0 || agentActive }
 
-    init(screen: ScreenSnapshot, agentActiveRecently: Bool, options: DisplayOptions) {
+    init(screen: ScreenSnapshot, agentActiveRecently: Bool, options: DisplayOptions,
+         metric: MetricID = .cpu, panelWidth: CGFloat = S.panelWidth) {
+        historyBoard = screen.panelAppearance == .his ? HistoryBoard(screen.sample) : nil
+        historyMetric = metric
+        boardWidth = HistorySheet.boardWidth(Float(panelWidth - 2 * S.panelInset))
         let strain = SystemStrain(screen.sample)
         self.strain = strain
         ice = screen.iceShield
@@ -263,6 +273,9 @@ struct OverlayPresentation: Equatable {
 
     /// Compact HUD size (`~260×88 pt` X-Ray, `~240×48 pt` Minimal): the deck window's frame at `expansion = 0`.
     func estimatedSize() -> CGSize {
+        if historyBoard != nil {
+            return CGSize(width: CGFloat(boardWidth), height: CGFloat(HistorySheet.stageHeight))
+        }
         if style == .xray {
             // Reserve 118 points for the chassis, gauge and outer insets.
             let metrics = max(148, CGFloat(cells.count) * (cells.count == 5 ? 42 : 47))

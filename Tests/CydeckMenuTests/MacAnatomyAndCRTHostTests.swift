@@ -383,7 +383,7 @@ extension MacAnatomyAndCRTHostTests {
             #expect(fixed.count == 2 && fixed.allSatisfy { !scrolls($0) })
             // The Z-depth rail is fixed chrome; the `Z0 SYS` body (slots, glance) scrolls inside its own region.
             let rail = scene.accessibilityNodes.filter { $0.identifier?.hasPrefix("stratum.") == true }
-            #expect(rail.count == 3 && rail.allSatisfy { !scrolls($0) })
+            #expect(rail.count == PanelStratum.allCases.count && rail.allSatisfy { !scrolls($0) })
             #expect(scene.accessibilityNodes.contains { $0.identifier == "metric.cpu" && scrolls($0) })
             #expect(scene.accessibilityNodes.contains { $0.identifier?.hasPrefix("glance.") == true && scrolls($0) })
             #expect(scene.effectiveScrollRegions.map(\.id) == [PanelStratum.system.scrollRegion])

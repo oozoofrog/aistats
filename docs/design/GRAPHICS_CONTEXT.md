@@ -40,6 +40,7 @@ The app opts into `GPUMotionClock.usePersistentTimeline()` before creating any h
 | **Design tokens & fonts** | `Sources/CydeckMenu/Theme.swift` | `Theme.Ink` (11 sRGB hex colors), `Theme.TypeRole`, `Theme.Size`, `Theme.Effect`, `Theme.Motion`, `PanelFonts` (`Orbitron`, `JetBrainsMono` from `Cydeck_CydeckMenu.bundle/Fonts`). |
 | **Shared visual primitives** | `Sources/CydeckMenu/SwiftalSharedComponents.swift` | Single source of truth for components shared across Overlay HUD, Main Panel, and the Morph layer (`SwiftalStrainGauge`, `SwiftalMetricCell`, `SwiftalMacSchematic`, `lerp` helpers). Any visual change to anatomy/cells/gauge MUST live here so HUD↔Panel morph endpoints match pixel-for-pixel. |
 | **Main Panel root & state** | `Sources/CydeckMenu/SwiftalMainPanelView.swift` | `SwiftalPanelState` (custom `==` skips history-only revisions so sparklines stream directly to GPU), `SwiftalPanelActions`, root layout composition. |
+| **HIS theme** | `Sources/CydeckMenu/SwiftalHistoryScreen.swift`, `HistoryBoard.swift`, `SwiftalMemoryView.swift` | Full-panel recorder, projected sensor targets and live memory controls. `SwiftalHistoryView.swift` defines the shared plot. `SwiftalHistoryActivity.swift` renders the process scans and agent calls. `SwiftalHistorySettings.swift` draws the settings sheet and shared paper controls. |
 | **Mac Anatomy section** | `Sources/CydeckMenu/SwiftalMacAnatomySection.swift` | 3-column Mac cutaway (`CPU/GPU/NET \| Chassis \| MEM/DISK/PWR`), GPU fan rotors, interactive metric selection, and inspector panel. |
 | **Process module** | `Sources/CydeckMenu/SwiftalProcessModuleView.swift` | Kiroshi 3-tab module (`SCAN`, `TRACE`, `ORPHAN`), expandable process tree with GPU scroll, and persistent orphan danger card. |
 | **Panel sections & footer** | `Sources/CydeckMenu/SwiftalPanelSections.swift` | Registrations, active agents, recent calls, settings drawer, and footer (`Cydeck v…`, `★ Star` / `★ Starred` button `panel.githubStar`, `Quit ⌘Q`). |
@@ -53,6 +54,22 @@ The app opts into `GPUMotionClock.usePersistentTimeline()` before creating any h
 ---
 
 ## 3. Visual Language & Styling Rules
+
+### HIS design constraints
+
+HIS owns the entire content area of the existing host. Keep the yellow brand bar, depth tabs, standard footer, strain gauge, grid, decorative glow, card grid and device silhouette out of this screen. Reject designs that add a chart to SYS or just recolor its chrome.
+
+- Use the paper, ink, teal and cursor colors in `HistorySheet`. A vertical strip maps each of 30 consecutive intervals to a fixed position. A missing measurement breaks the trace. A measured zero still gets a mark.
+- A component selects the metric. Its face always shows the latest reading. A line joins the selected tick to the time range below the hardware. Pinning holds that interval while the live timestamp, hardware and memory actions continue updating.
+- Use the shared anatomy renderer and GPU rotors. Project the metric hit areas on the same plane as the readings. Preserve the SYS peripheral selection across a visit to HIS.
+- Only Settings displays the theme choices and changes the persisted theme. The active theme applies immediately to Settings, the whole panel, live memory reviews and the HUD. Never store a theme in a navigation breadcrumb or motion snapshot.
+- Both themes have the same three sections. ⌘1–3 and Control-Tab change sections. In HIS the heading shows measured values for the same selected interval across all three. Selection keeps the time cursor. Live TRACE and ORPHAN reviews use the paper controls and return to memory details.
+- Swiftal uses downward screen Y. Apply negative rotor rates for counterclockwise fan motion in both themes, including the compact HUD, flights and static fixture steps. Keep the RPM magnitude and continuous phase when speed changes.
+- The process strip measures the busiest sampled process in each interval, using 100% per CPU core. The agent strip counts recorded MCP calls. The agent view shows verified ownership from the peak scan separately from calls. A timestamp alone cannot identify an owner.
+- On collapse, keep only `HistoryDeviceSurface` on a transparent HUD with the same sensor layout, orthographic camera and rotor bank. HIS owns its HUD regardless of the saved CYDECK X-Ray or Minimal style. A compact HUD does not acquire a process sampling lease.
+- Run `HistoryViewTests`, `MemoryPanelTests`, `OverlayHUDTests` and `StrataNavigationTests` with the graphics suite. Set `CYDECK_HISTORY_SNAPSHOTS` to an existing output directory to review 320 and 380 pt renders in Korean and English.
+
+### Standard panel and HUD
 
 - **Ground & Elevation**: `#090A15` deep midnight ground, `#111631` chamfered card surface, `#353761` neutral hairline stroke (`1pt`, `2pt` under Increase Contrast).
 - **Semantic Color Assignment**:

@@ -137,7 +137,7 @@ import Testing
             #expect(Set(scene.viewports3D.map(\.id)) == [PanelSpatial.viewportID, PanelSpatial.stageViewportID])
             #expect(scene.viewports3D.allSatisfy { $0.depthBuffer == .off })
             // Liquid Glass groups: Z-depth rail (group 1) & INTERNAL/IMPLANTS mode bar (group 2).
-            #expect(scene.primitives.filter { $0.glassGroup == 1 && $0.requiresBackdrop }.count == 3)
+            #expect(scene.primitives.filter { $0.glassGroup == 1 && $0.requiresBackdrop }.count == PanelStratum.allCases.count)
             #expect(scene.primitives.filter { $0.glassGroup == 2 && $0.requiresBackdrop }.count == 2)
             #expect(scene.primitives.filter { $0.glassGroup != 0 }.allSatisfy {
                 $0.glassProfile == .macOSRegular && $0.glassAppearance == .dark

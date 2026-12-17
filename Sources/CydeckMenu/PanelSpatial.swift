@@ -5,7 +5,7 @@ import os
 import Swiftal
 import simd
 
-/// 2.5D optical depth of the Main Panel: planar `Surface3D` strata inside `Viewport3D`s (no `Mesh3D`).
+/// The Main Panel uses recessed planes. Only the HIS internal board also has solid geometry.
 ///
 /// Every recessed plane is placed with a rest-pose compensation (`plane(...)`): at zero head shift it
 /// projects exactly onto its flat layout scaled by `k` about its pivot, so only the hover parallax and
@@ -20,6 +20,7 @@ enum PanelSpatial {
     static let stratumLayer = "panel.stratum"
     /// Viewports whose camera follows the pointer.
     static let parallaxViewports = [viewportID, stageViewportID]
+    static let cameraIDs = parallaxViewports + [HistoryBoard.viewportID]
 
     static let fovDegrees: Float = 45
     /// Head shift at the panel edge. With a 760 pt panel this moves `z = -86` by ~2.7 pt.
@@ -112,8 +113,8 @@ enum PanelSpatial {
     /// and would detach the cutaway from its cards, whereas a nested `Surface3D` composes with the parent plane.
     static func flatCore(_ geo: AnatomyStageGeometry, _ phases: AnatomyChoreography) -> Transform3D {
         let k = phases.coreScale
-        return Transform3D(scale: SIMD3(k, k, 1), anchor: SIMD3(geo.anchor.x, geo.anchor.y, 0),
-                           depthBrightness: phases.coreBrightness)
+        return geo.devicePose(Transform3D(scale: SIMD3(k, k, 1), anchor: SIMD3(geo.anchor.x, geo.anchor.y, 0),
+                                          depthBrightness: phases.coreBrightness))
     }
 }
 
@@ -195,7 +196,8 @@ struct AnatomyStageGeometry: Equatable, Sendable {
 
     init(layout: MacAnatomyLayout, width: Float) {
         self.layout = layout
-        stage = CydeckStageLayout.resolve(stage: .panelInternal, width: CGFloat(width))
+        stage = CydeckStageLayout.resolve(stage: .panelInternal, width: CGFloat(width), onBoard: layout.onBoard)
+        guard !layout.onBoard else { return }
         let key = "\(layout.factor.rawValue)@\(width)"
         if let cached = Self.glideCache.withLock({ $0[key] }) {
             glides = cached
@@ -254,9 +256,27 @@ struct AnatomyStageGeometry: Equatable, Sendable {
         return Rect2D(x: o.x, y: o.y, width: r.width * s, height: r.height * s)
     }
 
+    func stageCamera(distance: Float) -> Camera3D {
+        var camera = PanelSpatial.nestedCamera(size, distance: distance)
+        // Parallel edges keep near and far labels the same size. This projection also
+        // keeps the whole board in front of the panel's perspective grid.
+        camera.orthographic = layout.onBoard
+        return camera
+    }
+
     func coreTransform(_ phases: AnatomyChoreography, distance: Float) -> Transform3D {
-        PanelSpatial.plane(z: phases.coreZ, scale: phases.coreScale, pivot: pivot, center: center,
-                           distance: distance, anchor: anchor, brightness: phases.coreBrightness)
+        if layout.onBoard { return PanelSpatial.flatCore(self, phases) }
+        return PanelSpatial.plane(z: phases.coreZ, scale: phases.coreScale, pivot: pivot, center: center,
+                                  distance: distance, anchor: anchor, brightness: phases.coreBrightness)
+    }
+
+    /// A shallow three-quarter view confined to the HIS cutaway. The gauge stays upright.
+    fileprivate func devicePose(_ plane: Transform3D) -> Transform3D {
+        guard layout.onBoard else { return plane }
+        var pose = plane
+        pose.rotationEuler = SIMD3(0.48, -0.42, -0.105)
+        pose.scale *= SIMD3(1, 0.97, 1)
+        return pose
     }
 
     // MARK: Phase 1 · target-core card folding

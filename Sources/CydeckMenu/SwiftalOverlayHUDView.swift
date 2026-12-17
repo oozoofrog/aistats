@@ -61,6 +61,30 @@ struct SwiftalOverlayHUDView: SwiftalView {
     private var badgeWidth: CGFloat { p.showsAgentBadge ? p.badgeWidth - (xray ? 10 : 0) : 0 }
 
     var body: some SwiftalView {
+        if let board = p.historyBoard {
+            return AnySwiftalView(historyDevice(board))
+        }
+        return AnySwiftalView(standardHUD)
+    }
+
+    private func historyDevice(_ board: HistoryBoard) -> some SwiftalView {
+        let layout = MacAnatomyLayout(p.formFactor, historyBoard: board)
+        let geo = AnatomyStageGeometry(layout: layout, width: state.viewport.width)
+        let scene = SwiftalMacSchematic(layout: layout, readings: p.cutaway, selection: p.historyMetric,
+                                       options: options, phase: state.sparkPhaseOverride ?? SparkGeometry.restingPhase,
+                                       fanRotors: state.fanRotors, proceduralSparks: state.proceduralSparks,
+                                       strainTier: p.strain.tier, strainScore: p.strain.score, ice: p.ice,
+                                       spatial: AnatomyChoreography(0))
+        let readings = MetricID.allCases.compactMap { id in
+            p.cutaway.components[id].map { id.rawValue.uppercased() + " " + $0.reading }
+        }
+        let label = ([p.strain.accessibilityLabel] + readings).joined(separator: ", ")
+        return HistoryDeviceSurface(scene: scene, geometry: geo)
+            .onTap(onOpenPanel)
+            .accessibility(identifier: Self.accessibilityID, label: label, help: L10n.text("hud.help"), role: .button)
+    }
+
+    private var standardHUD: some SwiftalView {
         let telemetry = xray ? p.telemetry : ""
         let available = right - 90 - badgeWidth
         let pillWidth = telemetry.isEmpty ? 0 : min(available, CGFloat(telemetry.count * 6 + 12))

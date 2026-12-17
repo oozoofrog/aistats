@@ -578,13 +578,16 @@ public final class ActivityStore: @unchecked Sendable {
     }
 
     /// Agents whose process is still running. Records of exited processes are deleted.
-    public func connectedAgents() -> [Presence] {
+    public func connectedAgents() -> [Presence] { connectedAgents(pruneStale: true) }
+
+    /// A read-only consumer can skip stale records without modifying a shared directory.
+    public func connectedAgents(pruneStale: Bool) -> [Presence] {
         let files = (try? FileManager.default.contentsOfDirectory(at: agentsURL, includingPropertiesForKeys: nil)) ?? []
         var result: [Presence] = []
         for file in files where file.pathExtension == "json" {
             guard let data = try? Data(contentsOf: file),
                   let p = try? JSONLinesFile.decoder.decode(Presence.self, from: data) else { continue }
-            if p.isAlive { result.append(p) } else { try? FileManager.default.removeItem(at: file) }
+            if p.isAlive { result.append(p) } else if pruneStale { try? FileManager.default.removeItem(at: file) }
         }
         return result.sorted { $0.connectedAt < $1.connectedAt }
     }

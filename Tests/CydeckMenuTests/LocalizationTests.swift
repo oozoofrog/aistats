@@ -37,7 +37,7 @@ struct LocalizationTests {
 
     @Test func bundledTranslationsMatch() throws {
         let en = try table("en")
-        #expect(en.count == 358)
+        #expect(en.count == 415)
         en.values.forEach(expectEnglish)
         for language in Self.languages {
             let values = try table(language.rawValue)
@@ -103,7 +103,7 @@ struct LocalizationTests {
     }
 
     static let universalWords: Set<String> = [
-        "Cydeck", "cydeck", "CPU", "GPU", "RAM", "DRAM", "SSD", "PID", "HUD", "CRT", "ICE", "Ray", "MCP", "CLI", "API",
+        "Cydeck", "cydeck", "macOS", "CPU", "GPU", "MEM", "RAM", "DRAM", "SSD", "PID", "HUD", "CRT", "ICE", "Ray", "MCP", "CLI", "API",
         "GitHub", "Claude", "Desktop", "launchd", "SIGTERM", "SIGKILL", "TCC", "SCAN", "TRACE", "PROC", "AGT", "SYS",
         "Tab", "Shift", "Mac", "MiB", "GiB", "proc", "pid", "rusage", "phys", "footprint", "Applications", "backups", "DISK", "NET", "TOP",
     ]

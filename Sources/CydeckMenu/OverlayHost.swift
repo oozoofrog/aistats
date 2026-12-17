@@ -470,13 +470,14 @@ final class DeckHost: NSObject, NSWindowDelegate {
         // identical samples must reuse the scene.
         var screen = model.screen
         screen.revision = 0
-        return OverlayPresentation(screen: screen, agentActiveRecently: model.agentActiveRecently, options: theme.options)
+        return OverlayPresentation(screen: screen, agentActiveRecently: model.agentActiveRecently, options: theme.options,
+                                   metric: panel.selectedMetric, panelWidth: panel.size.width)
     }
 
     private func makeState(_ next: OverlayPresentation, width: CGFloat) -> SwiftalOverlayState {
-        let fans = next.style == .xray ? MacAnatomyLayout(next.formFactor).fans.count : 0
+        let fans = next.historyBoard?.fanCount ?? (next.style == .xray ? MacAnatomyLayout(next.formFactor).fans.count : 0)
         let bank = panel.hudFanRotors(fanCount: fans, readings: next.cutaway, allowMotion: allowsMotion)
-        let rotors: [GPURotor] = (next.style == .xray && !theme.options.reduceMotion) ? bank : []
+        let rotors: [GPURotor] = (fans > 0 && !theme.options.reduceMotion) ? bank : []
         return SwiftalOverlayState(presentation: next, theme: theme, availableWidth: width, fanRotors: rotors,
                                    sparkPhaseOverride: allowsMotion ? nil : next.sparkPhase,
                                    updatePhase: panel.softwareUpdate?.signalPhase,
@@ -569,8 +570,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let power = transition == .powerOn || transition == .powerOff
         let overdrive = next.strain.tier == .cyberpsychosis
         let viewport = CGSize(width: window.frame.width, height: next.estimatedSize().height)
-        let tear = next.style == .xray ? Self.schematicTearRect(viewport: viewport) : .zero
-        host.setScreenEffect(model.crtEffectEnabled
+        let tear = next.historyBoard == nil && next.style == .xray ? Self.schematicTearRect(viewport: viewport) : .zero
+        host.setScreenEffect(next.historyBoard == nil && model.crtEffectEnabled
             ? .overlay(options: theme.options, launching: false,
                        overdrive: overdrive && allowsMotion && !power,
                        strain: power ? nil : next.strain, tearRect: tear,
@@ -637,7 +638,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         }
         guard transition != .powerOff else { return }
         transition = .powerOff
-        host.setScreenEffect(model.crtEffectEnabled
+        host.setScreenEffect(presentation?.historyBoard == nil && model.crtEffectEnabled
             ? .overlay(options: theme.options, launching: false, overdrive: false) : .off)
         host.animationSuspended = false
         host.frameRatePolicy = .capped(Int(Motion.loopFPS))
@@ -663,9 +664,9 @@ final class DeckHost: NSObject, NSWindowDelegate {
     }
 
     private func configureCompactSurface(_ host: SwiftalHostView, _ next: OverlayPresentation) {
-        let opaque = !theme.options.gutterEffects
+        let opaque = next.historyBoard == nil && !theme.options.gutterEffects
         host.updateClearColor(opaque ? Ink.ground.rgba : .clear)
-        host.layer?.cornerRadius = next.style.cornerRadius
+        host.layer?.cornerRadius = next.historyBoard == nil ? next.style.cornerRadius : 0
         syncDrawableGravity(on: host, corner: model.overlayOptions.corner)
         window.setAccessibilityLabel(L10n.text("hud.label"))
     }
@@ -689,7 +690,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
     /// on every flight frame (`hudRadius → panelRadius`), with zero AppKit glass sibling views.
     private func syncHostCornerRadius(for layer: SwiftalDeckLayer) {
         let g = SwiftalMorphState.geometry(layer.expansion)
-        let hudRadius = Float((layer.hud?.presentation.style ?? model.overlayOptions.style).cornerRadius)
+        let hudRadius: Float = layer.hud?.presentation.historyBoard == nil
+            ? Float((layer.hud?.presentation.style ?? model.overlayOptions.style).cornerRadius) : 0
         let panelRadius = Float(CydeckDeckPanel.cornerRadius)
         panel.swiftalHostView?.layer?.cornerRadius = CGFloat(SwiftalSharedComponents.lerp(hudRadius, panelRadius, g))
     }
@@ -792,7 +794,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         origin = .hud
         mode = .expanding
         expandedFrame = panelFrame
-        // The deck always lands on `Z0 SYS` at its top (CFG closed), so the flight meets live Z0 nodes 1:1.
+        // The standard deck lands on `Z0 SYS` at its top (CFG closed), so the flight meets live Z0 nodes 1:1.
         panel.prepareForHUDExpand()
         panel.open(on: screen, suppressCRTTransition: true)
         let rect = HUDElementGeometry.hudRectInPanel(hudFrame: restHudFrame, panelFrame: panelFrame)
@@ -804,7 +806,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         hudFocus.update(pointer: nil, on: host, options: theme.options,
                         panelHeight: Float(restHudFrame.height), compactHUD: true, animatedExit: false)
         // Keep the host corner radius aligned with the pure-Swiftal `.glassPanel` bezel from frame 0.
-        host.layer?.cornerRadius = hud.style.cornerRadius
+        host.layer?.cornerRadius = hud.historyBoard == nil ? hud.style.cornerRadius : 0
         host.engine.withBatchedUpdates {
             // Reconcile panel state and extract morph targets BEFORE resizing the window so the background
             // MetalFrameDriver cannot race during a multi-ms layout while `drawableSize` is already 760×1520.
@@ -817,7 +819,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
                 if var snapshot = panel.appliedData?.screen {
                     snapshot.revision = 0
                     syncedHUD = OverlayPresentation(screen: snapshot, agentActiveRecently: model.agentActiveRecently,
-                                                    options: theme.options)
+                                                    options: theme.options,
+                                                    metric: panel.selectedMetric, panelWidth: panel.size.width)
                 } else {
                     syncedHUD = hud
                 }
@@ -903,6 +906,11 @@ final class DeckHost: NSObject, NSWindowDelegate {
         mode = .collapsing
         stopOutsideClickMonitor()
         reconcileHoverMonitor()
+        if panel.appearance == .his {
+            if panel.isSettingsSheetOpen { panel.toggleSettings() }
+            flyToHUD()
+            return
+        }
         panel.returnToSystemStratum { [weak self] in
             guard let self, self.generation == gen, self.mode == .collapsing else { return }
             self.flyToHUD()
@@ -1239,6 +1247,9 @@ final class DeckHost: NSObject, NSWindowDelegate {
               !suspended, window.isVisible, !window.frame.contains(point) else { return }
         // The status item toggles on its own (mouse-up); a dismiss here would reopen it.
         if let button = statusItemFrame(), button.contains(point) { return }
+        // Other status items and their menus are controls owned by this app.
+        // Global clicks from other applications arrive without a local window.
+        if let other, other.level == .statusBar || other.level == .popUpMenu { return }
         hide()
     }
 

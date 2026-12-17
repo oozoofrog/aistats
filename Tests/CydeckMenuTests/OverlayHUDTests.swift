@@ -592,6 +592,79 @@ struct OverlayHUDTests {
         }
     }
 
+    @MainActor @Test func hisTransitionCarriesOneDeviceAndNoStandardPanel() async throws {
+        let fixture = try DeckFixture(options: OverlayHUDOptions(isEnabled: true, style: .xray))
+        defer { fixture.tearDown() }
+        let model = fixture.model
+        model.setPanelAppearance(.his)
+        try await waitUntil { model.screen.sample != nil }
+        let window = TestHUDPanel()
+        let deck = DeckHost(model: model, theme: Theme(), window: window)
+        deck.restore()
+        defer { deck.hide(); window.orderOut(nil) }
+        let host = try #require(deck.hostingView)
+        let frame = window.frame
+        deck.expand()
+        #expect(deck.isFlightRunning)
+        func checkBoard() throws {
+            let scene = host.engine.buildSceneSync()
+            let spinning = scene.primitives.map(\.motion).filter(\.isAnimated)
+            #expect(spinning.allSatisfy { $0.rate < 0 })
+            if deck.panel.currentFanRotors.contains(where: \.isSpinning) { #expect(!spinning.isEmpty) }
+            #expect(scene.meshes3D.filter { $0.id == HistoryBoard.meshID }.count == 1)
+            #expect(!scene.accessibilityNodes.contains { $0.identifier == "panel.header" })
+            #expect(!scene.textRuns.contains { $0.text == "CYDECK" })
+            _ = try host.metalView.renderer.renderOffscreen(scene: scene, screenEffect: .off)
+        }
+        try checkBoard()
+        deck.advanceFlight(to: CACurrentMediaTime() + Motion.deckExpand * 0.5)
+        try checkBoard()
+        deck.completeFlight()
+        try checkBoard()
+        deck.collapse(manual: true)
+        #expect(deck.isFlightRunning)
+        try checkBoard()
+        deck.completeFlight()
+        #expect(deck.mode == .compact && deck.hostingView === host && window.frame == frame)
+        try checkBoard()
+    }
+
+    @MainActor @Test func historyHUDReturnsToPinnedActivityWithoutOpeningTheProcessGateWhileCompact() async throws {
+        let fixture = try DeckFixture(options: OverlayHUDOptions(isEnabled: true, style: .strip))
+        defer { fixture.tearDown() }
+        let model = fixture.model
+        model.setPanelAppearance(.his)
+        try await waitUntil { model.screen.sample != nil }
+        let window = TestHUDPanel()
+        let deck = DeckHost(model: model, theme: Theme(options: .init(reduceMotion: true)), window: window)
+        deck.restore()
+        defer { deck.hide(); window.orderOut(nil) }
+        let host = try #require(deck.hostingView)
+        let frame = window.frame
+        #expect(deck.mode == .compact && deck.panel.appearance == .his)
+        #expect(frame.height == CGFloat(HistorySheet.stageHeight))
+        deck.expand()
+        try await waitUntil { deck.mode == .expanded }
+        #expect(deck.panel.stratum == .system)
+        deck.panel.historyAction(.step(-2))
+        deck.panel.selectStratum(.agents)
+        let frozen = try #require(deck.panel.inspection)
+        deck.collapse(manual: true)
+        try await waitUntil { deck.mode == .compact }
+        #expect(deck.hostingView === host && !deck.panel.isExposed && window.frame == frame)
+        #expect(deck.panel.deck.hud?.presentation.historyBoard != nil)
+        deck.expand()
+        try await waitUntil { deck.mode == .expanded }
+        #expect(deck.panel.stratum == .agents && deck.panel.inspection == frozen)
+        deck.panel.historyAction(.live)
+        #expect(deck.panel.appearance == .his && deck.panel.inspection == nil)
+        deck.panel.selectStratum(.system, animated: false)
+        deck.collapse(manual: true)
+        try await waitUntil { deck.mode == .compact }
+        #expect(deck.panel.deck.hud?.presentation.historyBoard != nil)
+        #expect(window.frame.height == CGFloat(HistorySheet.stageHeight))
+    }
+
     @MainActor @Test func clickExpandsInPlaceDragMovesAndCollapseLandsOnTheHUDFrame() async throws {
         let fixture = try DeckFixture(options: OverlayHUDOptions(isEnabled: true, style: .xray))
         defer { fixture.tearDown() }
@@ -1044,6 +1117,7 @@ struct OverlayHUDTests {
         var bank = FanRotorBank()
         bank.update(fanCount: 2, readings: spinningCool, allowMotion: true, at: 10)
         #expect(bank.rotors.count == 2 && bank.isSpinning)
+        #expect(bank.rotors.count == 2 && bank.rotors.allSatisfy { $0.rate < 0 })
         let angleBefore = bank.rotors[0].radians(at: 12.5)
         screen.sample?.sensors?.fans[0].rpm = 4500
         let ramped = CutawayReadings(screen, strain: SystemStrain(screen.sample), options: .init())

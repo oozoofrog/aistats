@@ -87,7 +87,19 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         let board = layout.board(in: size).applying(placement)
         chassis(&out, board: board, transform: transform, miniatureFillAlpha: miniatureFillAlpha, scale: scale)
         for (index, unit) in layout.fans.enumerated() {
-            fan(&out, unit.applying(transform), index: index, scale: scale)
+            let rawFrame = unit.applying(transform)
+            let frame = layout.onBoard ? rawFrame.insetBy(dx: 2, dy: 2) : rawFrame
+            fan(&out, frame, index: index, scale: scale)
+            if layout.onBoard, readings.fans.indices.contains(index), min(frame.width, frame.height) >= 37 {
+                let d = min(34, max(29, min(frame.width, frame.height) * 0.61))
+                let hub = CGRect(x: frame.midX - d / 2, y: frame.midY - d / 2, width: d, height: d)
+                out.circle(Rect2D(hub), fill: Ink.ground.rgba)
+                out.circle(Rect2D(hub), fill: HistorySheet.rule, ringWidth: 1)
+                out.fitted(String(readings.fans[index].rpm), Rect2D(hub.minX, hub.midY - 11, d, 13),
+                           FontSpec(size: d < 34 ? 10 : 11, weight: .bold, monospacedDigits: true), Ink.text.rgba, alignment: .center)
+                out.fitted("RPM", Rect2D(hub.minX, hub.midY + 1, d, 10),
+                           FontSpec(size: 8, weight: .bold), HistorySheet.paper, alignment: .center)
+            }
         }
         let dieAlpha = spatial?.dieAlpha ?? 1 - implantBlend
         if dieAlpha > 0.01 {
@@ -98,7 +110,7 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         if max(matrixAlpha, portAlpha) > 0.01 && !miniature {
             implantMatrix(&out, transform: transform, scale: scale, alpha: matrixAlpha, portAlpha: portAlpha)
         }
-        if leaderAlpha > 0.01 && (spatial == nil || implantBlend <= 0) {
+        if !layout.onBoard && leaderAlpha > 0.01 && (spatial == nil || implantBlend <= 0) {
             leaders(&out, size: size, placement: placement, alpha: leaderAlpha)
         }
         if let phase, !readings.faults.isEmpty, ice != .seal || options.increaseContrast,
@@ -239,6 +251,10 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
 
     private func chassis(_ out: inout PrimitiveEmitter, board: CGRect, transform: CGAffineTransform,
                          miniatureFillAlpha: Float, scale: Float) {
+        if let board = layout.historyBoard {
+            clusterMeters(&out, board: board, transform: transform)
+            return
+        }
         let miniature = miniatureFillAlpha > 0.5
         let edge = (options.increaseContrast ? Ink.text : Ink.blue).rgba
         let radius: Float = [.macMini, .macStudio].contains(layout.factor) ? Float(board.width * 0.15) : 4 * scale
@@ -331,6 +347,86 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         }
     }
 
+    private func clusterMeters(_ out: inout PrimitiveEmitter, board: HistoryBoard, transform: CGAffineTransform) {
+        guard let package = layout.components[.cpu]?.first else { return }
+        let cpu = package.applying(transform)
+        let meters = [("P", readings.pCorePercent), ("E", readings.eCorePercent)]
+        for (unit, meter) in zip(board.clusters, meters) {
+            guard let value = meter.1 else { continue }
+            let r = unit.applying(transform).insetBy(dx: 1, dy: 3)
+            // Two short runs from the live performance/efficiency meters terminate at the CPU socket.
+            let sign: CGFloat = r.midX < cpu.midX ? 1 : -1
+            let end = sign > 0 ? cpu.minX + 5 : cpu.maxX - 5
+            for lane in [CGFloat(0), 4] {
+                let x = r.midX + sign * lane, y = r.maxY + 10 - lane
+                out.trace([CGPoint(x: x, y: r.maxY + 1), CGPoint(x: x, y: y),
+                           CGPoint(x: end + sign * lane, y: cpu.minY - 6 - lane),
+                           CGPoint(x: end + sign * lane, y: cpu.minY)],
+                          HistorySheet.teal.opacity(0.54), 1.2)
+            }
+            // The same printed meters remain legible over a transparent desktop.
+            out.chamferRect(Rect2D(r.insetBy(dx: -1, dy: -1)), cut: 2, fill: HistorySheet.paper)
+            let label = meter.0 + (r.width < 42 ? "" : " ") + Format.percent(value)
+            out.fitted(label, Rect2D(r.minX, r.minY, r.width, r.height - 7),
+                       FontSpec(size: r.width < 42 ? 9 : 12, weight: .bold, monospacedDigits: true),
+                       HistorySheet.ink, alignment: .center)
+            for i in 0..<8 {
+                let pitch = r.width / 8
+                let cell = Rect2D(r.minX + CGFloat(i) * pitch, r.maxY - 6, pitch - 1, 5)
+                out.roundedRect(cell, fill: Double(i) * 12.5 < value ? HistorySheet.teal : HistorySheet.rule)
+            }
+        }
+    }
+
+    /// Keep all legends inside their package. Only metrics with an observed temperature get a second line.
+    private func dieReading(_ out: inout PrimitiveEmitter, _ r: CGRect, _ id: MetricID, _ metric: MetricDisplay,
+                            _ ink: ColorRGBA, _ fault: ComponentFault) {
+        let tag: String
+        let temperature: Double?
+        switch id {
+        case .cpu: (tag, temperature) = ("CPU", readings.cpuTempCelsius)
+        case .gpu: (tag, temperature) = ("GPU", readings.gpuTempCelsius)
+        case .memory: (tag, temperature) = ("MEM", nil)
+        case .disk: (tag, temperature) = ("SSD", readings.ssdTempCelsius)
+        case .network: (tag, temperature) = ("NET", nil)
+        case .battery: (tag, temperature) = (readings.hasBattery ? "BAT" : "PWR", nil)
+        }
+        let title = tag + (fault == .none ? "" : "!")
+        let value = metric.available ? (metric.compactReading ?? metric.reading) : "—"
+        let temp = temperature.map { String(format: "%.0f°C", $0) }
+        let accent = options.increaseContrast ? Ink.text.rgba : ink
+        let detail = (options.increaseContrast ? Ink.text : Ink.muted).rgba
+        func line(_ text: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ size: Float,
+                  _ color: ColorRGBA, _ alignment: TextAlignment = .center) {
+            var font = FontSpec(size: size, weight: .bold, monospacedDigits: true)
+            // Leave room for the text renderer to round glyph advances at fractional package widths.
+            let measured = CoreTextMeasurer.shared.measure(text, font: font).width
+            if measured > Float(w) - 2 { font.size = max(8, floor(size * (Float(w) - 2) / measured)) }
+            out.fitted(text, Rect2D(x, y, w, h), font, color, alignment: alignment)
+        }
+        if id == .memory || id == .disk {
+            let mid = r.midY
+            let shift: CGFloat = temp == nil ? 0 : 6
+            line(title, r.minX + 3, mid - 16 - shift, r.width - 6, 13, 10, accent)
+            let reading = id == .disk && r.width < 49 ? value.replacingOccurrences(of: " ", with: "") : value
+            line(reading, r.minX + 3, mid - 3 - shift, r.width - 6, 19, id == .disk ? 12 : 15, Ink.text.rgba)
+            if let temp { line(temp, r.minX + 2, mid + 10, r.width - 4, 12, 10, detail) }
+            if id == .memory, let fraction = metric.fraction {
+                for i in 0..<8 {
+                    let pitch = (r.width - 8) / 8
+                    out.roundedRect(Rect2D(r.minX + 4 + CGFloat(i) * pitch, r.maxY - 9, pitch - 1.5, 5),
+                                    fill: Double(i) < fraction * 8 ? accent : Ink.track.rgba)
+                }
+            }
+        } else {
+            let w = min(id == .network ? 26 : 35, r.width * 0.39)
+            line(title, r.minX + 4, r.midY - (temp == nil ? 7 : 12), w, 14, 11, accent)
+            if let temp { line(temp, r.minX + 4, r.midY, w, 12, 10, detail) }
+            line(value, r.minX + 5 + w, r.midY - 10, r.width - 10 - w, 20, id == .network ? 12 : 16,
+                 Ink.text.rgba, .trailing)
+        }
+    }
+
     private func packages(_ out: inout PrimitiveEmitter, transform: CGAffineTransform, miniature: Bool, scale: Float, alpha: Float = 1) {
         for id in MetricID.allCases {
             guard let bank = layout.components[id], let metric = readings.components[id] else { continue }
@@ -343,6 +439,15 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
                 let busy = active || (miniature && level > 0) || (id == .disk && readings.diskThroughputActive)
                 let outline = options.increaseContrast && metric.available && fault != .critical ? Ink.text : ink
                 let thick = active || options.increaseContrast || fault == .critical
+                if layout.onBoard {
+                    let cap = active ? RGB(hex: 0x87361D).rgba : HistorySheet.ink
+                    out.chamferRect(Rect2D(rect), cut: 3, fill: cap.opacity(0.94))
+                    if active {
+                        out.roundedRect(Rect2D(rect.midX - 9, rect.minY - 1, 18, 3), fill: RGB(hex: 0xFFA772).rgba)
+                    }
+                    dieReading(&out, rect, id, metric, HistorySheet.paper, fault)
+                    continue
+                }
                 let dashed = !miniature && !metric.available
                 let dieHeat = readings.componentHeat(id)
                 let recessed = spatial != nil && implantBlend >= 0.5
@@ -631,13 +736,18 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
 
     private func drawBlades(_ out: inout PrimitiveEmitter, box: CGRect, r: CGFloat,
                             color: ColorRGBA, spin: CGFloat, scale: Float) {
-        for i in 0..<19 {
-            let angle = CGFloat(i) * 2 * .pi / 19 + spin
+        let count = layout.onBoard ? 9 : 19
+        for i in 0..<count {
+            let angle = CGFloat(i) * 2 * .pi / CGFloat(count) + spin
             func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
                 CGPoint(x: box.midX + r * (x * cos(angle) - y * sin(angle)),
                         y: box.midY + r * (x * sin(angle) + y * cos(angle)))
             }
-            out.trace([point(0.28, 0), point(0.595, 0.105), point(0.74, 0.42)], color, 1.3 * scale)
+            if layout.onBoard {
+                out.trace([point(0.38, 0), point(0.66, 0.08), point(0.77, 0.32)], color, Float(r * 0.15))
+            } else {
+                out.trace([point(0.28, 0), point(0.595, 0.105), point(0.74, 0.42)], color, 1.3 * scale)
+            }
         }
     }
 

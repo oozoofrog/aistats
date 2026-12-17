@@ -144,7 +144,7 @@ import Testing
                 ring.append(id)
             }
             #expect(ring.count > PanelStratum.allCases.count + 1, "\(body) ring \(ring)")
-            #expect(Array(ring.prefix(4)) == PanelStratum.allCases.map(\.focusID) + [PanelFocus.menuBarToggle.id])
+            #expect(Array(ring.prefix(PanelStratum.allCases.count + 1)) == PanelStratum.allCases.map(\.focusID) + [PanelFocus.menuBarToggle.id])
             for id in ring { #expect(isOwn(id), "\(body) focuses \(id)") }
             #expect(ring.contains { id in body.prefixes.contains { id.hasPrefix($0) } }, "\(body) has no own control")
 
@@ -269,6 +269,9 @@ import Testing
         #expect(panel.stratum == .processes)
         #expect(panel.handleShortcut(try Self.key("\t", keyCode: 48, [.control, .shift])))
         #expect(panel.handleShortcut(try Self.key("\t", keyCode: 48, [.control, .shift])))
+        #expect(panel.stratum == .agents && panel.appearance == .cydeck)
+        #expect(!panel.handleShortcut(try Self.key("4", .command)))
+        #expect(panel.handleShortcut(try Self.key("3", .command)))
         #expect(panel.stratum == .agents)
         #expect(panel.handleShortcut(try Self.key(",", .command)))
         #expect(panel.isSettingsSheetOpen && panel.stratum == .agents)
@@ -282,6 +285,157 @@ import Testing
         #expect(!panel.handleShortcut(try Self.key("\t", keyCode: 48, [])))
         #expect(!panel.handleShortcut(try Self.key("[", [])))
         #expect(panel.stratum == .agents)
+    }
+
+    @Test func settingsSelectAndPersistHISAndKeyboardKeepsTheActiveAppearance() async throws {
+        let dir = try directory()
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let model = AppModel(directory: dir, defaults: defaults)
+        let panel = PanelHost(id: "his-theme", model: model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.crt.snapOpen()
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let host = try #require(panel.swiftalHostView)
+        let rail = host.engine.buildSceneSync()
+        #expect(!rail.accessibilityNodes.contains { $0.identifier == "stratum.history" })
+        #expect(!rail.textRuns.contains { $0.text.contains("HIS") })
+        try await press(host, "panel.settings")
+        try await eventually { panel.isSettingsSheetOpen }
+        try await press(host, "cydeck.theme.his")
+        try await eventually { panel.stratum == .system && panel.appearance == .his && panel.isSettingsSheetOpen }
+        try await press(host, "panel.settings")
+        try await eventually { !panel.isSettingsSheetOpen }
+        #expect(!panel.handleShortcut(try Self.key("4", .command)))
+        #expect(defaults.string(forKey: "panelAppearance") == "his")
+        #expect(AppModel(directory: dir, defaults: defaults).screen.panelAppearance == .his)
+        for key in ["2", "3", "1", "3"] {
+            #expect(panel.handleShortcut(try Self.key(key, .command)))
+            #expect(panel.appearance == .his)
+            let scene = host.engine.buildSceneSync()
+            #expect(scene.accessibilityNodes.contains { $0.identifier == "history.section.system" })
+            #expect(!scene.accessibilityNodes.contains { $0.identifier == "panel.header" })
+        }
+        panel.toggleSettings()
+        try await press(host, "cydeck.theme.cydeck")
+        try await eventually { panel.stratum == .agents && panel.appearance == .cydeck && panel.isSettingsSheetOpen }
+        try await press(host, "panel.settings")
+        try await eventually { !panel.isSettingsSheetOpen }
+        #expect(defaults.string(forKey: "panelAppearance") == "cydeck")
+        #expect(host.engine.buildSceneSync().accessibilityNodes.contains { $0.identifier == "agent.sessions" })
+    }
+
+    @Test func historyIsSelectableAndAlertsStayLive() async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(directory: dir, defaults: defaults)
+        model.setPanelAppearance(.his)
+        let panel = PanelHost(id: "history", model: model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(try PanelFixtures.screen())
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.crt.snapOpen()
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let host = try #require(panel.swiftalHostView)
+        #expect(panel.stratum == .system && panel.appearance == .his)
+        try await press(host, "metric.gpu")
+        try await eventually { panel.selectedMetric == .gpu }
+        try await press(host, "history.60")
+        try await press(host, "history.plot")
+        try await eventually { panel.inspection != nil }
+        let selected = try #require(panel.inspection)
+        #expect(selected.window.span == .hour)
+        try await press(host, "history.section.processes")
+        try await eventually { panel.stratum == .processes }
+        #expect(panel.inspection == selected)
+        try await press(host, "history.section.agents")
+        try await eventually { panel.stratum == .agents }
+        source.send(try Self.warningScreen())
+        try await eventually { panel.appliedData?.mostSevereAlertSlot != nil }
+        #expect(panel.inspection == selected && panel.stratum == .agents)
+        try await press(host, "history.section.system")
+        try await eventually { panel.stratum == .system }
+        #expect(panel.selectedMetric == .gpu)
+        #expect(panel.inspection == selected && panel.breadcrumbs.isEmpty && panel.appearance == .his)
+        #expect(panel.handleShortcut(try Self.key("\t", keyCode: 48, [.control, .shift])))
+        #expect(panel.stratum == .agents && panel.inspection == selected && panel.appearance == .his)
+        panel.goBack()
+        #expect(panel.stratum == .system && panel.inspection == selected)
+        try await press(host, "history.live")
+        try await eventually { panel.inspection == nil }
+        #expect(!panel.handleShortcut(try Self.key("4", .command)))
+        #expect(panel.stratum == .system && panel.appearance == .his)
+        panel.historyAction(.step(-1))
+        #expect(panel.inspection?.index == 28)
+        panel.close()
+        #expect(panel.inspection == nil)
+    }
+
+    @Test func memoryLinksAreLiveAndBackRestoresPinnedHistory() async throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(directory: dir, defaults: defaults)
+        model.setPanelAppearance(.his)
+        let panel = PanelHost(id: "memory", model: model, theme: Theme(options: .init(reduceMotion: true)), confirm: { _, _ in })
+        let screen = try Self.crowdedScreen()
+        let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
+        panel.open(on: nil)
+        defer { panel.close() }
+        panel.crt.snapOpen()
+        panel.attachExposedContent(from: source.eraseToAnyPublisher())
+        let host = try #require(panel.swiftalHostView)
+        #expect(panel.stratum == .system && panel.appearance == .his)
+        try await press(host, "history.plot")
+        try await eventually { panel.inspection != nil }
+        let cursor = try #require(panel.inspection)
+        try await press(host, "history.memory")
+        try await eventually { panel.memoryPanel == .details }
+        let top = try #require(screen.memoryLeaders.first)
+        panel.memoryAction(.trace(top.pid, token: "reused-pid"))
+        #expect(panel.stratum == .system && panel.inspection == cursor)
+        try await press(host, "history.memory.task." + top.identity)
+        try await eventually { panel.stratum == .processes }
+        #expect(panel.inspection == nil && panel.memoryPanel == .closed)
+        let selection = panel.processController.state.peek()
+        #expect(selection.tab == .trace && selection.metric == .memory)
+        #expect(selection.selected == top.identity)
+        #expect(panel.appearance == .his)
+        let trace = host.engine.buildSceneSync()
+        #expect(trace.accessibilityNodes.contains { $0.identifier == "process.inspector" })
+        #expect(!trace.accessibilityNodes.contains { $0.identifier == "panel.header" })
+        try await press(host, "history.review.done")
+        try await eventually { panel.memoryPanel == .details }
+        #expect(panel.stratum == .system && panel.inspection == cursor && panel.memoryPanel == .details)
+        try await press(host, "history.memory.orphans")
+        try await eventually { panel.stratum == .processes }
+        #expect(panel.processController.state.peek().tab == .orphan)
+        #expect(panel.inspection == nil && panel.memoryPanel == .closed)
+        #expect(panel.appearance == .his)
+        let orphans = host.engine.buildSceneSync()
+        #expect(orphans.accessibilityNodes.contains { $0.identifier == "orphan.record" })
+        #expect(!orphans.accessibilityNodes.contains { $0.identifier == "panel.header" })
+        panel.goBack()
+        try await press(host, "history.memory.back")
+        try await eventually { panel.memoryPanel == .closed }
+        #expect(panel.stratum == .system && panel.inspection == cursor)
+        try await press(host, "history.memory")
+        try await eventually { panel.memoryPanel == .details }
+        panel.handleEscape()
+        #expect(panel.memoryPanel == .closed && panel.inspection == cursor)
+        panel.close()
+        #expect(panel.memoryPanel == .closed && panel.inspection == nil)
     }
 
     // MARK: 3. HUD re-entry and the Z0 return
@@ -406,7 +560,7 @@ import Testing
                     let header = try #require(nodes.first { $0.identifier == "panel.header" }, "\(label)")
                     let quit = try #require(nodes.first { $0.identifier == "panel.quit" }, "\(label)")
                     let rail = nodes.filter { $0.identifier?.hasPrefix("stratum.") == true }
-                    #expect(rail.count == 3, "\(label)")
+                    #expect(rail.count == PanelStratum.allCases.count, "\(label)")
                     for node in rail + [header, quit] {
                         #expect(node.frame.x >= 0 && node.frame.maxX <= viewport.width + 0.5, "\(label) \(node.identifier ?? "")")
                         #expect(node.frame.y >= 0 && node.frame.maxY <= viewport.height + 0.5, "\(label) \(node.identifier ?? "")")
@@ -446,14 +600,17 @@ import Testing
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let sample = try #require(PanelFixtures.screen().sample)
-        let model = AppModel(directory: directory, lanes: .init(fast: { sample }, processes: { _ in .init() }))
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(directory: directory, defaults: defaults, lanes: .init(fast: { sample }, processes: { _ in .init() }))
         let panel = PanelHost(id: "strata-cycles", model: model, theme: Theme(), confirm: { _, _ in })
         defer { panel.close() }
         let screen = try Self.warningScreen()
         let source = CurrentValueSubject<ScreenSnapshot, Never>(screen)
 
         try await parallaxReachesTheRemountedStage(panel, source)
-        try await SharedGPUBaseline.exclusive { try await retainNoGPUMemoryOver100StrataCycles(panel, source) }
+        try await SharedGPUBaseline.exclusive { try await retainNoGPUMemoryOver100StrataCycles(panel, source, model) }
     }
 
     /// Parallax first applied on Z1 still reaches the Z0 anatomy stage once Z0 settles (no detached cutaway).
@@ -496,7 +653,8 @@ import Testing
     }
 
     private func retainNoGPUMemoryOver100StrataCycles(_ panel: PanelHost,
-                                                       _ source: CurrentValueSubject<ScreenSnapshot, Never>) async throws {
+                                                       _ source: CurrentValueSubject<ScreenSnapshot, Never>,
+                                                       _ model: AppModel) async throws {
         let context = try SwiftalMetalContext.shared()
         try await eventually {
             let snapshot = context.resourceSnapshot()
@@ -537,6 +695,16 @@ import Testing
                 let tableBytes = (scene.viewports3D.count + scene.spatialLayers.count) * 80
                 let trace = body == .processes && panel.processController.state.peek().tab == .trace
                 #expect(live.meshBufferBytes == (trace && tableBytes > 4096 ? tableBytes : 0), "\(body)")
+                if cycle.isMultiple(of: bodies.count) {
+                    panel.selectStratum(.system, animated: false)
+                    model.setPanelAppearance(.his)
+                    source.send(source.value)
+                    let history = host.engine.buildSceneSync()
+                    #expect(history.meshes3D.contains { $0.id == HistoryBoard.meshID })
+                    _ = try host.metalView.renderer.renderOffscreen(scene: history, screenEffect: .off)
+                    #expect(host.resourceSnapshot().meshBufferBytes > 0)
+                    model.setPanelAppearance(.cydeck)
+                }
                 panel.close()
             }
             // Every byte comes back; only the shared pipeline cache may warm up (it is never per panel).
@@ -555,7 +723,7 @@ import Testing
 
     @Test(arguments: ["en", "ko"], [CGFloat(320), 380])
     func strataCopyIsLocalizedAndFits(language: String, width: CGFloat) throws {
-        let keys = ["stratum.system", "stratum.processes", "stratum.agents", "rail.warnings", "rail.back", "rail.help",
+        let keys = ["stratum.system", "stratum.processes", "stratum.agents", "stratum.history", "rail.warnings", "rail.back", "rail.help",
                     "rail.strain", "inspector.nominal", "glance.title", "glance.hint", "inspector.trace",
                     "inspector.traceLabel", "origin.agentJump", "agent.traceLabel"]
         for key in keys {
@@ -685,7 +853,9 @@ extension StrataNavigationTests {
                     let tag = load.railTag(.system)
                     let readout = try #require(load.readout(score: score))
                     let badge = SwiftalMainPanelView.railBadgeWidth(readout, readout: true)
-                    #expect(measure.measure(tag, font: SwiftalMainPanelView.railTagFont).width <= max(16, segment.width - 24 - badge),
+                    let tagFrame = SwiftalMainPanelView.RailLayout.tagRect(segment, trailing: badge)
+                    #expect(tagFrame.x >= segment.x && tagFrame.maxX <= segment.maxX - 3 - badge + 0.01)
+                    #expect(measure.measure(tag, font: SwiftalMainPanelView.railTagFont).width <= tagFrame.width,
                             "\(label) \(tag) \(readout)")
                     #expect(measure.measure(readout, font: SwiftalMainPanelView.railBadgeFont).width <= badge - 2,
                             "\(label) \(readout)")

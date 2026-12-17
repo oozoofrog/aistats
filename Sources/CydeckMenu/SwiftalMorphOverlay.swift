@@ -622,6 +622,37 @@ struct SwiftalDeckView: SwiftalView {
         content
     }
 
+    /// HIS keeps the board at its native size. The sheet recedes under it and
+    /// the original board settles at the HUD corner, without passing through SYS.
+    private func historyFlight(_ panel: SwiftalMainPanelView, _ hud: SwiftalOverlayState,
+                               _ morph: SwiftalMorphState) -> AnySwiftalView {
+        let state = panel.state
+        let full = morph.panelBounds
+        let t = morph.geometry
+        let paper = SwiftalSharedComponents.lerpRect(layer.hudRectInPanel, full, t)
+        let shared = state.isHistoryScreen && state.hasAnatomy
+        let width = state.historyWidth
+        let destination = Rect2D(x: full.width - Float(S.panelInset) - width, y: HistorySheet.stageTop,
+                                 width: width, height: HistorySheet.stageHeight)
+        let frame = SwiftalSharedComponents.lerpRect(layer.hudRectInPanel, destination, t)
+        let alpha = SwiftalSharedComponents.smoothstep(0.47, 0.96, t)
+        let deviceAlpha: Float = shared ? 1 : 1 - SwiftalSharedComponents.smoothstep(0.12, 0.52, t)
+        var device = hud
+        device.availableWidth = CGFloat(frame.width)
+        return AnySwiftalView(ZStack(alignment: .topLeading) {
+            Canvas(size: full.size) { _, out in
+                out.roundedRect(paper, fill: HistorySheet.paper.opacity(min(1, 2 * t)), cornerRadius: 12)
+            }
+            panel.inert(true).opacity(alpha)
+            if deviceAlpha > 0 {
+                SwiftalOverlayHUDView(state: device)
+                    .inert(true).opacity(deviceAlpha)
+                    .padding(EdgeInsets(top: frame.y, leading: frame.x))
+                    .zIndex(2)
+            }
+        }.frame(width: full.width, height: full.height))
+    }
+
     private var content: AnySwiftalView {
         if let hud = layer.hud, layer.isCompact || panel == nil {
             return AnySwiftalView(SwiftalOverlayHUDView(state: hud, onOpenPanel: onOpenPanel))
@@ -629,6 +660,9 @@ struct SwiftalDeckView: SwiftalView {
         guard let panel else { return AnySwiftalView(Canvas { _, _ in }) }
         let width = Float(panel.state.size.width), height = Float(panel.state.size.height)
         let morph = Self.morph(layer, panel: panel.state)
+        if let morph, let hud = layer.hud, hud.presentation.historyBoard != nil {
+            return historyFlight(panel, hud, morph)
+        }
         let alpha = morph?.chromeAlpha() ?? 1
         let full = Rect2D(x: 0, y: 0, width: width, height: height)
         let clip = alpha > 0.001 ? (morph?.panelClip() ?? full) : full

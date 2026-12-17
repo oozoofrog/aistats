@@ -536,14 +536,14 @@ struct CydeckStageLayout: Equatable, Sendable {
     let schematicRect: Rect2D
     let gaugeRect: Rect2D
 
-    static func resolve(stage: CydeckStage, width: CGFloat) -> CydeckStageLayout {
-        let contentW = max(240, width)
+    static func resolve(stage: CydeckStage, width: CGFloat, onBoard: Bool = false) -> CydeckStageLayout {
+        let contentW = onBoard ? width : max(240, width)
         let cols = MacAnatomyLayout.columns(for: contentW)
-        let gaugeW = Float(cols.gauge)
-        let colW = Float(cols.column)
-        let gap = Float(MacAnatomyLayout.gaugeGap)
+        let gaugeW: Float = onBoard ? 0 : Float(cols.gauge)
+        let colW: Float = onBoard ? 0 : Float(cols.column)
+        let gap: Float = onBoard ? 0 : Float(MacAnatomyLayout.gaugeGap)
         let centerW = max(56, Float(contentW) - gaugeW - gap - 2 * colW)
-        let stageH = Float(MacAnatomyLayout.stageHeight)
+        let stageH: Float = onBoard ? HistorySheet.stageHeight : Float(MacAnatomyLayout.stageHeight)
         let slotH = Float(MacAnatomyLayout.slotHeight)
         let slotGap = Float(MacAnatomyLayout.gap)
         let leftX = gaugeW + gap
@@ -564,7 +564,7 @@ struct CydeckStageLayout: Equatable, Sendable {
             slotColumnWidth: colW,
             centerWidth: centerW,
             stageHeight: stageH,
-            slotRects: rects,
+            slotRects: onBoard ? [:] : rects,
             schematicRect: Rect2D(x: centerX, y: 0, width: centerW, height: stageH),
             gaugeRect: Rect2D(x: 0, y: 0, width: gaugeW, height: stageH)
         )

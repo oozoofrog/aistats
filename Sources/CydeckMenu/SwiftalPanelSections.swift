@@ -23,7 +23,7 @@ extension SwiftalMainPanelView {
     private var screen: ScreenSnapshot { state.data.screen }
     private var width: Float { state.contentWidth }
 
-    private func control(_ id: String, _ title: String, _ w: Float, label: String? = nil,
+    func control(_ id: String, _ title: String, _ w: Float, label: String? = nil,
                          value: String? = nil, help: String? = nil, checked: Bool? = nil,
                          choice: Bool = false, enabled: Bool = true, ink: Ink = .cyan,
                          action: @escaping @Sendable () -> Void) -> AnySwiftalView {
@@ -31,6 +31,11 @@ extension SwiftalMainPanelView {
         let color: Ink = enabled ? ink : .muted
         let prefix = choice || checked == nil ? "" : selected ? "☑ " : "☐ "
         let role: AccessibilityRole = choice ? .radioButton : checked == nil ? .button : .checkBox
+        if state.isHistoryScreen {
+            return HistorySheet.control(id, title, w, label: label ?? title, value: value, help: help,
+                                        role: role, selected: selected, enabled: enabled, options: state.theme.options,
+                                        destructive: ink == .danger, action: action)
+        }
         return AnySwiftalView(Canvas { frame, out in
             out.fitted(prefix + title, Rect2D(x: frame.x + 3, y: frame.y + 5, width: w - 6, height: 16),
                        FontSpec(size: 11, weight: .semibold), (selected ? Ink.ground : color).rgba, alignment: .center)
@@ -50,7 +55,7 @@ extension SwiftalMainPanelView {
     }
 
     private func message(_ text: String, _ id: String, ink: Ink = .text, help: String? = nil) -> some SwiftalView {
-        Text(text).font(FontSpec(size: 12)).foregroundColor(ink.rgba)
+        Text(text).font(FontSpec(size: 12)).foregroundColor(state.isHistoryScreen ? HistorySheet.inkColor(ink) : ink.rgba)
             .frame(width: width, alignment: .leading)
             .accessibility(identifier: id, label: text, help: help, role: .staticText)
     }
@@ -61,19 +66,17 @@ extension SwiftalMainPanelView {
             message(screen.agents.isEmpty ? L10n.text("agent.idle") : L10n.text("agent.active", screen.agents.count),
                     "agent.sessions", ink: .cyan)
             AgentTarget.allCases.map { target in
-                let item = state.data.agentRows[target]
-                return registration(target, item?.registration ?? .init(), sessions: item?.sessions ?? 0)
+                registration(target, state.data.agentPresentation(target))
             }
         }
     }
 
-    private func registration(_ target: AgentTarget, _ row: AppModel.AgentRow, sessions: Int) -> some SwiftalView {
+    private func registration(_ target: AgentTarget, _ row: PanelAgentPresentation) -> some SwiftalView {
         let id = PanelFocus.row(target).id
-        let status = (row.state.map(AppModel.stateLabel) ?? L10n.text("agent.checking"))
-            + (sessions > 0 ? L10n.text("agent.sessions", sessions) : "")
-        let help = [row.state?.detail, row.cliPath.map { L10n.text("agent.command", $0) }].compactMap { $0 }.joined(separator: "\n")
-        let busy = row.busy || row.state == nil
-        let share = liveShare(target)
+        let status = row.status
+        let help = row.help
+        let busy = row.busy
+        let share = row.share
         let result: Ink = row.messageIsError ? .magenta : .green
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
@@ -114,14 +117,6 @@ extension SwiftalMainPanelView {
             .proximityFocus(id: id, ink: (row.message == nil ? Ink.cyan : result).rgba, cut: 7, options: state.theme.options)
     }
 
-    /// Live CPU share of an agent's sessions in the process tree (`tree.total(pids)`). Nil while it has none.
-    func liveShare(_ target: AgentTarget) -> (sessions: Int, cpu: Double)? {
-        guard let tree = screen.tree else { return nil }
-        let sessions = ProcessTreeRows.sessions(of: target, in: tree)
-        guard !sessions.isEmpty else { return nil }
-        return (sessions.count, tree.total(sessions.map(\.agentPid)).cpuPercent ?? 0)
-    }
-
     /// `L3`: `▸ TRACE · 48.2%` — opens `Z1/TRACE` filtered to the agent's busiest session.
     private static let agentTraceFont = FontSpec(size: 11, weight: .semibold, monospacedDigits: true)
 
@@ -155,7 +150,7 @@ extension SwiftalMainPanelView {
         .proximityFocus(id: id, ink: Ink.cyan.rgba, cut: 4, options: state.theme.options)
     }
 
-    @Swiftal.ViewBuilder private func agentActions(_ target: AgentTarget, _ row: AppModel.AgentRow) -> some SwiftalView {
+    @Swiftal.ViewBuilder private func agentActions(_ target: AgentTarget, _ row: PanelAgentPresentation) -> some SwiftalView {
         switch row.state {
         case .notInstalled?:
             agentButton(target, "agent.connect") { actions.perform(.connect, target) }
@@ -191,7 +186,7 @@ extension SwiftalMainPanelView {
             }
             if !screen.recentCalls.isEmpty {
                 heading("CALLS", "section.calls")
-                screen.recentCalls.prefix(AppModel.visibleCallLimit).enumerated().map { index, call in
+                state.data.visibleCalls.enumerated().map { index, call in
                     let time = call.date.formatted(Date.FormatStyle(date: .omitted, time: .standard, locale: L10n.locale))
                     return message(time + "  " + call.agent + " · " + PanelView.toolLabel(call), "call.\(index)")
                 }
@@ -211,20 +206,37 @@ extension SwiftalMainPanelView {
                     .foregroundColor(Ink.muted.rgba).frame(width: 64, alignment: .trailing)
             }.frame(width: width)
             message(summary, "settings.summary", ink: .cyan)
+            themeChoice
             settingsDrawer(options)
         }
     }
 
-    private func settingsDrawer(_ options: MenuBarOptions) -> some SwiftalView {
+    var themeChoice: some SwiftalView {
+        let label = L10n.text("settings.panelTheme")
+        return HStack(spacing: 4) {
+            Text(label).font(FontSpec(size: 12, weight: .medium))
+                .foregroundColor(state.isHistoryScreen ? HistorySheet.ink : Ink.text.rgba)
+                .frame(width: width - 174, alignment: .leading)
+            for theme in PanelAppearance.allCases {
+                control("cydeck.theme." + theme.rawValue, theme.title, 83, label: label + ", " + theme.title,
+                        checked: screen.panelAppearance == theme, choice: true) { actions.setAppearance(theme) }
+            }
+        }
+    }
+
+    func settingsDrawer(_ options: MenuBarOptions) -> some SwiftalView {
         let login = screen.launchAtLogin
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: state.isHistoryScreen ? 10 : 6) {
+            if state.isHistoryScreen { settingsHeading("settings.menu") }
             HStack(spacing: 3) {
                 for metric in MenuBarMetric.allCases {
                     control("cydeck.menuBar." + metric.rawValue, metric.tag, (width - 12) / 5,
                             checked: options.metrics.contains(metric)) { actions.setMenuBarOptions(options.toggling(metric)) }
                 }
             }
+            if state.isHistoryScreen { settingsHeading("settings.hud") }
             overlaySettings
+            if state.isHistoryScreen { settingsHeading("settings.behavior") }
             HStack(spacing: 4) {
                 control("cydeck.crtEffect", L10n.text("settings.crt"), (width - 4) / 2, checked: screen.crtEffectEnabled) {
                     actions.setCRT(!screen.crtEffectEnabled)
@@ -250,9 +262,7 @@ extension SwiftalMainPanelView {
         let title = L10n.text("settings.ice")
         let help = L10n.text("settings.iceHelp")
         return VStack(alignment: .leading, spacing: 3) {
-            Text(title, lineLimit: 1).font(FontSpec(size: 11, weight: .bold)).foregroundColor(Ink.cyan.rgba)
-                .frame(width: width, height: 14, alignment: .leading)
-                .accessibility(identifier: "settings.ice", label: title, help: help, role: .header)
+            settingsCaption("settings.ice", help: help)
             HStack(spacing: 4) {
                 for level in ICEShieldLevel.allCases {
                     control("cydeck.ice." + level.rawValue, level.title, (width - 12) / 4,
@@ -269,26 +279,29 @@ extension SwiftalMainPanelView {
         let half = (width - 4) / 2
         // The compact HUD is always draggable (drag ≥ 4 pt moves, a click expands): no Move/Lock mode.
         return VStack(spacing: 6) {
-            control("cydeck.overlayHUD", L10n.text("settings.hud"), width, checked: overlay.isEnabled) {
+            control("cydeck.overlayHUD", L10n.text(state.isHistoryScreen ? "settings.deviceHUD" : "settings.hud"), width, checked: overlay.isEnabled) {
                 var next = overlay
                 next.isEnabled.toggle()
                 actions.setOverlayOptions(next)
             }
             if overlay.isEnabled {
-                HStack(spacing: 4) {
-                    for style in OverlayStyle.allCases {
-                        // Minimal uses the existing strip layout and its persisted raw value.
-                        let title = style == .strip ? L10n.text("style.minimal") : style.label
-                        control("cydeck.overlayStyle." + style.rawValue, title, half,
-                                label: L10n.text("settings.style") + ", " + title,
-                                checked: style == overlay.style, choice: true) {
-                            var next = overlay
-                            next.style = style
-                            actions.setOverlayOptions(next)
+                if !state.isHistoryScreen {
+                    HStack(spacing: 4) {
+                        for style in OverlayStyle.allCases {
+                            // Minimal uses the existing strip layout and its persisted raw value.
+                            let title = style == .strip ? L10n.text("style.minimal") : style.label
+                            control("cydeck.overlayStyle." + style.rawValue, title, half,
+                                    label: L10n.text("settings.style") + ", " + title,
+                                    checked: style == overlay.style, choice: true) {
+                                var next = overlay
+                                next.style = style
+                                actions.setOverlayOptions(next)
+                            }
                         }
                     }
                 }
                 surfaceLockRow(overlay)
+                if state.isHistoryScreen { settingsCaption("settings.corner") }
                 // Four columns only when every corner label fits a quarter of this panel at full size
                 // (short CJK labels); longer European labels take two columns.
                 let corners = OverlayCorner.allCases
@@ -312,14 +325,20 @@ extension SwiftalMainPanelView {
         }
     }
 
+    private func settingsCaption(_ key: String, help: String? = nil) -> some SwiftalView {
+        let title = L10n.text(key)
+        return Text(title, lineLimit: 1).font(FontSpec(size: 11, weight: .bold))
+            .foregroundColor(state.isHistoryScreen ? HistorySheet.detail : Ink.cyan.rgba)
+            .frame(width: width, height: 14, alignment: .leading)
+            .accessibility(identifier: key, label: title, help: help, role: .header)
+    }
+
     private func surfaceLockRow(_ overlay: OverlayHUDOptions) -> some SwiftalView {
         let title = L10n.text("settings.surfaceLock")
         let help = L10n.text("settings.surfaceLockHelp")
         let segW = (width - 8) / 3
         return VStack(alignment: .leading, spacing: 3) {
-            Text(title, lineLimit: 1).font(FontSpec(size: 11, weight: .bold)).foregroundColor(Ink.cyan.rgba)
-                .frame(width: width, height: 14, alignment: .leading)
-                .accessibility(identifier: "settings.surfaceLock", label: title, help: help, role: .header)
+            settingsCaption("settings.surfaceLock", help: help)
             HStack(spacing: 4) {
                 for lock in DeckSurfaceLock.allCases {
                     control("cydeck.surfaceLock." + lock.rawValue, lock.title, segW,
@@ -343,6 +362,7 @@ extension SwiftalMainPanelView {
                        ink: ink, action: actions.onStarGitHub)
             .overlay {
                 Canvas { f, out in
+                    guard !state.isHistoryScreen else { return }
                     if blend < 1, let from = transitions.starFromColor {
                         out.chamferRect(f, cut: 5, fill: .clear, border: from.opacity(1 - blend), borderWidth: 2)
                     }
@@ -356,7 +376,8 @@ extension SwiftalMainPanelView {
     }
 
     var footer: some SwiftalView {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let version = Bundle.main.bundleIdentifier == "com.oozoofrog.cydeck"
+            ? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String : nil
         let status = screen.sample == nil ? L10n.text("metric.loading") : state.data.strain.tier.label
         let title = "Cydeck" + (version.map { " v" + $0 } ?? "") + " · " + status
         let starTitle: String
@@ -377,12 +398,12 @@ extension SwiftalMainPanelView {
             starInk = .green
         }
         return HStack(spacing: 6) {
-            Text(title).font(FontSpec(size: 11)).foregroundColor(Ink.text.rgba)
+            Text(title).font(FontSpec(size: 11)).foregroundColor(state.isHistoryScreen ? HistorySheet.detail : Ink.text.rgba)
                 .accessibility(identifier: "panel.status", label: title, role: .staticText)
             Spacer()
             starControl(starTitle, help: starHelp, ink: starInk)
-            control(PanelFocus.quit.id, L10n.text("action.quit") + "  ⌘Q", 78, label: L10n.text("action.quit"),
+            control(PanelFocus.quit.id, L10n.text("action.quit") + (state.isHistoryScreen ? "" : "  ⌘Q"), 78, label: L10n.text("action.quit"),
                     ink: .danger, action: actions.onQuit)
-        }.frame(width: width, height: Float(S.buttonHeight))
+        }.frame(width: width, height: state.isHistoryScreen ? 38 : Float(S.buttonHeight))
     }
 }

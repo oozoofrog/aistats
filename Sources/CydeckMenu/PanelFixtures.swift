@@ -838,7 +838,7 @@ enum PanelFixtures {
                 let layout = MacAnatomyLayout(state.data.screen.hardware.formFactor)
                 let readings = state.readings
                 state.fanRotors = layout.fans.indices.map { idx in
-                    GPURotor(rate: Float(readings.fanRate(at: idx)))
+                    GPURotor(rate: Float(readings.rotorRate(at: idx)))
                 }
 
                 var screenEffect = CRTScreenEffect.screen(glitch: glitch, time: Float(clock), options: .init())
@@ -994,7 +994,7 @@ extension PanelFixtures {
         }
         // Steady-state zero-layout GPU fan animation (1 scene submit + 60 GPU-only frames).
         var rotorState = states[0]
-        rotorState.fanRotors = [GPURotor().rebased(rate: 0.45, at: 0)]
+        rotorState.fanRotors = [GPURotor().rebased(rate: -0.45, at: 0)]
         metal.engine.withBatchedUpdates {
             if metal.engine.viewport != rotorState.viewport { metal.engine.setViewport(rotorState.viewport, scale: 2) }
             signal.value = rotorState
