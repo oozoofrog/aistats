@@ -597,6 +597,113 @@ struct OverlayHUDTests {
         }
     }
 
+    @MainActor @Test func hisDeviceFollowsPointerInHUD() async throws {
+        let fixture = try DeckFixture(options: OverlayHUDOptions(isEnabled: true, style: .xray))
+        defer { fixture.tearDown() }
+        let model = fixture.model
+        model.setPanelAppearance(.his)
+        try await waitUntil { model.screen.sample != nil }
+        let window = TestHUDPanel()
+        let deck = DeckHost(model: model, theme: Theme(), window: window)
+        deck.restore()
+        defer { deck.hide(); window.orderOut(nil) }
+        let hudHost = try #require(deck.hostingView)
+        let frame = window.frame
+        let id = PanelSpatial.coreLayer
+        let hud = try #require(hudHost.engine.buildSceneSync().spatialLayers.first { $0.id == id })
+        #expect(hud.declared.rotationEuler == .zero)
+        deck.handlePointerMoved(CGPoint(x: frame.maxX - 8, y: frame.maxY - 8))
+        try await waitUntil { (hudHost.spatialTransform(forLayer: id)?.translation.x ?? 0) > 1 }
+        let raised = try #require(hudHost.spatialTransform(forLayer: id))
+        #expect(raised.translation.y < 0)
+        #expect(raised.rotationEuler.x > hud.declared.rotationEuler.x)
+        #expect(raised.rotationEuler.y > hud.declared.rotationEuler.y)
+        deck.handlePointerMoved(CGPoint(x: frame.minX - 10, y: frame.minY))
+        try await waitUntil { hudHost.spatialTransform(forLayer: id) == hud.declared }
+    }
+
+    @MainActor @Test func hisPanelPullResistsAndTracksSensorHitsWithoutLayout() async throws {
+        let fixture = try DeckFixture(options: .init(isEnabled: false))
+        defer { fixture.tearDown() }
+        fixture.model.setPanelAppearance(.his)
+        let panel = PanelHost(id: "his-pull", model: fixture.model, theme: Theme(), confirm: { _, _ in })
+        panel.open(on: nil, suppressCRTTransition: true)
+        defer { panel.close() }
+        // Freeze telemetry so only pointer motion can affect the layout count.
+        var screen = try PanelFixtures.screen()
+        screen.panelAppearance = .his
+        panel.attachExposedContent(from: Just(screen).eraseToAnyPublisher())
+        let host = try #require(panel.swiftalHostView)
+        let id = PanelSpatial.coreLayer
+        await host.engine.waitUntilIdle()
+        let scene = host.engine.buildSceneSync()
+        let board = try #require(scene.spatialLayers.first { $0.id == id && $0.viewportID == HistoryBoard.viewportID })
+        let passes = host.engine.layoutPassCount
+        #expect(board.declared.rotationEuler == .zero)
+        let center = CGPoint(x: CGFloat(board.frame.midX), y: CGFloat(board.frame.midY))
+        let radius = CGFloat(min(board.frame.width, board.frame.height)) / 2
+        func follow(_ point: CGPoint) async throws -> Transform3D {
+            panel.pointerMoved(point)
+            let target = HistoryBoard.pulledPose(from: board.declared,
+                toward: Point2D(x: Float(point.x), y: Float(point.y)), in: board.frame)
+            try await waitUntil { host.spatialTransform(forLayer: id) == target }
+            return try #require(host.spatialTransform(forLayer: id))
+        }
+
+        var previousPull: Float = 0
+        var lastPullStep = Float.infinity
+        var previous: Float = 0
+        var lastStep = Float.infinity
+        for step in 1...4 {
+            let pose = try await follow(CGPoint(x: center.x + radius * CGFloat(step) / 4, y: center.y))
+            let pullStep = pose.translation.x - previousPull
+            #expect(pullStep > 0 && pullStep < lastPullStep)
+            #expect(abs(pose.translation.y) < 0.00001)
+            previousPull = pose.translation.x
+            lastPullStep = pullStep
+            let normal = pose.modelMatrix(frame: board.frame).columns.2
+            let degrees = atan2(normal.x, normal.z) * 180 / Float.pi
+            let increment = degrees - previous
+            #expect(abs(normal.y) < 0.00001)
+            #expect(increment > 0 && increment < lastStep)
+            previous = degrees
+            lastStep = increment
+        }
+        #expect(abs(previous - 35) < 0.001)
+        let diagonal = try await follow(CGPoint(x: center.x + radius * 0.8, y: center.y - radius * 0.8))
+        #expect(diagonal.translation.x > 0 && abs(diagonal.translation.x + diagonal.translation.y) < 0.0001)
+        let pull = hypot(diagonal.translation.x, diagonal.translation.y)
+        #expect(pull > previousPull && pull < 10)
+        let normal = diagonal.modelMatrix(frame: board.frame).columns.2
+        #expect(normal.x > 0 && abs(normal.x + normal.y) < 0.00001)
+        #expect(abs(acos(normal.z) * 180 / Float.pi - 35) < 0.001)
+        let front = try await follow(center)
+        #expect(front.translation == .zero)
+        #expect(abs(front.rotationEuler.x) < 0.00001 && abs(front.rotationEuler.y) < 0.00001)
+        let point = CGPoint(x: CGFloat(board.frame.x + 20), y: CGFloat(board.frame.maxY - 20))
+        let tilted = try await follow(point)
+        #expect(tilted.translation.x < 0 && tilted.translation.y > 0)
+        #expect(tilted.rotationEuler.x < board.declared.rotationEuler.x)
+        #expect(tilted.rotationEuler.y < board.declared.rotationEuler.y)
+        if let directory = ProcessInfo.processInfo.environment["CYDECK_HISTORY_SNAPSHOTS"] {
+            let image = try host.metalView.renderer.renderOffscreen(scene: scene, spatialTransforms: [id: tilted])
+            let data = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+            try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("his-tilt.png"))
+        }
+        let spaces = host.engine.currentSpaces()
+        for metric in MetricID.allCases {
+            let node = try #require(scene.accessibilityNodes.first { $0.identifier == "metric." + metric.rawValue })
+            let center = spaces[Int(node.scrollGroup)].toView(Point2D(x: node.frame.midX, y: node.frame.midY))
+            #expect(host.engine.hitRegion(at: center)?.nodeID == node.id)
+        }
+        #expect(host.engine.layoutPassCount == passes)
+        panel.pointerMoved(nil)
+        try await waitUntil { host.spatialTransform(forLayer: id) == board.declared }
+        panel.settings(Theme(options: .init(reduceMotion: true)))
+        panel.pointerMoved(point)
+        #expect(host.spatialTransform(forLayer: id) == board.declared)
+    }
+
     @MainActor @Test func hisTransitionCarriesOneDeviceAndNoStandardPanel() async throws {
         let fixture = try DeckFixture(options: OverlayHUDOptions(isEnabled: true, style: .xray))
         defer { fixture.tearDown() }

@@ -135,7 +135,7 @@ final class PanelHost {
             return start
         }
         cameraReturns = saved.cameraReturns.filter {
-            !$0.timeline.repeats && PanelSpatial.cameraIDs.contains($0.viewportID)
+            !$0.timeline.repeats && PanelSpatial.parallaxViewports.contains($0.viewportID)
                 && active($0.timeline.startTime, Motion.parallaxReturn) != nil
         }
         bootEpoch = active(saved.boot, Motion.decode)
@@ -359,7 +359,7 @@ final class PanelHost {
         guard hideSharedElements != hidden else { return }
         hideSharedElements = hidden
         // The flight hands off at zero head shift so both bezels and every stratum land pixel-exact.
-        if hidden { applyParallax(.zero, animated: false) }
+        if hidden { clearPointerEffects() }
         render()
         if let host = swiftalHostView {
             _ = host.engine.buildSceneSync()
@@ -397,15 +397,7 @@ final class PanelHost {
         deck = next
         if deckSignal.peek() != next { deckSignal.value = next }
         if next.isFlying != flying || next.isCompact != compact {
-            if next.isFlying {
-                applyParallax(.zero, animated: false)
-                if let host = swiftalHostView {
-                    proximityFocus.update(pointer: nil, on: host, options: theme.options,
-                                          panelHeight: Float(dimensions.height), animatedExit: false)
-                } else {
-                    proximityFocus.resetState()
-                }
-            }
+            if next.isFlying { clearPointerEffects() }
             render()
         } else if next.isFlying {
             updateEffect()
@@ -510,7 +502,7 @@ final class PanelHost {
             cancelTransition()
             settleTransitions()
             bootEpoch = nil
-            applyParallax(.zero, animated: false)
+            clearPointerEffects()
         }
         render()
         PanelTrace.event("Display options applied", id)
@@ -1118,9 +1110,21 @@ final class PanelHost {
         }
     }
 
+    private func clearPointerEffects() {
+        applyParallax(.zero, animated: false)
+        if let host = swiftalHostView {
+            proximityFocus.update(pointer: nil, on: host, options: theme.options,
+                                  panelHeight: Float(dimensions.height), animatedExit: false)
+        } else {
+            proximityFocus.resetState()
+        }
+    }
+
     /// Pointer at `point` (top-left origin, panel points), or `nil` when it leaves the panel.
     func pointerMoved(_ point: CGPoint?) {
-        let active = isExposed && !hidesShared && !deck.isCompact && deck.expansion >= 1
+        // The compact HUD routes its own bloom-adjusted pointer through hudFocus.
+        guard !deck.isCompact else { return }
+        let active = isExposed && !hidesShared && deck.expansion >= 1
         if let host = swiftalHostView {
             let target = (active ? point : nil).map { Point2D(x: Float($0.x), y: Float($0.y)) }
             proximityFocus.update(pointer: target, on: host, options: theme.options,
@@ -1158,7 +1162,7 @@ final class PanelHost {
         let cancelReturn = !cameraReturns.isEmpty
         cameraReturns.removeAll(keepingCapacity: true)
         defer { if cancelReturn || !cameraReturns.isEmpty { onMotionChange?() } }
-        for id in PanelSpatial.cameraIDs {
+        for id in PanelSpatial.parallaxViewports {
             guard let current = host.camera(forViewport: id) else { continue }
             let next = current.withParallax(offset)
             if animated {
@@ -1179,7 +1183,7 @@ final class PanelHost {
         Task { @MainActor [weak self] in
             await host.engine.waitUntilIdle()
             guard let self, self.swiftalHostView === host else { return }
-            for id in PanelSpatial.cameraIDs {
+            for id in PanelSpatial.parallaxViewports {
                 guard let camera = host.camera(forViewport: id), camera.parallaxOffset != self.parallaxOffset else { continue }
                 host.setCamera3D(camera.withParallax(self.parallaxOffset), forViewport: id)
             }

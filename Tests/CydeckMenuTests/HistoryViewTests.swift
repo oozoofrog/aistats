@@ -187,7 +187,7 @@ import Testing
         let core = try #require(nodes.first { $0.identifier == "history.core" })
         let spaces = scene.legacySpaces(scrollOffsetY: 0)
         let layer = try #require(scene.spatialLayers.first { $0.id == PanelSpatial.coreLayer })
-        #expect(layer.declared.rotationEuler.x != 0 && layer.declared.rotationEuler.y != 0)
+        #expect(layer.declared.rotationEuler == .zero)
         #expect(!scene.spaceChain(core.scrollGroup).contains(layer.groupId))
         for id in MetricID.allCases {
             let matches = nodes.filter { $0.identifier == "metric." + id.rawValue }

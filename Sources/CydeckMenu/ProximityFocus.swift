@@ -148,6 +148,7 @@ final class ProximityFocusController {
     /// to rest when `pointer == nil`. Zero layout passes.
     func update(pointer: Point2D?, on host: SwiftalHostView, options: DisplayOptions,
                 panelHeight: Float, compactHUD: Bool = false, animatedExit: Bool = true) {
+        let wasTracking = lastPointer != nil
         lastPointer = pointer
         guard let scene = host.engine.latestScene else {
             if pointer == nil { resetState() }
@@ -183,6 +184,31 @@ final class ProximityFocusController {
             }
             return Rect2D(x: layer.frame.x + dx, y: layer.frame.y + dy,
                           width: layer.frame.width, height: layer.frame.height)
+        }
+
+        if let board = scene.spatialLayers.first(where: {
+            $0.viewportID == HistoryBoard.viewportID && $0.id == PanelSpatial.coreLayer
+        }), let current = host.spatialTransform(forLayer: board.id) {
+            let rest = board.declared
+            let id = board.id
+            if options.reduceMotion || (pointer == nil && !animatedExit) {
+                if current != rest || wasTracking { host.setSpatialTransform(rest, forLayer: id) }
+            } else if let pointer {
+                // Measure from the fixed frame so the moving board never chases its own origin.
+                let target = HistoryBoard.pulledPose(from: rest, toward: pointer, in: liveFrame(of: board))
+                host.playSpatialTransition(SpatialTransition(id: id, from: current, to: target,
+                    timeline: GPUTimeline(duration: 0.12, curve: .easeOut)))
+            } else if wasTracking {
+                // Swiftal cancels the completion if a new pointer event retargets this layer.
+                var rebound = rest
+                rebound.translation -= (current.translation - rest.translation) * 0.16
+                rebound.rotationEuler -= (current.rotationEuler - rest.rotationEuler) * 0.08
+                host.playSpatialTransition(SpatialTransition(id: id, from: current, to: rebound,
+                    timeline: GPUTimeline(duration: Float(ProximityFocus.exitDuration), curve: .easeInOut))) { [weak host, rebound] in
+                    host?.playSpatialTransition(SpatialTransition(id: id, from: rebound, to: rest,
+                        timeline: GPUTimeline(duration: 0.14, curve: .easeInOut)))
+                }
+            }
         }
 
         let focusLayers = scene.spatialLayers.filter { $0.id.hasPrefix(ProximityFocus.focusPrefix) }

@@ -20,7 +20,6 @@ enum PanelSpatial {
     static let stratumLayer = "panel.stratum"
     /// Viewports whose camera follows the pointer.
     static let parallaxViewports = [viewportID, stageViewportID]
-    static let cameraIDs = parallaxViewports + [HistoryBoard.viewportID]
 
     static let fovDegrees: Float = 45
     /// Head shift at the panel edge. With a 760 pt panel this moves `z = -86` by ~2.7 pt.
@@ -113,8 +112,8 @@ enum PanelSpatial {
     /// and would detach the cutaway from its cards, whereas a nested `Surface3D` composes with the parent plane.
     static func flatCore(_ geo: AnatomyStageGeometry, _ phases: AnatomyChoreography) -> Transform3D {
         let k = phases.coreScale
-        return geo.devicePose(Transform3D(scale: SIMD3(k, k, 1), anchor: SIMD3(geo.anchor.x, geo.anchor.y, 0),
-                                          depthBrightness: phases.coreBrightness))
+        return Transform3D(scale: SIMD3(k, k, 1), anchor: SIMD3(geo.anchor.x, geo.anchor.y, 0),
+                           depthBrightness: phases.coreBrightness)
     }
 }
 
@@ -268,15 +267,6 @@ struct AnatomyStageGeometry: Equatable, Sendable {
         if layout.onBoard { return PanelSpatial.flatCore(self, phases) }
         return PanelSpatial.plane(z: phases.coreZ, scale: phases.coreScale, pivot: pivot, center: center,
                                   distance: distance, anchor: anchor, brightness: phases.coreBrightness)
-    }
-
-    /// A shallow three-quarter view confined to the HIS cutaway. The gauge stays upright.
-    fileprivate func devicePose(_ plane: Transform3D) -> Transform3D {
-        guard layout.onBoard else { return plane }
-        var pose = plane
-        pose.rotationEuler = SIMD3(0.48, -0.42, -0.105)
-        pose.scale *= SIMD3(1, 0.97, 1)
-        return pose
     }
 
     // MARK: Phase 1 · target-core card folding

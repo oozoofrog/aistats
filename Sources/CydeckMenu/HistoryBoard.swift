@@ -17,8 +17,29 @@ struct HistoryBoard: Equatable, Sendable {
     }
 
     static func bounds(in size: CGSize) -> CGRect {
-        // Leave room on the near edges for the projected sockets.
-        CGRect(x: 6, y: 10, width: size.width - 22, height: size.height - 22)
+        CGRect(origin: .zero, size: size).insetBy(dx: 11, dy: 11)
+    }
+
+    static func pulledPose(from rest: Transform3D, toward pointer: Point2D, in frame: Rect2D) -> Transform3D {
+        let offset = SIMD2(pointer.x - frame.midX, pointer.y - frame.midY)
+        let distance = simd_length(offset)
+        let radius = min(frame.width, frame.height) / 2
+        guard distance > 0, radius > 0 else { return rest }
+
+        // A quarter sine reaches 35° with zero slope at the edge of the inscribed circle.
+        let progress = min(distance / radius, 1)
+        let angle = (35 * Float.pi / 180) * sin(progress * Float.pi / 2)
+        // Aim one surface normal so diagonals have the same tilt as the axes.
+        // Swiftal applies pitch before yaw, with positive screen Y pointing down.
+        let direction = offset / distance
+        let normal = direction * sin(angle)
+        var pose = rest
+        pose.rotationEuler = SIMD3(-asin(normal.y), atan2(normal.x, cos(angle)), 0)
+
+        // Keep stretching beyond the tilt limit, with progressively more resistance.
+        let pull = 10 * distance / (radius + distance)
+        pose.translation += SIMD3(direction * pull, 0)
+        return pose
     }
 
     var packages: [MetricID: [CGRect]] {
