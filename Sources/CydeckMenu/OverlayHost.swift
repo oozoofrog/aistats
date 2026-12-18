@@ -58,7 +58,10 @@ class CydeckDeckPanel: NSPanel {
         case .keyDown:
             // Preserve Tab and keyboard activation of the cube. Arrow keys and
             // page scrolling must not reach a previously focused table.
-            if updateOwnsInput && ![48, 36, 76, 49].contains(event.keyCode) { return }
+            if updateOwnsInput {
+                if ![48, 36, 76, 49].contains(event.keyCode) { return }
+                if event.isARepeat && event.keyCode != 48 { return }
+            }
             if shortcutHandler?(event) == true { return }
         default:
             break
@@ -147,8 +150,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private var transitionID: UInt64 = 0
     private var generation: UInt64 = 0
     private var gesture: HUDPointerGesture?
-    private var cubePress: (notice: UpdateNotice, start: CGPoint)?
-    private var updateOwnsInput: Bool { panel.softwareUpdate?.ownsInput == true }
+    private var updatePress: (notice: UpdateNotice, start: CGPoint)?
+    private var updateOwnsInput: Bool { panel.altUpdate?.ownsInput == true }
     private var expandedFrame: CGRect?
     private var flight: Flight?
     private var link: CADisplayLink?
@@ -228,10 +231,17 @@ final class DeckHost: NSObject, NSWindowDelegate {
         self.panel.managesWindowSize = false
         self.panel.window = self.window
         self.panel.onOpenPanel = { [weak self] in self?.expand() }
-        self.panel.onUpdateInputChange = { [weak self] in
+        self.panel.onUpdatePresentationChange = { [weak self] in
             guard let self else { return }
             self.window.updateOwnsInput = self.updateOwnsInput
-            self.cubePress = nil
+            self.updatePress = nil
+            // Let launch restoration choose its surface before revealing a saved update.
+            if self.mode == .hidden {
+                Task { @MainActor [weak self] in
+                    guard let self, self.updateOwnsInput || self.panel.softwareUpdate?.signalPhase != nil else { return }
+                    self.presentUpdate()
+                }
+            }
             guard self.updateOwnsInput else { return }
             self.onUpdateTakeover?()
             if let gesture = self.gesture, gesture.dragging {
@@ -248,7 +258,16 @@ final class DeckHost: NSObject, NSWindowDelegate {
             self.refreshCompact(reposition: false)
         }
         self.window.pointerHandler = { [weak self] event in self?.handlePointer(event) ?? false }
-        model.statusUpdates.sink { [weak self] in self?.sync() }.store(in: &observers)
+        var lastAppearance = self.panel.appearance
+        model.statusUpdates.sink { [weak self] in
+            guard let self else { return }
+            if self.panel.appearance != lastAppearance {
+                let previous = lastAppearance
+                lastAppearance = self.panel.appearance
+                self.panel.updateAppearanceChanged(from: previous)
+            }
+            self.sync()
+        }.store(in: &observers)
         NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: self.window)
             .sink { [weak self] _ in self?.occlusionChanged() }.store(in: &observers)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
@@ -372,7 +391,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             enabled = true
             let next = makePresentation()
             let focus = makeState(next, width: next.estimatedSize().width).updatePose.focus
-            let animate = !theme.options.reduceMotion && theme.options.gutterEffects
+            let animate = panel.appearance.usesAltUpdates && !theme.options.reduceMotion && theme.options.gutterEffects
             if animate {
                 panel.softwareUpdate = UpdateNotice(phase: .complete, release: nil,
                     transit: .arriving(origin: focus, release: .greatestFiniteMagnitude))
@@ -381,7 +400,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             guard mode == .compact else { panel.softwareUpdate = nil; return nil }
             return animate ? focus : nil
         }
-        guard !theme.options.reduceMotion, theme.options.gutterEffects,
+        guard panel.appearance.usesAltUpdates, !theme.options.reduceMotion, theme.options.gutterEffects,
               let screen = NSScreen.screens.first(where: { $0.frame.contains(request.cube) }) ?? NSScreen.main else { return nil }
         if let saved = journal?.load() {
             panel.restoreMotion(saved.panel, at: GPUMotionClock.now(), expanded: true)
@@ -412,11 +431,29 @@ final class DeckHost: NSObject, NSWindowDelegate {
     func setModalSuspended(_ suspended: Bool) {
         self.suspended = suspended
         if suspended {
-            cubePress = nil
+            updatePress = nil
             gesture = nil
             cancelHoverTasks()
+        } else if updateOwnsInput {
+            presentUpdate()
         }
         reconcileHoverMonitor()
+    }
+
+    /// Keep the current surface. With the deck hidden, show its normal HUD
+    /// or anchor the existing main panel under the menu bar item.
+    func presentUpdate() {
+        guard !suspended, !asleep, !inactive, mode == .hidden else { return }
+        enabled = model.overlayOptions.isEnabled
+        if enabled && model.overlayOptions.surfaceLock != .panel {
+            showCompact(launch: false)
+        } else {
+            let button = statusItemFrame()
+            let screen = button.flatMap { frame in NSScreen.screens.first { $0.frame.contains(frame.origin) } } ?? NSScreen.main
+            let visible = screen?.visibleFrame ?? .zero
+            let anchor = button ?? CGRect(x: visible.maxX, y: visible.maxY, width: 0, height: 0)
+            openFromMenuBar(under: anchor, screen: screen)
+        }
     }
 
     /// Status item click. HUD on: compact ↔ expanded in place. HUD off: open under the status item ↔ hidden.
@@ -473,6 +510,10 @@ final class DeckHost: NSObject, NSWindowDelegate {
         }
         switch mode {
         case .hidden:
+            if updateOwnsInput {
+                presentUpdate()
+                break
+            }
             guard enabled else {
                 model.setOverlayVisible(false)
                 reconcileHoverMonitor()
@@ -621,7 +662,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let fast = next.sparkPhase != nil || transition != nil || (overdrive && model.crtEffectEnabled)
             || (model.crtEffectEnabled && CRTStrainBand(next.strain) > .calm)
         let spinning = panel.currentFanRotors.contains { $0.isSpinning }
-        let hasSignal = panel.deck.hud?.update?.ownsInput == true
+        let hasSignal = panel.deck.hud?.altUpdate?.ownsInput == true
         if !allowsMotion || (!fast && !spinning && !hasSignal) {
             host.frameRatePolicy = .onDemand
         } else if let override = Self.configuredOverlayFPS {
@@ -750,35 +791,40 @@ final class DeckHost: NSObject, NSWindowDelegate {
 
     // MARK: - Compact gestures
 
-    // Both ends of the click must land on the currently rendered cube. Consume
-    // everything else before AppKit or the HUD can begin a drag or expand.
-    private func handleUpdatePointer(_ event: NSEvent, notice: UpdateNotice) {
-        guard !suspended, mode == .compact || mode == .expanded, notice.phase == .ready,
-              let engine = panel.swiftalHostView?.engine,
-              let box = engine.latestScene?.accessibilityNodes.first(where: { $0.identifier == "update.install" })?.frame
-        else { cubePress = nil; return }
+    // Only a press that starts and ends on the same action may activate it.
+    // A HUD status button uses the same routing without blocking the rest of the HUD.
+    private func handleUpdatePointer(_ event: NSEvent, notice: UpdateNotice) -> Bool {
+        let exclusive = updateOwnsInput
+        let captured = updatePress != nil
         let point = pointerLocation(event)
-        let local = Point2D(x: Float(point.x - window.frame.minX), y: Float(window.frame.maxY - point.y))
-        guard local.x >= box.x, local.x < box.x + box.width, local.y >= box.y, local.y < box.y + box.height
-        else { cubePress = nil; return }
+        let display = Point2D(x: Float(point.x - window.frame.minX), y: Float(window.frame.maxY - point.y))
+        let id = notice.phase == .ready ? "update.install" : "update.retry"
+        guard !suspended, mode == .compact || mode == .expanded, notice.phase.action != nil, !notice.assembling,
+              let host = panel.swiftalHostView,
+              let box = host.engine.latestScene?.accessibilityNodes.first(where: { $0.identifier == id })?.frame
+        else { updatePress = nil; return exclusive || captured }
+        let local = host.metalView.renderer.scenePoint(fromDisplay: display)
+        guard box.contains(local) else {
+            updatePress = nil
+            return exclusive || captured
+        }
         if event.type == .leftMouseDown {
-            cubePress = (notice, point)
-            return
+            updatePress = (notice, point)
+            return true
         }
-        guard let press = cubePress, press.notice == notice,
+        guard let press = updatePress, press.notice == notice,
               hypot(point.x - press.start.x, point.y - press.start.y) < HUDPointerGesture.dragThreshold
-        else { cubePress = nil; return }
+        else { updatePress = nil; return exclusive || captured }
         if event.type == .leftMouseUp {
-            cubePress = nil
-            _ = engine.handleTap(at: local)
+            updatePress = nil
+            _ = host.engine.handleTap(at: local)
         }
+        return true
     }
 
     private func handlePointer(_ event: NSEvent) -> Bool {
-        if let notice = panel.softwareUpdate, notice.ownsInput {
-            handleUpdatePointer(event, notice: notice)
-            return true
-        }
+        if let notice = panel.softwareUpdate, updateOwnsInput || (mode == .compact && notice.phase.action != nil),
+           handleUpdatePointer(event, notice: notice) { return true }
         guard mode == .compact else { return false }
         guard !suspended else { return true }
         let point = pointerLocation(event)
@@ -1138,6 +1184,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         presentation = nil
         placement = nil
         model.setOverlayVisible(false)
+        if updateOwnsInput { presentUpdate() }
     }
 
     // MARK: - Flight
@@ -1346,7 +1393,8 @@ final class DeckHost: NSObject, NSWindowDelegate {
                     let sy = wf.height > 0 ? rest.height / wf.height : 1
                     let local = Point2D(x: Float((screenPoint.x - wf.minX) * sx),
                                         y: Float((wf.maxY - screenPoint.y) * sy))
-                    hudFocus.update(pointer: local, on: host, options: theme.options,
+                    let scene = host.metalView.renderer.scenePoint(fromDisplay: local)
+                    hudFocus.update(pointer: scene, on: host, options: theme.options,
                                     panelHeight: Float(rest.height), compactHUD: true)
                 } else {
                     hudFocus.update(pointer: nil, on: host, options: theme.options,

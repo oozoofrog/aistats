@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         deck.enableContinuity(.live())
         var restored = false
-        updates.start(panel: deck.panel, anchor: { [weak self] in self?.statusItemFrame }, open: {
+        updates.start(panel: deck.panel, open: {
             deck.restore()
             restored = true
             openDeck()
@@ -220,6 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     @objc private func checkForUpdates() {
+        deck.presentUpdate()
         Task { await updates.check(manual: true) }
     }
 
@@ -271,7 +272,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     @objc private func toggleDeck() {
         guard !updates.updateOwnsInput else { return }
         guard dialog == nil else { return }
-        updates.hideAlert()
         deck.toggle(statusItemFrame: statusItemFrame, screen: statusItem.button?.window?.screen)
     }
 
@@ -301,7 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if confirmed { consent.confirm(model) }
         let focus = consent.focus
         DispatchQueue.main.async { [weak host] in
-            guard let host, host.softwareUpdate?.ownsInput != true else { return }
+            guard let host, host.altUpdate?.ownsInput != true else { return }
             host.restoreFocus(focus, presentation: presentation)
         }
     }

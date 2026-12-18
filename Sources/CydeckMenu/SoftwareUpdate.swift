@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CydeckCore
 import Swiftal
 
@@ -34,6 +35,10 @@ enum UpdatePhase: Equatable, Sendable, Codable {
         case .unavailable, .failed: L10n.text("update.retry")
         default: nil
         }
+    }
+
+    var isPreparing: Bool {
+        self == .checking || (busy && self != .installing && self != .restarting)
     }
 
     var busy: Bool {
@@ -97,14 +102,20 @@ struct UpdateNotice: Equatable, Sendable {
     var release: UpdateRelease?
     /// Binds a queued UI action to the preparation the user actually saw.
     var attemptID: UUID? = nil
-    /// Shared by the panel and alert. Reopening an offer must not replay its pulse.
+    /// Shared by the panel and compact HUD. Reopening an offer must not replay its pulse.
     var verifiedAt: Double? = nil
     var transit: UpdateTransit? = nil
     var diagnostic: String?
+    /// Visual time is independent of the version, signature and install decision.
+    var signalAt: Double? = nil
+    var motion: UpdateMotion? = nil
+    /// Changes once when the GPU finishes assembly, invalidating queued input.
+    var assembling = false
+    var waitedSeconds: Int? = nil
 
     var detail: String {
         switch phase {
-        case .ready: return L10n.text("update.cubeHint")
+        case .ready: return assembling ? versionLine : L10n.text("update.cubeHint")
         case .unavailable: return diagnostic ?? versionLine
         case .downloading(let n):
             let total = Double(release?.bytes ?? 0) / 1_000_000
@@ -149,12 +160,15 @@ final class SoftwareUpdate {
     private let defaults: UserDefaults
     private let storage: UpdateStorage?
     private let now: () -> Double
+    private let display: @MainActor () -> DisplayOptions
     private var expiration: Double?
     private var manualOffer = false
     private var approval: UpdateStorage.Approval?
     private var offer: UpdateRelease?
     private var prepared: UpdateInstaller.Prepared?
     private var verifiedAt: Double?
+    private var signalAt: Double?
+    private var motion: UpdateMotion?
     private var handoff: UpdateHandoff?
     private var attemptID: UUID?
     private var preparation: Task<Void, Never>?
@@ -166,14 +180,14 @@ final class SoftwareUpdate {
     private var lastLookup: Double?
     private var currentSignalAt: Double?
     private var expiry: Task<Void, Never>?
+    private var displayObserver: AnyCancellable?
     private(set) var notice: UpdateNotice?
-    private let alert = UpdateAlert()
     private var updateSound: UpdateSoundPlayer?
     private weak var panel: PanelHost?
-    private var anchor: () -> CGRect? = { nil }
 
     init(operations: Operations? = nil, defaults: UserDefaults = .standard, storage: UpdateStorage? = nil,
-         now: @escaping () -> Double = GPUMotionClock.now) {
+         now: @escaping () -> Double = GPUMotionClock.now,
+         display: @escaping @MainActor () -> DisplayOptions = { .current }) {
         var live = Operations()
         live.prepare = { release, report in
             try await UpdateInstaller.prepare(release, installed: Bundle.main.bundleURL, storage: storage, report: report)
@@ -181,6 +195,7 @@ final class SoftwareUpdate {
         self.operations = operations ?? live
         self.storage = storage
         self.now = now
+        self.display = display
         self.defaults = defaults
     }
 
@@ -193,29 +208,36 @@ final class SoftwareUpdate {
         }
     }
 
-    private static let lastShown = "update.lastNotified"
     private static let launchFlag = "--cydeck-update-ready"
     private static let ready = Notification.Name("com.oozoofrog.cydeck.updateReady")
     private static let release = Notification.Name("com.oozoofrog.cydeck.updateRelease")
+    private var usesAltUpdates: Bool {
+        (panel?.appearance ?? PanelAppearance.stored(in: defaults)).usesAltUpdates
+    }
+
     var updateOwnsInput: Bool {
-        notice?.ownsInput == true && (alert.isVisible || panel?.window?.isVisible == true)
+        panel?.altUpdate?.ownsInput == true && panel?.window?.isVisible == true
     }
 
     var replacing: Bool { notice?.phase == .installing || notice?.phase == .restarting }
 
-    func start(panel: PanelHost, anchor: @escaping () -> CGRect?, open: () -> Void,
+    func start(panel: PanelHost, open: () -> Void,
                restore: (UpdateHandoff) -> Point2D?) {
         guard Bundle.main.bundleIdentifier == UpdateInstaller.bundleID else { return }
         self.panel = panel
-        updateSound = UpdateSoundPlayer(settings: .shared, visible: { [weak panel, weak alert] in
-            if alert?.isExposed == true { return true }
+        displayObserver = DisplayOptions.observeChanges { [weak self] in
+            self?.refreshAssembly()
+        }
+        updateSound = UpdateSoundPlayer(settings: .shared, visible: { [weak panel] in
             guard let window = panel?.window else { return false }
             return window.isVisible && window.occlusionState.contains(.visible)
         }, now: now)
-        self.anchor = anchor
         panel.onUpdate = { [weak self] notice in self?.act(notice) }
-        alert.install = { [weak self] notice in self?.act(notice, fromAlert: true) }
-        alert.onDismiss = { [weak self] in self?.hideAlert() }
+        panel.onUpdateAppearanceChange = { [weak self] in
+            guard let self else { return }
+            self.refreshAssembly()
+            self.updateSound?.setNotice(self.panel?.altUpdate)
+        }
         let args = CommandLine.arguments
         if let index = args.firstIndex(of: Self.launchFlag), index + 1 < args.count,
            let token = UUID(uuidString: args[index + 1]) {
@@ -224,7 +246,7 @@ final class SoftwareUpdate {
                 Task { await self.receive(token: token, focus: focus) }
             } else {
                 if args.contains("--cydeck-restore-panel") { open() }
-                show(.complete, notify: !panel.isExposed && !panel.deck.isCompact)
+                show(.complete)
                 Self.acknowledge(token)
             }
         } else { restoreSavedState(restoreWindow: restore) }
@@ -252,6 +274,7 @@ final class SoftwareUpdate {
     }
 
     func didWake() async {
+        refreshAssembly()
         guard automaticChecks, !stopping else { return }
         restartStream()
         await checkIfDue()
@@ -278,9 +301,18 @@ final class SoftwareUpdate {
               let next = UpdateRelease.components(version), current.lexicographicallyPrecedes(next),
               prepared?.release.version != version, lastHint.map({ now() - $0 < 60 }) != true else { return }
         lastHint = now()
-        // A notification can arrive during a previous lookup or a restored bundle check.
-        await preparation?.value
-        guard !Task.isCancelled, prepared?.release.version != version else { return }
+        // Present the signal before awaiting the network. A hint can join a silent
+        // lookup but must never displace an already prepared or in-flight release.
+        if usesAltUpdates, prepared == nil, notice?.transit == nil, notice?.phase != .failed(.recovery),
+           notice?.phase.busy != true, signalAt == nil {
+            signalAt = now()
+            if preparation == nil { manualOffer = false }
+            show(.checking)
+        }
+        if let pending = preparation {
+            await pending.value
+            guard !Task.isCancelled, prepared?.release.version != version else { return }
+        }
         await check()
     }
 
@@ -332,8 +364,8 @@ final class SoftwareUpdate {
         do {
             try storage.save(.init(version: CydeckVersion.current, phase: notice.phase, offer: notice.release,
                                    verifiedAt: verifiedAt, changedAt: now(), expiresAt: expiration,
-                                   burstAt: burst, geometry: handoff, manual: manualOffer, alert: alert.isVisible,
-                                   approval: replacing ? approval : nil))
+                                   burstAt: burst, geometry: handoff, manual: manualOffer,
+                                   approval: replacing ? approval : nil, signalAt: notice.signalAt, motion: motion))
         } catch { NSLog("Cydeck could not persist update state: %@", error.localizedDescription) }
     }
 
@@ -343,10 +375,9 @@ final class SoftwareUpdate {
         guard notice == nil, preparation == nil, !stopping, let storage, let saved = storage.load() else { return nil }
         let time = now()
         let deadline = min(time + 12, saved.expiresAt ?? saved.changedAt + 12)
-        let notify = saved.alert && (saved.expiresAt == nil || deadline > time)
         manualOffer = saved.manual
         if case .failed(.recovery) = saved.phase {
-            show(saved.phase, notify: notify, deadline: deadline)
+            show(saved.phase, deadline: deadline)
             return nil
         }
         if saved.version != CydeckVersion.current {
@@ -370,15 +401,19 @@ final class SoftwareUpdate {
         }
         switch saved.phase {
         case .current, .complete, .unavailable:
-            if deadline > time { show(saved.phase, notify: notify, deadline: deadline) }
+            if deadline > time { show(saved.phase, deadline: deadline) }
             else { try? storage.save(nil) }
             return nil
         case .failed:
             verifiedAt = saved.verifiedAt.map { min(time, $0) }
             offer = saved.offer
-            show(saved.phase, notify: notify, deadline: deadline)
+            show(saved.phase, deadline: deadline)
             return nil
         case .checking:
+            if usesAltUpdates, automaticChecks || saved.manual, let start = saved.signalAt {
+                signalAt = min(start, time)
+                show(.checking)
+            }
             return beginCheck(manual: saved.manual)
         default: break
         }
@@ -392,6 +427,8 @@ final class SoftwareUpdate {
         attemptID = UUID()
         offer = latest
         verifiedAt = saved.verifiedAt.map { min($0, time) }
+        signalAt = saved.signalAt.map { min($0, verifiedAt ?? time) }
+        motion = saved.motion?.restored(at: time)
         automaticPreparation = !verified && !saved.manual
         let candidate = verified ? storage.staged(for: latest) : nil
         if let candidate {
@@ -399,23 +436,36 @@ final class SoftwareUpdate {
                click.matches(candidate), verifiedAt != nil {
                 handoff = saved.geometry
                 // commit() checks both signatures and the installed version again before swap.
-                return install(candidate, click: click, notify: notify)
+                return install(candidate, click: click)
             }
-            prepared = candidate
+            // The persisted click affordance cannot authorize unvalidated staging.
             verifiedAt = verifiedAt ?? min(time, saved.changedAt)
-            show(.ready, notify: notify)
+            // Keep the original receipt until validation finishes. A second
+            // restart during this check can still find the staged copy.
+            show(.verifying, saveReceipt: false)
         } else {
             let progress = storage.downloaded(latest)
-            show(progress == 100 ? .verifying : .downloading(progress), notify: notify)
+            let phase: UpdatePhase = progress == 100 ? .verifying : .downloading(progress)
+            // Chunk notifications are deliberately not journalled. Restore
+            // the actual transfer checkpoint before starting the new clock.
+            verifiedAt = nil
+            if signalAt != nil && progress > 0 {
+                let confirmed = UpdateMotion.limit(for: phase)
+                motion = UpdateMotion(origin: time - confirmed * UpdateEcho.assemblyDuration, limit: confirmed)
+            }
+            show(phase)
         }
         let task = Task {
             defer { preparation = nil }
             do {
-                if let candidate { try await operations.revalidate(candidate) }
-                else {
+                if let candidate {
+                    try await operations.revalidate(candidate)
+                    try Task.checkCancellation()
+                    prepared = candidate
+                } else {
                     try await prepareOffer(latest)
-                    show(.ready)
                 }
+                show(.ready)
             } catch {
                 guard !stopping, !replacing else { return }
                 if Task.isCancelled {
@@ -449,11 +499,11 @@ final class SoftwareUpdate {
             manualOffer = true
             if preparation != nil, let phase = notice?.phase,
                phase.busy || phase == .ready || phase == .checking {
-                show(phase, notify: true)
+                show(phase)
             } else if prepared == nil {
                 offer = nil
                 attemptID = UUID()
-                show(.checking, notify: true)
+                show(.checking)
             }
         }
         if let preparation { return preparation }
@@ -474,7 +524,7 @@ final class SoftwareUpdate {
             try Task.checkCancellation()
             let manual = !automaticPreparation
             if let prepared, prepared.release == latest {
-                if manual { show(.ready, notify: true) }
+                if manual { show(.ready) }
                 return
             }
 
@@ -482,7 +532,10 @@ final class SoftwareUpdate {
             prepared = nil
             offer = latest
             attemptID = UUID()
-            if latest != previous { verifiedAt = nil }
+            // A new staging attempt needs its own verification clock, even if
+            // installation failed and the server offers the same release again.
+            verifiedAt = nil
+            if latest != previous && notice?.phase != .checking { signalAt = nil; motion = nil }
             manualOffer = manual
             handoff = nil
             guard let latest else {
@@ -490,9 +543,10 @@ final class SoftwareUpdate {
                 await obsolete?.discard()
                 return
             }
-            let first = defaults.string(forKey: Self.lastShown) != latest.version
-            show(.available, notify: manual || (first && panel?.isExposed != true))
-            defaults.set(latest.version, forKey: Self.lastShown)
+            // Polls and manual checks have no push. Their first real signal is
+            // the newer release returned by the metadata lookup.
+            if usesAltUpdates && signalAt == nil { signalAt = now() }
+            show(.available)
             await obsolete?.discard()
             try Task.checkCancellation()
             try await prepareOffer(latest)
@@ -502,10 +556,10 @@ final class SoftwareUpdate {
                 if !stopping && (notice?.phase == .checking || (notice?.phase.busy == true && !replacing)) { show(nil) }
             } else if prepared != nil {
                 // A failed metadata refresh does not invalidate a previous verified download.
-                if !automaticPreparation { show(.ready, notify: true) }
+                if !automaticPreparation { show(.ready) }
             } else if let failure = error as? UpdateFailure {
                 show(.failed(failure))
-            } else if !automaticPreparation || notice?.phase.busy == true {
+            } else if !automaticPreparation || notice?.phase.busy == true || signalAt != nil {
                 if let lookup = error as? UpdateRelease.LookupFailure {
                     show(.unavailable, diagnostic: lookup.detail)
                 } else {
@@ -528,33 +582,79 @@ final class SoftwareUpdate {
         verifiedAt = verifiedAt ?? now()
     }
 
-    private func show(_ phase: UpdatePhase?, notify: Bool = false, transit: UpdateTransit? = nil,
-                      deadline: Double? = nil, diagnostic: String? = nil) {
-        defer { updateSound?.setNotice(notice) }
+    private var assemblyRemaining: Double {
+        guard usesAltUpdates, let verifiedAt else { return 0 }
+        let options = display()
+        guard options.gutterEffects && !options.reduceMotion else { return 0 }
+        let start = motion?.origin ?? UpdateEcho.assemblyStart(signalAt: signalAt, verifiedAt: verifiedAt)
+        return max(0, start + UpdateEcho.assemblyDuration - now())
+    }
+
+    func refreshAssembly() {
+        guard !stopping, let notice else { return }
+        if notice.phase == .ready, notice.assembling != (assemblyRemaining > 0) {
+            show(.ready)
+        }
+    }
+
+    private func show(_ phase: UpdatePhase?, transit: UpdateTransit? = nil,
+                      deadline: Double? = nil, diagnostic: String? = nil, saveReceipt: Bool = true) {
+        defer { updateSound?.setNotice(panel?.altUpdate) }
         let previous = notice?.phase
         expiration = nil
         expiry?.cancel()
+        if phase?.isPreparing != true && phase != .ready && transit == nil { signalAt = nil }
+        if let signalAt, let phase {
+            // A restored verified offer is revalidated with input disabled.
+            // Never rewind a completed timeline during this check.
+            if motion == nil {
+                let origin = verifiedAt.map { UpdateEcho.assemblyStart(signalAt: signalAt, verifiedAt: $0) } ?? signalAt
+                motion = UpdateMotion(origin: origin, limit: verifiedAt == nil ? UpdateMotion.limit(for: phase) : 1)
+            }
+            if verifiedAt == nil || phase == .ready {
+                motion?.advance(to: phase, at: now())
+            }
+        } else {
+            motion = nil
+        }
+        let delay = phase == .ready ? assemblyRemaining : 0
         notice = phase.map {
             UpdateNotice(phase: $0, release: offer, attemptID: attemptID,
                          verifiedAt: $0 == .ready || transit != nil ? verifiedAt : nil, transit: transit,
-                         diagnostic: diagnostic)
+                         diagnostic: diagnostic, signalAt: signalAt,
+                         motion: motion, assembling: delay > 0)
         }
         panel?.softwareUpdate = notice
-        guard let notice else { alert.close(); persist(); return }
-        let visibleHUD = panel?.deck.isCompact == true && panel?.window?.isVisible == true
-        if notice.ownsInput && (visibleHUD || panel?.isExposed == true) {
-            alert.close()
-        } else if panel != nil && (notify || alert.isVisible || (visibleHUD && notice.phase.action != nil)) {
-            alert.show(notice, under: anchor(), avoiding: panel?.isExposed == true ? panel?.window?.frame : nil)
-        }
-        if !notice.phase.busy && notice.phase != .checking && notice.phase != .ready && transit == nil {
+        guard let notice else { persist(); return }
+        if delay > 0 {
+            // Only schedule the next state change. Metal owns every frame between
+            // the initial signal, the sealed hold and the final install affordance.
+            expiry = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard let self, self.notice == notice else { return }
+                self.refreshAssembly()
+            }
+        } else if case .departing(let commit, nil) = transit {
+            // Only change the status at confirmed wait thresholds. No per-frame
+            // timer, extra authorization, or estimate of remaining install time.
+            expiry = Task { [weak self] in
+                for threshold in [3, 10, 30, 60] {
+                    guard let time = self?.now() else { return }
+                    let delay = max(0, commit + Double(threshold) - time)
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                    guard let self, !self.stopping, self.notice?.transit == transit,
+                          self.notice?.phase == phase else { return }
+                    self.notice?.waitedSeconds = threshold
+                    self.panel?.softwareUpdate = self.notice
+                }
+            }
+        } else if !notice.phase.busy && notice.phase != .checking && notice.phase != .ready && transit == nil {
             let end = deadline ?? now() + 12
             expiration = end
             let remaining = max(0, end - now())
             expiry = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
                 guard let self, self.notice == notice else { return }
-                self.hideAlert()
                 switch notice.phase {
                 case .current, .complete, .unavailable: self.show(nil)
                 default: break
@@ -563,51 +663,40 @@ final class SoftwareUpdate {
         }
         // The file length, not the last notification, records individual chunks.
         if case .downloading = previous, case .downloading = phase { return }
-        persist()
+        if saveReceipt { persist() }
     }
 
-    func hideAlert() {
-        alert.close()
-        updateSound?.refresh()
-        if notice != nil { persist() }
-    }
-
-    /// The panel and alert must both present the current offer. Retries only prepare another candidate.
+    /// Accept actions only from the offer currently displayed in the deck.
     @discardableResult
-    func act(_ presented: UpdateNotice, fromAlert: Bool = false) -> Task<Void, Never>? {
+    func act(_ presented: UpdateNotice) -> Task<Void, Never>? {
         guard !stopping, notice == presented, presented.phase.action != nil else { return nil }
         guard presented.phase == .ready else { return beginCheck(manual: true) }
-        guard let prepared, prepared.release == presented.release else { return nil }
+        guard presented.canInstall, assemblyRemaining == 0,
+              let prepared, prepared.release == presented.release else { return nil }
         preparation?.cancel() // A background metadata refresh may still be in flight.
         self.prepared = nil
         handoff = nil
-        if !fromAlert, let panel, panel.deck.isCompact, let hud = panel.deck.hud,
+        if let panel, panel.deck.isCompact, let hud = panel.deck.hud,
            let window = panel.window, window.isVisible {
             handoff = UpdateHandoff(frame: window.frame, focus: hud.updatePose.focus, hud: true)
-        } else if presented.holdsScreen(.current) {
-            if fromAlert, let frame = alert.visibleFrame {
-                handoff = UpdateHandoff(frame: frame, focus: Point2D(x: Float(frame.width / 2), y: Float(frame.height / 2)))
-            } else if let panel, panel.isExposed, let frame = panel.window?.frame,
-                      let flow = panel.swiftalHostView?.engine.latestScene?.particleAttraction {
-                handoff = UpdateHandoff(frame: frame, focus: flow.center)
-            }
+        } else if usesAltUpdates, presented.holdsScreen(display()), let panel, panel.isExposed, let frame = panel.window?.frame,
+                  let flow = panel.swiftalHostView?.engine.latestScene?.particleAttraction {
+            handoff = UpdateHandoff(frame: frame, focus: flow.center)
         }
-        if !fromAlert { alert.close() }
         let click = UpdateStorage.Approval(id: UUID(), release: prepared.release, time: now())
         if storage != nil {
             do { try click.record(in: prepared) }
             catch { NSLog("Cydeck could not save the install action: %@", error.localizedDescription) }
         }
-        return install(prepared, click: click, notify: false)
+        return install(prepared, click: click)
     }
 
-    private func install(_ prepared: UpdateInstaller.Prepared, click: UpdateStorage.Approval,
-                         notify: Bool) -> Task<Void, Never> {
+    private func install(_ prepared: UpdateInstaller.Prepared, click: UpdateStorage.Approval) -> Task<Void, Never> {
         approval = click
         let commit = min(click.time, now())
-        let options = DisplayOptions.current
-        let animate = handoff != nil && options.gutterEffects && !options.reduceMotion
-        show(.installing, notify: notify, transit: animate ? .departing(commit: commit, release: nil) : nil)
+        let options = display()
+        let animate = usesAltUpdates && handoff != nil && options.gutterEffects && !options.reduceMotion
+        show(.installing, transit: animate ? .departing(commit: commit, release: nil) : nil)
         return Task {
             do {
                 try await operations.commit(prepared) {
@@ -654,6 +743,7 @@ final class SoftwareUpdate {
         polling?.cancel()
         stream?.cancel()
         expiry?.cancel()
+        displayObserver = nil
         preparation?.cancel()
         await preparation?.value
         let staged = prepared
@@ -661,9 +751,6 @@ final class SoftwareUpdate {
         if storage == nil {
             show(nil)
             await staged?.discard()
-        } else {
-            // Do not erase the last durable state just to tear down a window.
-            alert.close()
         }
     }
 

@@ -34,6 +34,12 @@ struct HistoryScan: Equatable, Sendable {
 enum PanelAppearance: String, Codable, CaseIterable, Sendable {
     case cydeck, his
 
+    var usesAltUpdates: Bool { self == .cydeck }
+
+    static func stored(in defaults: UserDefaults) -> Self {
+        Self(rawValue: defaults.string(forKey: "panelAppearance") ?? "") ?? .cydeck
+    }
+
     var title: String { rawValue.uppercased() }
 }
 

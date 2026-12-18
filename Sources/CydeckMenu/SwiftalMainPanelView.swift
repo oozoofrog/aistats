@@ -205,7 +205,8 @@ struct SwiftalPanelState: Equatable, Sendable {
         return MacAnatomyLayout(data.screen.hardware.formFactor, historyBoard: board)
     }
     var hasAnatomy: Bool { !cutawayHidden && data.screen.sample != nil }
-    var holdsUpdate: Bool { animated && softwareUpdate?.holdsScreen(theme.options) == true }
+    var altUpdate: UpdateNotice? { data.screen.panelAppearance.usesAltUpdates ? softwareUpdate : nil }
+    var holdsUpdate: Bool { animated && altUpdate?.holdsScreen(theme.options) == true }
 
     var hasRoundedFrame: Bool { standalone || bezelless }
 
@@ -380,7 +381,7 @@ struct SwiftalMainPanelView: SwiftalView {
         return AnySwiftalView(Viewport3D(id: PanelSpatial.viewportID, camera: PanelSpatial.panelCamera(size), depthBuffer: .off) {
             ZStack(alignment: .topLeading) {
                 if state.isHistoryScreen {
-                    historyScreen.inert(state.softwareUpdate?.ownsInput == true)
+                    historyScreen
                 } else {
                     Canvas { frame, out in
                         // During a HUD ↔ Panel morph the morph layer owns the one bezel (fill, rim, brackets).
@@ -397,28 +398,32 @@ struct SwiftalMainPanelView: SwiftalView {
                         }
                         .frame(width: size.width, height: size.height)
                     }
-                    content.inert(state.softwareUpdate?.ownsInput == true)
+                    content.inert(state.altUpdate?.ownsInput == true)
                 }
-                if state.holdsUpdate, case .arriving(let origin, let release) = state.softwareUpdate?.transit {
+                if state.holdsUpdate, case .arriving(let origin, let release) = state.altUpdate?.transit {
                     Canvas(size: size) { frame, out in
                         let point = Point2D(x: frame.x + origin.x, y: frame.y + origin.y)
                         out.attractParticles(UpdateEcho.arrival(at: point, viewport: size, release: release))
                     }
                 }
-                if !state.hideSharedElements, let notice = state.softwareUpdate, notice.ownsInput {
+                if !state.hideSharedElements, let notice = state.altUpdate, notice.ownsInput {
                     Canvas(size: size) { _, _ in }
                         .accessibility(identifier: "update.status", label: notice.spokenStatus, role: .staticText)
+                }
+                if !state.hideSharedElements, let notice = state.altUpdate, notice.isGathering, state.holdsUpdate {
+                    UpdateIntake(notice: notice, pose: state.updatePose(), size: size, language: state.language)
+                        .zIndex(3)
                 }
                 // A verified package stays in the viewport even if the system
                 // view was scrolled out of sight before the download finished.
                 if !state.hideSharedElements,
-                   let notice = state.softwareUpdate, let phase = notice.signalPhase,
+                   let notice = state.altUpdate, let phase = notice.artworkPhase,
                    let echo = UpdateEcho(phase, reduceMotion: state.theme.options.reduceMotion, transit: notice.transit) {
                     UpdateSignal(echo: echo, pose: state.updatePose(scroll: state.transitions.updateScroll),
                                  size: size, options: state.theme.options, animated: state.animated,
                                  install: { actions.onUpdate(notice) }, language: state.language,
-                                 pulse: notice.verifiedAt, moving: state.transitions.updateFrom != nil,
-                                 versionLine: notice.versionLine)
+                                 pulse: notice.assemblyStart, moving: state.transitions.updateFrom != nil,
+                                 assembling: notice.assembling, versionLine: notice.versionLine, status: notice)
                         .zIndex(3)
                 }
                 if state.hasRoundedFrame && !state.isHistoryScreen {
@@ -603,16 +608,14 @@ struct SwiftalMainPanelView: SwiftalView {
         let closeReserve: Float = showPin ? 58 : showClose ? 30 : 0
         let height = Float(S.headerHeight)
         let badgeWidth = max(40, state.contentWidth - 156 - closeReserve)
-        // Let the silhouette show progress and the cube announce readiness.
-        // VoiceOver still gets the progress and the version in the header.
-        let signal = state.softwareUpdate?.signalPhase != nil ? state.softwareUpdate : nil
+        let notice = state.softwareUpdate.flatMap { $0.showsStatus(state.theme.options) ? $0 : nil }
         return ZStack(alignment: .topLeading) {
             Canvas { frame, out in
                 let x = frame.x, y = frame.y, w = frame.width
                 out.chamferRect(Rect2D(x: x, y: y, width: w, height: 42), cut: 12, fill: Ink.yellow.rgba)
                 out.text(wordmark, frame: Rect2D(x: x + 12, y: y + 8, width: 128, height: 28),
                          font: FontSpec(family: "Orbitron-Black", size: 21, tracking: 1), color: Ink.ground.rgba)
-                guard state.softwareUpdate == nil || signal != nil else { return }
+                guard notice == nil else { return }
                 let box = Rect2D(x: x + 144, y: y + 9, width: badgeWidth, height: 24)
                 out.chamferRect(box, cut: 4, fill: Ink.ground.rgba)
                 let font = FontSpec(size: 10, weight: .medium, monospaced: true)
@@ -621,10 +624,9 @@ struct SwiftalMainPanelView: SwiftalView {
                                  alignment: .center, lineLimit: 1, truncationMode: .middle))
             }
             .frame(width: state.contentWidth, height: height)
-            .accessibility(identifier: "panel.header", label: "CYDECK, \(badge), \(state.stratum.depth) \(title)" + (signal.map { ", " + $0.spokenStatus } ?? ""), role: .header)
-            if let notice = state.softwareUpdate, signal == nil {
-                UpdateCard(notice: notice, width: badgeWidth, install: { actions.onUpdate(notice) },
-                           language: state.language, options: state.theme.options)
+            .accessibility(identifier: "panel.header", label: "CYDECK, \(badge), \(state.stratum.depth) \(title)", role: .header)
+            if let notice {
+                UpdateStatus(notice: notice, width: badgeWidth, language: state.language, perform: { actions.onUpdate(notice) })
                     .padding(EdgeInsets(top: 9, leading: 144))
             }
             depthRail

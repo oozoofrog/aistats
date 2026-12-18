@@ -201,7 +201,7 @@ struct SwiftalMorphState: Sendable {
 
     var updatePose: UpdatePose? {
         guard let landing else { return nil }
-        return UpdatePose.hud(hud, bounds: hudRectInPanel, scale: startScale)
+        return UpdatePose.hud(hud, bounds: hudRectInPanel, options: theme.options, scale: startScale)
             .toward(landing, at: geometry)
     }
 
@@ -286,18 +286,19 @@ private struct UpdateFlight: SwiftalView {
 
     var body: some SwiftalView {
         ZStack(alignment: .topLeading) {
-            if let pose = state.updatePose, let notice = state.update, let phase = notice.signalPhase,
+            if let pose = state.updatePose, let notice = state.update,
+               notice.isGathering, notice.holdsScreen(state.theme.options) {
+                UpdateIntake(notice: notice, pose: pose.moved(x: -clip.x, y: -clip.y), size: clip.size, inFlight: true)
+                    .clipped()
+                    .padding(EdgeInsets(top: clip.y, leading: clip.x))
+            }
+            if let pose = state.updatePose, let notice = state.update, let phase = notice.artworkPhase,
                let echo = UpdateEcho(phase, reduceMotion: state.theme.options.reduceMotion, transit: notice.transit) {
-                let t = state.geometry
-                let gain: Float = state.hud.worstFault == .none ? 1 : t
-                Viewport3D(id: "update.flight", depthBuffer: .off) {
-                    UpdateArtwork(echo: echo, pose: pose.moved(x: -clip.x, y: -clip.y), size: clip.size,
-                                  animated: true, gain: state.theme.options.gutterEffects ? gain : 0,
-                                  pulse: notice.verifiedAt)
-                }
-                .frame(width: clip.width, height: clip.height)
-                .clipped()
-                .padding(EdgeInsets(top: clip.y, leading: clip.x))
+                UpdateArtwork(echo: echo, pose: pose.moved(x: -clip.x, y: -clip.y), size: clip.size,
+                              animated: true, gain: state.theme.options.gutterEffects ? 1 : 0,
+                              pulse: notice.assemblyStart)
+                    .clipped()
+                    .padding(EdgeInsets(top: clip.y, leading: clip.x))
 
             }
         }.frame(width: state.panelBounds.width, height: state.panelBounds.height)
@@ -630,8 +631,8 @@ struct SwiftalDeckView: SwiftalView {
                                  implantBlend: state.implantBlend,
                                  startScale: layer.startScale,
                                  progress: SwiftalSharedComponents.clamp01(layer.expansion),
-                                 update: state.softwareUpdate,
-                                 landing: state.softwareUpdate?.signalPhase == nil ? nil : state.updatePose())
+                                 update: state.altUpdate,
+                                 landing: state.altUpdate?.signalPhase == nil ? nil : state.updatePose())
     }
 
     var body: some SwiftalView {
@@ -662,12 +663,11 @@ struct SwiftalDeckView: SwiftalView {
             }
             panel.inert(true).opacity(alpha)
             if deviceAlpha > 0 {
-                SwiftalOverlayHUDView(state: device)
+                SwiftalOverlayHUDView(state: device, historyLift: hud.historyLift * (1 - t))
                     .inert(true).opacity(deviceAlpha)
                     .padding(EdgeInsets(top: frame.y, leading: frame.x))
                     .zIndex(2)
             }
-            UpdateFlight(state: morph, clip: paper)
         }.frame(width: full.width, height: full.height))
     }
 

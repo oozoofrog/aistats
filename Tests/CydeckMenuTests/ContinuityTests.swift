@@ -30,7 +30,7 @@ struct ContinuityTests {
             defaults = try #require(UserDefaults(suiteName: id))
         }
 
-        func controller() -> SoftwareUpdate {
+        func controller(animated: Bool = false) -> SoftwareUpdate {
             var ops = SoftwareUpdate.Operations()
             ops.latest = { [self] in checks += 1; return release }
             ops.prepare = { [self] release, report in
@@ -52,7 +52,8 @@ struct ContinuityTests {
             }
             ops.commit = { [self] _, _ in try Task.checkCancellation(); commits += 1 }
             ops.terminate = {}
-            return SoftwareUpdate(operations: ops, defaults: defaults, storage: storage, now: { [self] in time })
+            return SoftwareUpdate(operations: ops, defaults: defaults, storage: storage, now: { [self] in time },
+                                  display: { .init(reduceMotion: !animated) })
         }
 
         func seed(_ phase: UpdatePhase, expired: Bool = false, burst: Double? = nil, installed: Bool = false) throws {
@@ -62,13 +63,80 @@ struct ContinuityTests {
                                    phase: phase, offer: installed ? current : release,
                                    verifiedAt: phase == .installing ? time - 40 : nil, changedAt: time - 2,
                                    expiresAt: expired ? time - 1 : nil, burstAt: burst, geometry: geometry,
-                                   manual: true, alert: false))
+                                   manual: true))
         }
 
         deinit {
             UserDefaults.standard.removePersistentDomain(forName: id)
             try? FileManager.default.removeItem(at: storage.root)
         }
+    }
+
+    @Test func restoredAssemblyEnablesInputOnceAtItsOriginalDeadline() async throws {
+        let f = try Fixture()
+        let original = f.controller(animated: true)
+        await original.check(manual: true)
+        let start = f.time
+        await original.shutdown()
+        f.time += UpdateEcho.assemblyDuration - 0.04
+        let restored = f.controller(animated: true)
+        let validation = restored.restoreSavedState()
+        let pending = try #require(restored.notice)
+        #expect(pending.phase == .verifying && restored.act(pending) == nil)
+        #expect(f.storage.load()?.phase == .ready)
+        await validation?.value
+        let forming = try #require(restored.notice)
+        #expect(forming.assembling && forming.verifiedAt == start)
+        f.time += 0.05
+        for _ in 0..<100 {
+            if restored.notice?.canInstall == true { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(restored.notice?.canInstall == true)
+        #expect(restored.act(forming) == nil && f.commits == 0)
+        #expect(f.storage.load()?.approval == nil)
+        await restored.shutdown()
+    }
+
+    @Test func resumedTransferKeepsSignalTimeWithoutSkippingVerification() async throws {
+        let f = try Fixture()
+        try f.seed(.downloading(25))
+        var receipt = try #require(f.storage.load())
+        receipt.signalAt = f.time - 12
+        try f.storage.save(receipt)
+        let next = f.controller(animated: true)
+        let task = try #require(next.restoreSavedState())
+        let pending = try #require(next.notice)
+        #expect(pending.signalAt == receipt.signalAt && pending.motion?.limit == UpdateMotion.limit(for: pending.phase))
+        #expect(pending.verifiedAt == nil && next.act(pending) == nil)
+        await task.value
+        let staged = try #require(next.notice)
+        #expect(staged.verifiedAt == f.time && staged.assembling)
+        #expect(staged.assemblyStart == f.time - UpdateMotion.limit(for: pending.phase) * UpdateEcho.assemblyDuration)
+        #expect(f.commits == 0)
+        await next.shutdown()
+    }
+
+    @Test func resumeUsesDownloadedBytesAfterStaleJournalEntry() async throws {
+        let f = try Fixture()
+        try f.seed(.downloading(0))
+        var receipt = try #require(f.storage.load())
+        receipt.signalAt = f.time - 100
+        receipt.motion = UpdateMotion(origin: f.time - 99, limit: 0.1)
+        try f.storage.save(receipt)
+        let file = try f.storage.workspace(for: f.release).appendingPathComponent(f.release.fileName)
+        try Data(repeating: 0, count: 70).write(to: file)
+        let updates = f.controller(animated: true)
+        let task = try #require(updates.restoreSavedState())
+        let pending = try #require(updates.notice)
+        #expect(pending.phase == .downloading(70))
+        let clock = try #require(pending.motion)
+        #expect(clock.limit > 0.46 && clock.limit < 0.80)
+        #expect(abs((f.time - clock.origin) / UpdateEcho.assemblyDuration - clock.limit) < 0.0001)
+        #expect(updates.act(pending) == nil)
+        await task.value
+        #expect(updates.notice?.assembling == true && f.commits == 0)
+        await updates.shutdown()
     }
 
     @Test func verifiedOfferSurvivesKillQuitAndRebootWithoutReplayingOrInstalling() async throws {

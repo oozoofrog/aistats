@@ -7,6 +7,7 @@ import struct Swiftal.GPUTimeline
 import struct Swiftal.GPURotor
 import struct Swiftal.SwiftalPerformanceDelta
 import enum Swiftal.SwiftalSnapshot
+import protocol Swiftal.SwiftalView
 import class Swiftal.SwiftalHostView
 import class Swiftal.SwiftalEngine
 import class Swiftal.SwiftalMetalContext
@@ -366,7 +367,7 @@ enum PanelFixtures {
     static let deckBackdrop = ColorRGBA(r: 0.10, g: 0.11, b: 0.14, a: 1)
 
     /// One deck view at fixed expansions (`--render-unified DIR`): the compact HUD (X-Ray, Minimal), two flight
-    /// frames and the settled panel on `Z0` (Overload) and `Z1 PROC`, all without warning banners. 2× Retina.
+    /// frames, the settled panels and the update artwork in both themes. 2× Retina.
     @MainActor
     static func renderUnifiedSnapshots(to directory: URL) throws {
         _ = PanelFonts.shared
@@ -437,6 +438,37 @@ enum PanelFixtures {
         let procStreams = SwiftalPanelChartStreams(proc)
         try write(render(SwiftalDeckLayer(), panel: panelView(panelState(proc, stratum: .processes), streams: procStreams),
                          viewport: panelViewport, streams: procStreams), "06_panel_z1_proc_no_banner.png")
+
+        // Exercise the model and shaders shipped in the app without touching the updater.
+        let start: Double = 250
+        let ready = UpdateNotice(phase: .ready, release: nil, verifiedAt: start)
+        for appearance in PanelAppearance.allCases {
+            var sample = try screen()
+            sample.panelAppearance = appearance
+            let charts = SwiftalPanelChartStreams(sample)
+            func capture<Root: SwiftalView>(_ root: Root, _ viewport: Size2D, _ label: String) throws {
+                let frame = try SwiftalSnapshot.render(root: root, viewport: viewport, scale: 2,
+                    clearColor: .clear, streams: [charts.cpu, charts.gpu], animationClock: start + 24)
+                let hasAlt = frame.scene.meshes3D.contains { $0.id == UpdateRelief.meshID && !$0.mesh.isEmpty }
+                guard hasAlt == appearance.usesAltUpdates,
+                      frame.scene.accessibilityNodes.contains(where: { $0.identifier == "update.install" }),
+                      appearance.usesAltUpdates || frame.scene.particleAttraction == nil else {
+                    throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: UpdateModel.url?.path ?? "Alt.glb"])
+                }
+                try write(frame.image, "update_\(appearance.rawValue)_\(label).png")
+            }
+            for width: Float in [320, 380] {
+                let panel = SwiftalPanelState(data: PanelData(sample), size: CGSize(width: CGFloat(width), height: 760),
+                                              standalone: true, softwareUpdate: ready)
+                try capture(panelView(panel, streams: charts), Size2D(width: width, height: 760), "panel\(Int(width))")
+            }
+            for style in OverlayStyle.allCases {
+                sample.overlayOptions.style = style
+                let presentation = OverlayPresentation(screen: sample, agentActiveRecently: true, options: .init(), panelWidth: 320)
+                let hud = SwiftalOverlayState(presentation: presentation, theme: Theme(), update: ready)
+                try capture(SwiftalOverlayHUDView(state: hud), hud.viewport, style.rawValue)
+            }
+        }
     }
 
     static func renderPanel(_ state: SwiftalPanelState, phase: CRTPhase = .on, effect: CRTScreenEffect = .off,

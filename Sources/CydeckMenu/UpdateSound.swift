@@ -10,7 +10,7 @@ struct UpdateSound: Equatable, Sendable {
         case absorb, burst
         var duration: Double {
             switch self {
-            case .absorb: ParticleAttraction.absorptionDuration
+            case .absorb: UpdateEcho.assemblyDuration
             case .burst: ParticleAttraction.burstDuration
             }
         }
@@ -25,14 +25,15 @@ struct UpdateSound: Equatable, Sendable {
             cue = .burst
             start = release
         case .departing(let commit, _):
-            guard let verified = notice.verifiedAt else { return nil }
+            guard let onset = notice.signalAt ?? notice.verifiedAt else { return nil }
             cue = .absorb
             // A click during infall compresses the remaining motion into the closing swell.
-            start = min(verified, commit + ParticleAttraction.compressionDuration - cue.duration)
+            start = min(onset, commit + ParticleAttraction.compressionDuration - cue.duration)
         case nil:
-            guard notice.phase == .ready, let verified = notice.verifiedAt else { return nil }
+            guard notice.isGathering || notice.phase == .ready,
+                  let onset = notice.signalAt ?? notice.verifiedAt else { return nil }
             cue = .absorb
-            start = verified
+            start = onset
         }
     }
 
@@ -42,7 +43,7 @@ struct UpdateSound: Equatable, Sendable {
     }
 }
 
-/// One mixer input per update, even when the alert and the deck are both visible.
+/// One mixer input follows each update across the HUD and main panel.
 @MainActor
 final class UpdateSoundPlayer: NSObject, AVAudioPlayerDelegate {
     private let visible: () -> Bool

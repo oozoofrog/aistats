@@ -20,9 +20,12 @@ struct SwiftalOverlayState: Equatable, Sendable {
     var fanRotors: [GPURotor] = []
     var sparkPhaseOverride: Double? = nil
     var update: UpdateNotice?
+    // Recenter the board above the status row without moving the HUD window.
+    var historyLift: Float { presentation.historyBoard != nil && update != nil ? UpdateStatus.height / 2 : 0 }
+    var altUpdate: UpdateNotice? { presentation.appearance.usesAltUpdates ? update : nil }
 
     var updatePose: UpdatePose {
-        .hud(presentation, bounds: Rect2D(width: viewport.width, height: viewport.height))
+        .hud(presentation, bounds: Rect2D(width: viewport.width, height: viewport.height), options: theme.options)
     }
 
     var proceduralSparks: Bool {
@@ -35,18 +38,20 @@ struct SwiftalOverlayState: Equatable, Sendable {
     }
 }
 
-/// A normal HUD opens the panel. During an update only its verified cube is interactive.
+/// Alt takes exclusive input. Other themes keep the HUD active around the status button.
 struct SwiftalOverlayHUDView: SwiftalView {
     static let accessibilityID = "cydeck.overlay"
 
     let state: SwiftalOverlayState
+    let historyLift: Float
     let onOpenPanel: @Sendable () -> Void
 
     let onUpdate: @Sendable (UpdateNotice) -> Void
 
-    init(state: SwiftalOverlayState, onOpenPanel: @escaping @Sendable () -> Void = {},
+    init(state: SwiftalOverlayState, historyLift: Float? = nil, onOpenPanel: @escaping @Sendable () -> Void = {},
          onUpdate: @escaping @Sendable (UpdateNotice) -> Void = { _ in }) {
         self.state = state
+        self.historyLift = historyLift ?? state.historyLift
         self.onOpenPanel = onOpenPanel
         self.onUpdate = onUpdate
     }
@@ -60,27 +65,47 @@ struct SwiftalOverlayHUDView: SwiftalView {
     private var right: CGFloat { width - (xray ? 12 : 17) }
     private var badgeWidth: CGFloat { p.showsAgentBadge ? p.badgeWidth - (xray ? 10 : 0) : 0 }
 
+    private var status: UpdateNotice? {
+        state.update.flatMap { !p.appearance.usesAltUpdates || $0.showsStatus(options) ? $0 : nil }
+    }
+
     var body: some SwiftalView {
         let size = state.viewport
         return ZStack(alignment: .topLeading) {
-            surface.inert(state.update?.ownsInput == true)
-            if let notice = state.update, notice.ownsInput {
-                Viewport3D(id: "update.hud", depthBuffer: .off) {
-                    ZStack(alignment: .topLeading) {
-                        Canvas(size: size) { frame, out in
-                            if case .arriving(let origin, let release) = notice.transit {
-                                let point = Point2D(x: frame.x + origin.x, y: frame.y + origin.y)
-                                out.attractParticles(UpdateEcho.arrival(at: point, viewport: size, release: release))
-                            }
+            surface.inert(state.altUpdate?.ownsInput == true)
+            if let status {
+                let history = p.historyBoard != nil
+                let start: Float = history ? 10 : (xray ? 108 : 56)
+                let top: Float = history ? size.height - 28 : (xray ? Float(footerY) : size.height / 2) - UpdateStatus.height / 2
+                let slot = Size2D(width: size.width - start - 8, height: UpdateStatus.height)
+                Viewport3D(id: "update.hudStatus", camera: UpdateArtwork.foregroundCamera(slot), depthBuffer: .off) {
+                    Surface3D(id: "update.readout") {
+                        UpdateStatus(notice: status, width: slot.width, history: history, perform: { onUpdate(status) })
+                            .inert(state.altUpdate?.ownsInput == true)
+                    }
+                }
+                .frame(width: slot.width, height: slot.height)
+                .padding(EdgeInsets(top: top, leading: start))
+                .zIndex(2)
+            }
+            if let notice = state.altUpdate, notice.ownsInput {
+                ZStack(alignment: .topLeading) {
+                    Canvas(size: size) { frame, out in
+                        if case .arriving(let origin, let release) = notice.transit {
+                            let point = Point2D(x: frame.x + origin.x, y: frame.y + origin.y)
+                            out.attractParticles(UpdateEcho.arrival(at: point, viewport: size, release: release,
+                                                                     hudPose: state.updatePose))
                         }
-                        .accessibility(identifier: "update.status", label: notice.spokenStatus, role: .staticText)
-                        if let phase = notice.signalPhase,
-                           let echo = UpdateEcho(phase, reduceMotion: options.reduceMotion, transit: notice.transit) {
-                            UpdateSignal(echo: echo, pose: state.updatePose, size: size, options: options,
-                                         animated: !options.reduceMotion, install: { onUpdate(notice) },
-                                         pulse: notice.verifiedAt, versionLine: notice.versionLine,
-                                         gain: p.worstFault == .none ? 1 : 0)
-                        }
+                    }
+                    .accessibility(identifier: "update.status", label: notice.spokenStatus, role: .staticText)
+                    if notice.isGathering && notice.holdsScreen(options) {
+                        UpdateIntake(notice: notice, pose: state.updatePose, size: size)
+                    }
+                    if let phase = notice.artworkPhase,
+                       let echo = UpdateEcho(phase, reduceMotion: options.reduceMotion, transit: notice.transit) {
+                        UpdateSignal(echo: echo, pose: state.updatePose, size: size, options: options,
+                                     animated: !options.reduceMotion, install: { onUpdate(notice) },
+                                     pulse: notice.assemblyStart, assembling: notice.assembling, versionLine: notice.versionLine, status: notice)
                     }
                 }
                 .frame(width: size.width, height: size.height)
@@ -108,7 +133,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
             p.cutaway.components[id].map { id.rawValue.uppercased() + " " + $0.reading }
         }
         let label = ([p.strain.accessibilityLabel] + readings).joined(separator: ", ")
-        return HistoryDeviceSurface(scene: scene, geometry: geo)
+        return HistoryDeviceSurface(scene: scene, geometry: geo, lift: historyLift)
             .onTap(onOpenPanel)
             .accessibility(identifier: Self.accessibilityID, label: label, help: L10n.text("hud.help"), role: .button)
     }
@@ -119,11 +144,12 @@ struct SwiftalOverlayHUDView: SwiftalView {
         let pillWidth = telemetry.isEmpty ? 0 : min(available, CGFloat(telemetry.count * 6 + 12))
         let footerRight = xray ? (90 + right + pillWidth + badgeWidth) / 2 : right
         let summary = ([L10n.text("hud.label")] + p.cells.map(\.spoken)).joined(separator: ", ")
-            + (state.update?.signalPhase.map { ", " + $0.title } ?? "")
+            + (state.altUpdate?.signalPhase.map { ", " + $0.title } ?? "")
         let size = state.viewport
-        let x = HUDElementGeometry.gaugeX(xray: xray, hasUpdate: state.update?.signalPhase != nil)
+        let besideGauge = state.altUpdate?.artworkPhase != nil && state.altUpdate?.holdsScreen(options) != true
+        let x = HUDElementGeometry.gaugeX(xray: xray, hasUpdate: besideGauge)
         let y: CGFloat = xray ? 26 : 24
-        let start = x + (xray || state.update?.signalPhase != nil ? 16 : 22)
+        let start = x + (xray || besideGauge ? 16 : 22)
         let reserved = xray ? 0 : badgeWidth
         let cellWidth = p.cells.isEmpty ? 0 : (right - reserved - start) / CGFloat(p.cells.count)
         let cellTop = Float(max(2, y - 19))
@@ -137,19 +163,19 @@ struct SwiftalOverlayHUDView: SwiftalView {
                     xrayCutawayLayer
                 }
                 gaugeLayer(originX: x, originY: y)
-                if p.cells.isEmpty {
+                if (xray || status == nil) && p.cells.isEmpty {
                     Canvas(size: size) { _, out in
                         out.label("CYDECK  ···", Rect2D(start, y - 8, right - badgeWidth - start, 16),
                                   FontSpec(family: "Orbitron-Bold", size: 11), Ink.cyan.rgba)
                     }
-                } else {
+                } else if xray || status == nil {
                     for (index, cell) in p.cells.enumerated() {
                         let left = start + CGFloat(index) * cellWidth
                         hudCellLayer(cell, left: Float(left), top: cellTop, width: Float(cellWidth),
                                      height: cellHeight, centerY: Float(y))
                     }
                 }
-                if pillWidth > 0 || p.showsAgentBadge {
+                if status == nil && (pillWidth > 0 || p.showsAgentBadge) {
                     footerLayer(telemetry: telemetry, width: pillWidth, end: footerRight)
                 }
             }

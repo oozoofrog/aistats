@@ -175,12 +175,14 @@ struct HistoryDeviceSurface: SwiftalView {
     let scene: SwiftalMacSchematic
     let geometry: AnatomyStageGeometry
     var targets: AnySwiftalView? = nil
+    var lift: Float = 0
 
     var body: some SwiftalView {
         let geo = geometry
         let distance = PanelSpatial.distance(panelHeight: Float(S.panelHeight))
         let camera = geo.stageCamera(distance: distance)
-        let transform = geo.coreTransform(AnatomyChoreography(0), distance: distance)
+        var transform = geo.coreTransform(AnatomyChoreography(0), distance: distance)
+        transform.translation.y -= lift
         let size = geo.size
         return Viewport3D(id: HistoryBoard.viewportID, camera: camera, depthBuffer: .automatic) {
             Surface3D(id: PanelSpatial.coreLayer, transform: transform) {

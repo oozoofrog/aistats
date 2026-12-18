@@ -13,8 +13,8 @@ struct GravityTests {
         notice.verifiedAt = start
         let ready = try #require(UpdateSound(notice))
         #expect(ready.cue == .absorb)
-        #expect(ready.schedule(at: start + 12.25)?.offset == 12.25)
-        #expect(ready.schedule(at: start + 22) == nil)
+        #expect(ready.schedule(at: start + 4.25)?.offset == 4.25)
+        #expect(ready.schedule(at: start + UpdateEcho.assemblyDuration) == nil)
         notice.phase = .installing
         notice.transit = .departing(commit: start + 4, release: start + 9)
         let compressed = try #require(UpdateSound(notice))
@@ -98,7 +98,8 @@ struct GravityTests {
                 return (sum / Double(end - first), difference / max(1, sum))
             }
             if cue == .absorb {
-                let first = energy(2, 5), last = energy(16, 19)
+                let first = energy(0.10 * cue.duration, 0.23 * cue.duration)
+                let last = energy(0.72 * cue.duration, 0.86 * cue.duration)
                 #expect(first.power > 0 && last.power > first.power * 2)
                 #expect(first.width > last.width * 2)
             } else {

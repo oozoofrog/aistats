@@ -5,7 +5,7 @@ import Testing
 
 @MainActor struct ArrivalTests {
     @Test(arguments: [320, 380])
-    func handsAndCubePrecedeTheNewPanel(width: Int) async throws {
+    func onlyThePrismCrossesToTheReceivingProcess(width: Int) async throws {
         let screen = try PanelFixtures.screen()
         let streams = SwiftalPanelChartStreams(screen)
         let center = Point2D(x: Float(width / 2), y: 210)
@@ -40,10 +40,15 @@ import Testing
         let early = try frame(-0.64), held = try frame(-0.025)
         let core = -55..<55
         #expect(glow(early, core, -46..<33, cyan: true) > 20)
-        #expect(glow(held, core, -46..<33, cyan: true) > 2 * glow(early, core, -46..<33, cyan: true))
-        #expect(glow(held, -86..<0, 37..<102, cyan: true) > 10)
-        #expect(glow(held, 0..<86, 37..<102, cyan: true) > 10)
-        #expect(glow(held, -75..<75, -150 ..< -40, cyan: false) > 75)
+        #expect(glow(held, core, -46..<33, cyan: true) > 20)
+        // Only the departing renderer owns the model. A second pair of
+        // hands in the receiving process would reverse the release gesture.
+        for image in [early, held] {
+            #expect(glow(image, -86..<86, 40..<102, cyan: true) == 0)
+            #expect(glow(image, -75..<75, -150 ..< -48, cyan: false) == 0)
+        }
+        let before = try frame(-4)
+        #expect(glow(before, core, -46..<33, cyan: true) == 0)
         let mid = try frame(0.52)
         let fresh = try MetalBackgroundRenderer()
         let resumed = try fresh.renderOffscreen(scene: scene, animationClock: release + 0.52)

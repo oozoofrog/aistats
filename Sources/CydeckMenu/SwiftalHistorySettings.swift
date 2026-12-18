@@ -53,9 +53,14 @@ extension SwiftalMainPanelView {
         let options = state.data.screen.menuBarOptions
         return AnySwiftalView(VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Text(title).font(FontSpec(size: 21, weight: .bold)).foregroundColor(HistorySheet.ink)
-                    .frame(width: width - 70, alignment: .leading)
-                    .accessibility(identifier: "history.settings", label: title, role: .header)
+                if let notice = state.softwareUpdate {
+                    UpdateStatus(notice: notice, width: width - 70, history: true, language: state.language,
+                                 perform: { actions.onUpdate(notice) })
+                } else {
+                    Text(title).font(FontSpec(size: 21, weight: .bold)).foregroundColor(HistorySheet.ink)
+                        .frame(width: width - 70, alignment: .leading)
+                        .accessibility(identifier: "history.settings", label: title, role: .header)
+                }
                 sheetAction(PanelFocus.menuBarToggle.id, L10n.text("settings.done"), 70, size: 14,
                             action: actions.onToggleSettings)
             }.frame(width: width, height: 56)

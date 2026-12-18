@@ -113,10 +113,16 @@ extension SwiftalMainPanelView {
         let locked = overlay.surfaceLock == .panel
         let w = state.contentWidth - 30 - (close == nil ? 0 : 28) - (pin ? 28 : 0)
         return HStack(spacing: 0) {
-            Canvas { f, out in
-                out.sheetText(name, f, FontSpec(size: 17, weight: .bold), Sheet.ink)
-            }.frame(width: w, height: Sheet.head / 2)
-                .accessibility(identifier: "history.title", label: name, role: .header)
+            if let notice = state.softwareUpdate {
+                UpdateStatus(notice: notice, width: w, history: true, language: state.language,
+                             perform: { actions.onUpdate(notice) })
+                    .frame(width: w, height: Sheet.head / 2)
+            } else {
+                Canvas { f, out in
+                    out.sheetText(name, f, FontSpec(size: 17, weight: .bold), Sheet.ink)
+                }.frame(width: w, height: Sheet.head / 2)
+                    .accessibility(identifier: "history.title", label: name, role: .header)
+            }
             sheetAction(PanelFocus.menuBarToggle.id, "⚙", 30, label: L10n.text("settings.title"), size: 18, action: actions.onToggleSettings)
             if pin {
                 let toggle: @Sendable () -> Void = {

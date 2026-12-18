@@ -23,7 +23,7 @@ brew install --cask oozoofrog/tap/cydeck && open -a Cydeck
 
 | Get it | Link |
 |---|---|
-| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.12.4-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.12.4/Cydeck-1.12.4-universal.dmg) |
+| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.13.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.13.0/Cydeck-1.13.0-universal.dmg) |
 | Landing page | [oozoofrog.dev/cydeck](https://oozoofrog.dev/cydeck/) |
 | Swiftal, the open-source background-layout Metal UI DSL that draws the HUD and charts | [github.com/oozoofrog/Swiftal](https://github.com/oozoofrog/Swiftal) |
 
@@ -39,7 +39,7 @@ Choose **HIS** in Settings to see readings directly on the internal hardware lay
 
 ### Updating Cydeck
 
-From 1.12.3 onward, Cydeck checks for updates, downloads them and verifies them in the background by default. **Select the cube to install and relaunch.** You can also focus the cube with the keyboard or VoiceOver and activate it. The verified update waits for your choice, even after sleep or a restart.
+Cydeck checks for updates, downloads them and verifies them in the background by default. In the default Cyberpunk theme, **select the cube** to install and relaunch. In HIS, select **Install & Relaunch** in the panel header or HUD. Both controls support keyboard and VoiceOver activation. The verified update waits for your choice, even after sleep or a restart.
 
 Versions 1.12.0 through 1.12.2 can still install a newer release automatically using their previous 12-second timer. Cydeck preserves your preference if you disabled automatic checks.
 
@@ -47,13 +47,19 @@ While running, Cydeck listens for public version announcements at `cydeck-update
 
 Cydeck downloads the official disk image in the background. It checks the SHA-256 digest, Developer ID signatures, bundle identifiers, version and macOS assessment. A Mac must be able to write to the app location to install an update.
 
-As the download progresses, Alt appears over the current Cydeck view in both themes, including the compact HUD, Processes, Agents and Settings. If the deck is hidden, Alt appears in the update alert. When the download finishes, a small blue cube spins above the open palms. Its dotted edges rotate about a tilted axis while the click target stays still.
+Both themes show download progress and retry controls in the HUD or the main panel header. If the deck is hidden, Cydeck shows the configured HUD or opens the main panel under the menu bar item.
 
-Once verification succeeds, four yellow dots light up around the cube. The text, charts and cards closest to the figure break into fragments first. More distant fragments follow a tilted spiral. They sweep across the foreground and shrink as they pass behind the cube. Even the bezel and background dissolve, revealing the desktop.
+HIS keeps the device visible and the other controls available throughout preparation. The install button becomes available as soon as verification succeeds.
 
-The screen dissolves once. The figure grows, and the cube grows faster and glows brighter. The fragments orbit the cube. The cube remains in place until you activate it. From the moment Alt appears, Cydeck ignores clicks, drags, scrolling and navigation shortcuts on the underlying views and its menu bar item. Only the verified cube accepts input. Normal controls return when the transition ends or the update fails.
+**Cyberpunk update effect**
 
-After replacing the app, Cydeck relaunches automatically. When both versions support this transition, the old copy stays on screen until the new copy can draw. When updating to v1.10.1 or later, the figure turns toward you and extends both hands. The cube grows above the palms, then breaks into uneven streams of particles. Each fragment carries part of the new panel back to its place. Reduce Motion keeps the image still. Reduce Transparency and Increase Contrast keep the panel intact.
+When a newer version is announced, the live panel or HUD bends toward the spot where the cube will appear. For manual or scheduled checks, this starts when Cydeck finds a newer release. As the download advances, pixels collect into a blue cube. Around halfway through, the cube begins to rotate and red fingertips emerge through the text. Both palms reach forward. On the main panel, Alt’s shoulders and face follow. The compact HUD shows only the hands and cube.
+
+The effect follows the download and waits for verification. If the release is withdrawn or preparation fails, Cydeck returns to the normal screen. Once verification and assembly finish, hover over the cube to see it brighten and grow. The pointer changes to a hand and the click target stays fixed.
+
+Cydeck waits for you to activate the cube. Time alone never starts installation. While the effect is active, the underlying controls ignore clicks, drags, scrolling and navigation shortcuts.
+
+When both versions support the transition, the old app stays visible until the new one can draw. Alt retreats through the panel, fingertips last. Rays from the shrinking cube reveal the new interface in 4 × 4 pixel tiles. The last light contracts to a line and disappears. Reduce Motion keeps the image still. Reduce Transparency and Increase Contrast keep the panel intact.
 
 With sound effects on, a low rushing sound narrows toward the center as the screen dissolves. The orbit is silent. The new app plays a short stereo burst as the panel reappears.
 
@@ -61,7 +67,7 @@ If you quit, force quit or restart your Mac, Cydeck restores the panel or HUD an
 
 Cydeck keeps partial downloads and verified updates in your Application Support folder. Downloads resume from the bytes on disk when the server supports range requests. Cydeck verifies the staged app again before replacing it. An interrupted replacement can resume only if Cydeck recorded your selection for that exact staged release. If the new app fails to launch, the installer attempts to restore the previous copy.
 
-In the compact HUD, selecting the cube installs the update in place. Cydeck relaunches directly into the HUD at its saved corner and offset. Once Alt disappears, clicking the HUD opens the panel as usual.
+In the compact HUD, selecting the cube or the HIS install button installs the update in place. Cydeck relaunches directly into the HUD at its saved corner and offset. Once Alt disappears, clicking the HUD opens the panel as usual.
 
 On v1.9.0, select **Install & Relaunch** in the alert or panel header. On v1.8.0, select **Update** to start the download and installation.
 
@@ -104,7 +110,7 @@ Hardware readings, process names and agent activity stay on the Mac. To disable 
   <sub>Overlay HUD states: X-Ray Card variants, Overdrive, Move Mode, High Contrast, Minimal Strip.</sub>
 </p>
 
-- The Minimal HUD, the Liquid Glass X-Ray Overlay HUD, and the Bezelless Main Panel share one [Swiftal](https://github.com/oozoofrog/Swiftal) 0.14.0 pure-Metal component tree (`SwiftalMetalContext.shared()`).
+- The Minimal HUD, the Liquid Glass X-Ray Overlay HUD, and the Bezelless Main Panel share one [Swiftal](https://github.com/oozoofrog/Swiftal) 0.22.0 pure-Metal component tree (`SwiftalMetalContext.shared()`).
 - One transparent Swiftal `WindowGlass(.clear)` lens follows the bezel through CRT and HUD transitions. The desktop shows through the tint. Refraction samples only Cydeck’s own scene, without screen capture. Reduce Transparency and Increase Contrast restore an opaque background.
 - On hover, the Mac schematic, spinning GPU fan, strain gauge, and metric cells move directly into their Main Panel slots with zero double-draw.
 
@@ -157,7 +163,7 @@ Hardware readings, process names and agent activity stay on the Mac. To disable 
 Choose one connection method per client. Your client can read local hardware metrics and information about your processes.
 
 - **VS Code** — Install Cydeck in `/Applications`, then select **Add to VS Code** on the [setup page](https://oozoofrog.dev/cydeck/#connect). Review the local command before accepting.
-- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 14+](https://github.com/oozoofrog/cydeck/releases/download/v1.12.4/Cydeck-1.12.4-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
+- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 14+](https://github.com/oozoofrog/cydeck/releases/download/v1.13.0/Cydeck-1.13.0-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
 - **Other stdio clients** — Set the command to `/Applications/Cydeck.app/Contents/MacOS/cydeck` and the arguments to `["mcp"]`. Adjust the path if you moved the app.
 
 Homebrew also installs the CLI on your PATH. To register it from Terminal, run one of the following commands.

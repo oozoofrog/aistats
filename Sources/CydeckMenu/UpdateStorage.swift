@@ -23,8 +23,9 @@ struct UpdateStorage: Sendable {
         let burstAt: Double?
         let geometry: UpdateHandoff?
         let manual: Bool
-        let alert: Bool
         var approval: Approval? = nil
+        var signalAt: Double? = nil
+        var motion: UpdateMotion? = nil
     }
 
     /// Written only by an install action. An interrupted exchange may continue

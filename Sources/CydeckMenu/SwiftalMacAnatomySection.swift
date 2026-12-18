@@ -451,7 +451,7 @@ struct SwiftalMacAnatomySection: SwiftalView {
 
     /// Razor 1 pt aperture brackets around the recessed core, side ticks, and the return reticle label.
     private func aperture(_ out: inout PrimitiveEmitter, geo: AnatomyStageGeometry, phases: AnatomyChoreography) {
-        let projecting = state.softwareUpdate?.signalPhase != nil
+        let projecting = state.altUpdate?.artworkPhase != nil && !state.holdsUpdate
         let a = phases.aperture
         let r = geo.aperture(k: phases.coreScale)
         let contrast = options.increaseContrast

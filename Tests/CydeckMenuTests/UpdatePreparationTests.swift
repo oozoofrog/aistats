@@ -22,7 +22,9 @@ struct UpdatePreparationTests {
         var lastFolder: URL?
         var subject: SoftwareUpdate!
 
-        init() throws {
+        var clock = 1000.0
+        var display = DisplayOptions(reduceMotion: true)
+        init(animated: Bool = false) throws {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             var operations = SoftwareUpdate.Operations()
             operations.latest = { [unowned self] in
@@ -62,13 +64,74 @@ struct UpdatePreparationTests {
                 if let failCommit { throw failCommit }
             }
             operations.terminate = { [unowned self] in terminations += 1 }
-            subject = SoftwareUpdate(operations: operations, defaults: try #require(UserDefaults(suiteName: suite)))
+            display.reduceMotion = !animated
+            subject = SoftwareUpdate(operations: operations, defaults: try #require(UserDefaults(suiteName: suite)),
+                                     now: { [unowned self] in clock }, display: { [unowned self] in display })
         }
 
         deinit {
             UserDefaults.standard.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: root)
         }
+    }
+
+    @Test func hisNeedsAnExplicitInstallButNeverWaitsForAlt() async throws {
+        let f = try Fixture(animated: true)
+        let defaults = try #require(UserDefaults(suiteName: f.suite))
+        defaults.set(PanelAppearance.his.rawValue, forKey: "panelAppearance")
+        let updates = try #require(f.subject)
+        await updates.check(manual: true)
+        let ready = try #require(updates.notice)
+        #expect(ready.canInstall && !ready.assembling && ready.transit == nil)
+        #expect(f.commits == 0)
+        defaults.set(PanelAppearance.cydeck.rawValue, forKey: "panelAppearance")
+        updates.refreshAssembly()
+        #expect(updates.notice?.assembling == true)
+        #expect(updates.act(ready) == nil)
+        defaults.set(PanelAppearance.his.rawValue, forKey: "panelAppearance")
+        updates.refreshAssembly()
+        let current = try #require(updates.notice)
+        #expect(current.canInstall && f.commits == 0 && f.stages == 1)
+        let task = try #require(updates.act(current))
+        #expect(updates.notice?.transit == nil)
+        await task.value
+        #expect(f.commits == 1 && f.terminations == 1)
+    }
+
+    @Test func assemblyNeverQueuesAnEarlyClickOrApprovesOnTimeout() async throws {
+        let f = try Fixture(animated: true)
+        let updates = try #require(f.subject)
+        await updates.check(manual: true)
+        let forming = try #require(updates.notice)
+        #expect(forming.assembling && forming.ownsInput && !forming.canInstall)
+        #expect(forming.detail == forming.versionLine)
+        f.clock += UpdateEcho.assemblyDuration - 0.01
+        #expect(updates.act(forming) == nil)
+        f.clock += 0.02
+        updates.refreshAssembly()
+        let settled = try #require(updates.notice)
+        #expect(settled.canInstall && settled.verifiedAt == forming.verifiedAt)
+        #expect(updates.act(forming) == nil && f.commits == 0)
+        let install = try #require(updates.act(settled))
+        #expect(updates.act(settled) == nil)
+        await install.value
+        #expect(f.commits == 1 && f.terminations == 1)
+    }
+
+    @Test func reduceMotionChangesTheGateWithoutApprovingTheOffer() async throws {
+        let f = try Fixture(animated: true)
+        let updates = try #require(f.subject)
+        await updates.check(manual: true)
+        f.display.reduceMotion = true
+        updates.refreshAssembly()
+        let visible = try #require(updates.notice)
+        #expect(visible.canInstall)
+        f.display.reduceMotion = false
+        // Even if a click races the display notification, the deadline holds.
+        #expect(updates.act(visible) == nil)
+        updates.refreshAssembly()
+        #expect(updates.notice?.assembling == true && f.commits == 0)
+        await updates.shutdown()
     }
 
     @Test(arguments: [UpdatePhase.current, .unavailable, .ready])
@@ -127,7 +190,6 @@ struct UpdatePreparationTests {
         #expect(ready.verifiedAt != nil)
         #expect(ready.phase.action != nil)
         #expect(f.commits == 0)
-        updates.hideAlert()
         await updates.check()
         #expect(f.checks == 2 && f.stages == 1)
         #expect(updates.notice == ready)
@@ -137,6 +199,80 @@ struct UpdatePreparationTests {
         await commit.value
         #expect(f.commits == 1 && f.terminations == 1)
         #expect(updates.notice == nil)
+    }
+
+    @Test(arguments: [2.0, 10.0])
+    func releaseSignalStartsBeforeLookupButCannotAuthorizeInstallation(lookup: Double) async throws {
+        let f = try Fixture(animated: true)
+        let updates = try #require(f.subject)
+        let start = f.clock
+        f.duringLookup = {
+            let pending = try #require(updates.notice)
+            #expect(pending.phase == .checking && pending.signalAt == start)
+            #expect(pending.verifiedAt == nil && pending.ownsInput && !pending.canInstall)
+            #expect(UpdateSound(pending)?.start == start)
+            #expect(updates.act(pending) == nil)
+            f.clock += lookup
+            updates.refreshAssembly()
+            #expect(updates.notice?.motion?.limit == 0.0625)
+        }
+        f.afterVerification = {
+            #expect(updates.notice?.phase == .verifying)
+            #expect(updates.notice?.verifiedAt == nil && updates.notice?.signalAt == start)
+            #expect(updates.notice?.motion?.limit == 0.80)
+        }
+        await updates.receiveReleaseHint("9.0.0")
+        let staged = try #require(updates.notice)
+        let end = start + max(0, lookup - 0.5) + UpdateEcho.assemblyDuration
+        #expect(staged.verifiedAt == start + lookup)
+        #expect(staged.assemblyStart == end - UpdateEcho.assemblyDuration)
+        #expect(staged.assembling && !staged.canInstall)
+        #expect(UpdateSound(staged)?.start == start)
+        await updates.receiveReleaseHint("9.0.0")
+        #expect(f.checks == 1 && f.stages == 1 && updates.notice == staged)
+        f.clock = end - 0.01
+        updates.refreshAssembly()
+        #expect(updates.act(staged) == nil)
+        f.clock = end + 0.01
+        updates.refreshAssembly()
+        let ready = try #require(updates.notice)
+        #expect(ready.canInstall && f.commits == 0 && updates.act(staged) == nil)
+        await updates.act(ready)?.value
+        #expect(f.commits == 1)
+    }
+
+    @Test func failedOrWithdrawnReleaseCannotLeaveTheSignalInControl() async throws {
+        for fail in [true, false] {
+            let f = try Fixture(animated: true)
+            let updates = try #require(f.subject)
+            f.offer = nil
+            f.duringLookup = {
+                #expect(updates.notice?.isGathering == true)
+                if fail { throw URLError(.notConnectedToInternet) }
+            }
+            await updates.receiveReleaseHint("9.0.0")
+            #expect(updates.notice?.phase == (fail ? .unavailable : nil))
+            #expect(updates.notice?.ownsInput != true && updates.notice?.signalAt == nil)
+            #expect(f.stages == 0 && f.commits == 0)
+            await updates.shutdown()
+        }
+    }
+
+    @Test func hisAndOrdinaryPollsDoNotStartAnUnconfirmedLookupEffect() async throws {
+        for appearance in PanelAppearance.allCases {
+            let f = try Fixture(animated: true)
+            let defaults = try #require(UserDefaults(suiteName: f.suite))
+            defaults.set(appearance.rawValue, forKey: "panelAppearance")
+            let updates = try #require(f.subject)
+            f.duringLookup = { #expect(updates.notice == nil) }
+            if appearance == .his { await updates.receiveReleaseHint("9.0.0") }
+            else { await updates.check() }
+            let staged = try #require(updates.notice)
+            #expect((staged.signalAt != nil) == (appearance == .cydeck))
+            #expect(staged.canInstall == (appearance == .his))
+            #expect(f.commits == 0)
+            await updates.shutdown()
+        }
     }
 
     @Test func releaseHintsPrepareOnceAndWaitForTheDisplayedCube() async throws {
@@ -149,12 +285,11 @@ struct UpdatePreparationTests {
         #expect(f.checks == 0)
         await updates.receiveReleaseHint("88.0.0")
         let ready = try #require(updates.notice)
-        updates.hideAlert()
         await updates.receiveReleaseHint("88.0.0")
         #expect(ready.phase == .ready && ready.release == f.offer)
         #expect(updates.notice == ready)
         #expect(f.checks == 1 && f.stages == 1 && f.commits == 0 && f.terminations == 0)
-        await updates.act(ready, fromAlert: true)?.value
+        await updates.act(ready)?.value
         #expect(f.commits == 1 && f.terminations == 1)
         #expect(updates.notice == nil)
     }
@@ -198,6 +333,25 @@ struct UpdatePreparationTests {
         await updates.shutdown()
         #expect(updates.act(ready) == nil)
         #expect(f.commits == 0 && f.terminations == 0)
+    }
+
+    @Test func retryAfterFailedInstallCannotReuseAnExpiredAssemblyClock() async throws {
+        let f = try Fixture(animated: true)
+        let updates = try #require(f.subject)
+        await updates.check()
+        f.clock += UpdateEcho.assemblyDuration + 1
+        updates.refreshAssembly()
+        let first = try #require(updates.notice)
+        f.failCommit = .restored
+        await updates.act(first)?.value
+        let failure = try #require(updates.notice)
+        #expect(failure.phase == .failed(.restored))
+        f.clock += 10
+        await updates.act(failure)?.value
+        let retry = try #require(updates.notice)
+        #expect(retry.signalAt == f.clock && retry.verifiedAt == f.clock)
+        #expect(retry.assembling && !retry.canInstall && updates.act(first) == nil)
+        #expect(f.commits == 1)
     }
 
     @Test func retryPreparesAgainAndRejectsThePreviousClickEvenForTheSameRelease() async throws {

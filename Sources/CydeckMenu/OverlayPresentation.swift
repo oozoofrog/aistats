@@ -184,6 +184,7 @@ struct FanRotorBank: Equatable, Sendable, Codable {
 struct OverlayPresentation: Equatable {
     // Swiftal builds its scene on a separate queue, outside the caller's task-local scope.
     let style: OverlayStyle
+    let appearance: PanelAppearance
     let historyBoard: HistoryBoard?
     let historyMetric: MetricID
     let boardWidth: Float
@@ -229,7 +230,8 @@ struct OverlayPresentation: Equatable {
 
     init(screen: ScreenSnapshot, agentActiveRecently: Bool, options: DisplayOptions,
          metric: MetricID = .cpu, panelWidth: CGFloat = S.panelWidth) {
-        historyBoard = screen.panelAppearance == .his ? HistoryBoard(screen.sample) : nil
+        appearance = screen.panelAppearance
+        historyBoard = appearance == .his ? HistoryBoard(screen.sample) : nil
         historyMetric = metric
         boardWidth = HistorySheet.boardWidth(Float(panelWidth - 2 * S.panelInset))
         let strain = SystemStrain(screen.sample)

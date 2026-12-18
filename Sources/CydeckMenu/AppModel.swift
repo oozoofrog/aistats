@@ -334,7 +334,7 @@ final class AppModel {
         self.lanes = lanes ?? .live(gate: processGate, orphanPoll: orphanPoll)
         screen.menuBarOptions = .load(from: defaults)
         screen.overlayOptions = .load(from: defaults)
-        screen.panelAppearance = PanelAppearance(rawValue: defaults.string(forKey: "panelAppearance") ?? "") ?? .cydeck
+        screen.panelAppearance = .stored(in: defaults)
         screen.crtEffectEnabled = defaults.object(forKey: "crtEffectEnabled") as? Bool ?? true
         screen.iceShield = .load(from: defaults)
         screen.soundEnabled = CyberSoundPlayer.loadEnabled(from: defaults)
