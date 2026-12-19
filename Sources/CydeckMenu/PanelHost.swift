@@ -1189,6 +1189,7 @@ final class PanelHost {
             guard var cap = host.engine.spatialTransform(forLayer: id) else { return }
             let k: Float = focused && motion ? 1.13 : 1
             cap.scale = SIMD3(k,k,1)
+            cap.translation.z = focused && motion ? 4 : 0
             set(id, cap)
             return
         }

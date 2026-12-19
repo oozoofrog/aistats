@@ -171,7 +171,7 @@ struct HistoryCounter: SwiftalView {
                     face.roundedRect(Rect2D(x: x, y: center.y - height * 0.54, width: advance, height: height * 1.08),
                                      fill: HistoryChassis.shadow)
                     if exposed {
-                        let candidate = Point2D(x: min(size.width - 4, x + advance + 2.5), y: center.y)
+                        let candidate = Point2D(x: min(size.width - 7, x + advance + 2.5), y: center.y)
                         if let existing = rowPawls[row] {
                             if candidate.x > existing.x { rowPawls[row] = candidate }
                         } else {

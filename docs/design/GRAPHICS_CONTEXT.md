@@ -7,6 +7,7 @@ This document preserves Cydeck's graphics architecture, visual language, shared-
 - **Deus Ex Visual Language Specs**:
   - Main ↔ HUD Transformer v2 (`S2` approved): `docs/design/DEUS_EX_TRANSFORMER_VISUAL_LANGUAGE.md`
   - Numeric Change Physics v1 (approved): `docs/design/DEUS_EX_NUMERIC_VISUAL_LANGUAGE.md`
+  - Update Service Bay Transition v1 (design locked): `docs/design/DEUS_EX_UPDATE_VISUAL_LANGUAGE.md`
 
 ---
 

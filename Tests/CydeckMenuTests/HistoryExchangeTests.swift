@@ -79,11 +79,16 @@ extension HistoryExchangeTests {
         let core = "his.update.core.mount"
         let first = try hudScene(.downloading(50))
         _ = drive.advance(first, at: 0)
-        #expect(drive.flights[core]?.to.scale.x == 0)
+        // v1.0 Update Service Bay: 1:1 scale ALWAYS (`scale == .one`); cartridge starts recessed at `z = -48`.
+        #expect(drive.flights[core]?.to.scale == .one)
+        #expect(abs((drive.flights[core]?.to.translation.z ?? 0) - HistoryPlacement.cartridgeStowedZ) < 0.001)
         #expect(drive.advance(first, at: 0.1).isEmpty)
         _ = drive.advance(try hudScene(.downloading(68)), at: 1)
         let flight = try #require(drive.flights[core])
-        #expect(abs(flight.to.scale.x - 0.36) < 0.001)
+        let expectedZ = HistoryPlacement.cartridgeStowedZ
+            + (HistoryPlacement.cartridgeRaisedZ - HistoryPlacement.cartridgeStowedZ) * 0.36
+        #expect(flight.to.scale == .one)
+        #expect(abs(flight.to.translation.z - expectedZ) < 0.01)
         let frozen = flight.transform(at: 1.1)
         _ = drive.advance(try hudScene(.offline), at: 1.1)
         #expect(drive.flights[core]?.transform(at: 20) == frozen)
@@ -102,7 +107,9 @@ extension HistoryExchangeTests {
         let lock = drive.flights[core]?.to
         _ = drive.advance(try hudScene(.complete), at: 27)
         #expect(drive.flights[core]?.from == lock)
-        #expect(drive.flights[core]?.transform(at: 27 + HistoryDrive.returnDuration).scale.x == 0)
+        let settled = try #require(drive.flights[core]?.transform(at: 27 + HistoryDrive.returnDuration))
+        #expect(settled.scale == .one)
+        #expect(abs(settled.translation.z - HistoryPlacement.cartridgeStowedZ) < 0.001)
     }
 
     // Optional deterministic Metal capture. The clock advances without invoking the installer.
@@ -239,7 +246,8 @@ extension HistoryExchangeTests {
             var open = 0, samples = 0
             for y in stride(from:10,to:bitmap.pixelsHigh-10,by:25) {
                 for x in [2,bitmap.pixelsWide-3] {
-                    #expect(bitmap.colorAt(x:x,y:y)?.alphaComponent == 0)
+                    #expect(bitmap.colorAt(x:x,y:y)?.alphaComponent == 0,
+                            "phase=\(String(describing: phase)) x=\(x) y=\(y)")
                 }
                 for x in stride(from:48,to:bitmap.pixelsWide-48,by:23) {
                     samples += 1

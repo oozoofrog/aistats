@@ -48,7 +48,7 @@ struct HistoryLinkage: SwiftalView {
         let hub = c + pinion * (r/37.6)
         // Shaft, fork, crank and counterweight have different throws.
         let arm = Self.throwsByBranch[index]
-        let reach = min(arm.reach*r, size.width/2 - (pose.compact ? 14 : 32))
+        let reach = min(arm.reach * r, size.width / 2 - (pose.compact ? 22 : 46))
         let elbow = SIMD2(c.x+x*reach, hub.y)
         let folded = pose.stage == .inherit
         let closing = pose.stage == .lock
@@ -56,21 +56,30 @@ struct HistoryLinkage: SwiftalView {
         let turn = x*y
         let swing = arm.folded*(1-extensionAmount) + arm.working*extensionAmount
         let shoulder = Transform3D(
-            translation: SIMD3(0,0,-25),
-            rotationEuler: SIMD3(0,0,turn * (closing ? arm.closed : swing)),
-            anchor: pivot(hub), opacity: folded ? 0 : 1)
-        let unfold = pose.stroke(arm.start+0.23,min(1,arm.start+0.73))
-        let roll = arm.stowed*(1-unfold) + arm.deployed*unfold
+            translation: SIMD3(0, 0, folded ? -44 : -25),
+            rotationEuler: SIMD3(0, 0, turn * (closing ? arm.closed : swing)),
+            scale: .one,
+            anchor: pivot(hub),
+            opacity: folded ? 0 : 1
+        )
+        let unfold = pose.stroke(arm.start + 0.23, min(1, arm.start + 0.73))
+        let roll = arm.stowed * (1 - unfold) + arm.deployed * unfold
         let wrist = Transform3D(
-            rotationEuler: SIMD3(0,0,turn * (closing ? arm.stowed*0.74 : roll)),
-            anchor: pivot(elbow))
-        let key = c + pinion * (r/hypot(pinion.x,pinion.y))
+            rotationEuler: SIMD3(0, 0, turn * (closing ? arm.stowed * 0.74 : roll)),
+            scale: .one,
+            anchor: pivot(elbow)
+        )
+        let key = c + pinion * (r / hypot(pinion.x, pinion.y))
         let stroke: Float = closing ? -0.16 : seated ? 0 : 0.37
         let travel = side * (stroke * r)
+        let pawlZ: Float = folded ? -44 : (pose.emergence > 0 ? (seated ? 34 : 12) : -32)
         let latch = Transform3D(
-            translation: SIMD3(travel.x,travel.y, seated ? 34 : 12),
-            rotationEuler: SIMD3(0, seated ? 0 : x*1.38, seated ? 0 : turn*0.61),
-            anchor: pivot(key), opacity: pose.emergence > 0 ? 1 : 0)
+            translation: SIMD3(travel.x, travel.y, pawlZ),
+            rotationEuler: SIMD3(0, seated ? 0 : x * 1.38, seated ? 0 : turn * 0.61),
+            scale: .one,
+            anchor: pivot(key),
+            opacity: folded ? 0 : 1
+        )
         return ZStack(alignment: .topLeading) {
             Surface3D(id: prefix+"axle.mount", transform: shoulder) {
                 ZStack(alignment: .topLeading) {
@@ -88,11 +97,13 @@ struct HistoryLinkage: SwiftalView {
                     }.frame(width: size.width,height: size.height)
                 }.frame(width: size.width,height: size.height)
             }.frame(width: size.width,height: size.height)
-            Surface3D(id: prefix+"pawl.mount", transform: latch) {
-                Scene3D(id: prefix+"jaw") { f in
-                    var link = HistoryMetalwork(origin: key+SIMD2(f.x,f.y), side: side, unit: r)
-                    link.pawl()
-                    return link.mesh
+            Surface3D(id: "his.pawlrecoil.\(index)", transform: Transform3D(anchor: pivot(key))) {
+                Surface3D(id: prefix+"pawl.mount", transform: latch) {
+                    Scene3D(id: prefix+"jaw") { f in
+                        var link = HistoryMetalwork(origin: key+SIMD2(f.x,f.y), side: side, unit: r)
+                        link.pawl()
+                        return link.mesh
+                    }.frame(width: size.width,height: size.height)
                 }.frame(width: size.width,height: size.height)
             }.frame(width: size.width,height: size.height)
         }.frame(width: size.width,height: size.height)

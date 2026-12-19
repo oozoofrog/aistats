@@ -53,111 +53,165 @@ struct HistoryPlacement: Equatable, Sendable {
                 y: HistorySheet.stageTop+boardSize.height/2)
     }
 
-    var magnification: Float { radius / (37.6 * HistoryGearTrain.unit(in: boardSize)) }
+    /// Rear Z-lift shaft depth (`-48`) when stowed, rising at `1:1` scale to `+24` as download crosses `50..100%`,
+    /// then pressed firmly into the socket seat (`-14`) on `.lock` (`installing`/`restarting`).
+    static let cartridgeStowedZ: Float = -48
+    static let cartridgeRaisedZ: Float = 24
+    static let cartridgeSeatedZ: Float = -14
+    /// Emergency brake pawl engagement angle (`14°`) on `.offline` pause.
+    static let brakeEngageRadians: Float = 14 * .pi / 180
+    /// Counter-recoil clunk angle (`1.5°`) on brake slam and `2.0°` on verification bolt seating.
+    static let brakeRecoilRadians: Float = 1.5 * .pi / 180
+    static let checkBoltRecoilRadians: Float = 2.0 * .pi / 180
 
+    var magnification: Float { 1 }
+
+    /// 1:1 physical carriage translation from `home` to `center` — NEVER magnifies or shrinks (`scale == .one`).
     func carriage(gears: Bool) -> Transform3D {
         guard stage != .inherit else { return .identity }
-        let k: Float = gears ? magnification : 1
-        return Transform3D(translation: SIMD3(center.x-home.x, center.y-home.y, 0),
-                           scale: SIMD3(k,k,1))
+        return Transform3D(translation: SIMD3(center.x - home.x, center.y - home.y, 0), scale: .one)
     }
 
     // A cam opens each bank in a different part of the first half of the transfer.
     func stroke(_ lo: Float, _ hi: Float) -> Float {
-        let t = min(1, max(0, (spread-lo)/(hi-lo)))
-        return t*t*(3-2*t)
+        let t = min(1, max(0, (spread - lo) / (hi - lo)))
+        return t * t * (3 - 2 * t)
     }
 
+    /// 1:1 linkage & shutter carriage (`scale == .one` ALWAYS). Retracts into the rear board bay (`z = -42`)
+    /// when `stage == .inherit` instead of shrinking to `0.28`.
     var linkageMount: Transform3D {
         let packed = stage == .inherit
-        let k: Float = packed ? 0.28 : 1
-        let d = packed && !compact ? SIMD3(home.x-center.x,home.y-center.y,0) : .zero
-        return Transform3D(translation: d, scale: SIMD3(k,k,1),
-                           anchor: SIMD3(center.x/size.width,center.y/size.height,0))
+        let dx: Float = packed && !compact ? home.x - center.x : 0
+        let dy: Float = packed && !compact ? home.y - center.y : 0
+        let dz: Float = packed ? -42 : 0
+        return Transform3D(
+            translation: SIMD3(dx, dy, dz),
+            scale: .one,
+            anchor: SIMD3(center.x / size.width, center.y / size.height, 0)
+        )
     }
 
+    /// Quadrant Guide-Rail Outer Slide Docking (`DEUS_EX_UPDATE_VISUAL_LANGUAGE.md` v1.0, A1):
+    /// - Every rigid component preserves **`scale == .one`** (ZERO shrinking).
+    /// - ZERO mid-air parabolic free-flight or tumbling (`lift` / `hinge` removed).
+    /// - Chips slide rectilinearly along orthogonal quadrant brass guide rails to outer service parking docks;
+    ///   16 pins retract linearly along their horizontal channels.
     func transform(_ part: HistoryPart, _ rect: Rect2D) -> Transform3D {
         let w = boardSize.width, h = boardSize.height
-        let mid = SIMD2(w/2, h/2)
+        let mid = SIMD2(w / 2, h / 2)
         let origin = SIMD2(rect.midX, rect.midY)
         let sign: Float = rect.midX < mid.x ? -1 : 1
         let r = radius
         var target = origin - mid
-        var scale: Float = 1, z: Float = 4, yaw: Float = 0
+        let margin: Float = compact ? 6 : 10
+        let maxX = max(r + 8, (compact ? size.width : size.width - 2 * Float(S.panelInset)) * 0.5 - rect.width * 0.5 - margin)
+        let maxY = compact
+            ? max(r + 6, size.height * 0.5 - rect.height * 0.5 - 12)
+            : max(r + 12, (hasRegister ? 168 : 186) * verticalFit)
+
+        var travel = spread
+        var depth: Float = 0
+        var dockBevel = SIMD3<Float>.zero
+
         switch part {
         case .socket:
             target = .zero
-            z = -18
-            scale = compact ? 0.62 : 0.84
+            depth = -24 * travel
         case .chip(let id):
             switch id {
             case .cpu, .gpu:
-                scale = min(1, (compact ? 26 : 54*verticalFit) / rect.height)
-                let dy = r + rect.height*scale/2 + (compact ? 5 : 15*verticalFit)
+                travel = stage == .lock ? spread : (id == .cpu ? stroke(0.08, 0.62) : stroke(0.18, 0.74))
+                let dy = min(maxY, r + rect.height * 0.5 + (compact ? 2 : 14 * verticalFit))
                 target = SIMD2(0, id == .cpu ? -dy : dy)
+                depth = 4 * travel
             case .disk, .memory:
-                target = SIMD2(sign * (r + rect.width/2 + (compact ? 19 : 29)), id == .memory ? r*0.24 : -r*0.42)
-                yaw = id == .memory ? 0.25 : -0.47
+                travel = stage == .lock ? spread : (id == .memory ? stroke(0.00, 0.52) : stroke(0.16, 0.72))
+                let dx = min(maxX, r + rect.width * 0.5 + (compact ? 6 : 18))
+                target = SIMD2(sign * dx, id == .memory ? r * 0.24 : -r * 0.34)
+                depth = 4 * travel
+                dockBevel = SIMD3(0, sign * 0.06 * travel, 0)
             case .network, .battery:
-                target = SIMD2(sign * w*0.255, compact ? 86 : (hasRegister ? 145 : 162)*verticalFit)
-                if id == .battery { target.y -= r * (compact ? 0.22 : 0.40) }
-                scale = compact ? 0.81 : verticalFit
+                travel = stage == .lock ? spread : (id == .network ? stroke(0.10, 0.60) : stroke(0.24, 0.80))
+                let dx = min(maxX, max(abs(origin.x - mid.x), r + rect.width * 0.5 + (compact ? 6 : 12)))
+                let dy = compact ? Float(86) : min(maxY, (hasRegister ? 132 : 148) * verticalFit)
+                target = SIMD2(sign * dx, (!compact && id == .battery) ? dy - r * 0.28 : dy)
+                depth = 4 * travel
+                dockBevel = SIMD3(0, sign * 0.05 * travel, 0)
             }
         case .pin(let i):
-            target = SIMD2(sign * (r + (compact ? 8 : 14)), (Float(i%8)-3.5)*r/5)
-            z = -1
-            scale = compact ? 1.2 : 1.65
+            let shift = Float(i % 8) * 0.035 + (i >= 8 ? 0.16 : 0)
+            travel = stage == .lock ? spread : stroke(shift, min(1, shift + 0.44))
+            // Rectilinear outward channel retraction (`1:1` scale).
+            let retract: Float = compact ? 14 : 22
+            target = (origin - mid) + SIMD2(sign * retract, 0)
+            depth = -2 * travel
         case .fan:
-            target.y = compact ? -86 : -(hasRegister ? 135 : 155)*verticalFit
-            scale = compact ? min(0.65, 32/max(1,min(rect.height, rect.width))) : verticalFit
+            travel = stage == .lock ? spread : stroke(0.04, 0.58)
+            let dy = compact ? Float(92) : min(maxY, (hasRegister ? 128 : 146) * verticalFit)
+            target = SIMD2(origin.x - mid.x, -dy)
+            depth = 4 * travel
         case .cluster:
-            target.y = compact ? -86 : -(hasRegister ? 135 : 155)*verticalFit
-            scale = compact ? 0.76 : verticalFit
+            travel = stage == .lock ? spread : stroke(0.06, 0.62)
+            let dy = compact ? Float(92) : min(maxY, (hasRegister ? 128 : 146) * verticalFit)
+            target = SIMD2(origin.x - mid.x, -dy)
+            depth = 4 * travel
         }
-        // Lift clear of the socket, expose the machined flank, then seat
-        // the face. The ink and rotor ride the exact same pivot as the die.
-        var travel = spread
-        var hinge = SIMD3<Float>.zero
-        if stage != .lock {
-            switch part {
-            case .chip(.memory), .chip(.disk):
-                travel = part == .chip(.memory) ? stroke(0,0.52) : stroke(0.27,0.87)
-                hinge = SIMD3(0,-sign*1.19,sign*0.16)
-            case .chip(.cpu), .chip(.gpu):
-                travel = part == .chip(.cpu) ? stroke(0.24,0.78) : stroke(0.46,1)
-                hinge = SIMD3(part == .chip(.cpu) ? -1.08 : 1.08,0,0)
-            case .chip(.network), .chip(.battery):
-                travel = part == .chip(.network) ? stroke(0.14,0.59) : stroke(0.31,0.94)
-                hinge = SIMD3(0.81,sign*0.46,-sign*(compact ? 0.18 : 0.45))
-            case .fan, .cluster:
-                travel = stroke(0.02,0.67)
-                hinge = SIMD3(-0.87,0,0)
-            case .pin(let i):
-                let shift = Float(i%8)*0.038 + (i >= 8 ? 0.21 : 0)
-                travel = stroke(shift,shift+0.51)
-                hinge = SIMD3(0,0,sign*1.28)
-            case .socket: break
-            }
-        }
-        let lift = 4*travel*(1-travel)
-        var delta = (mid + target - origin) * travel
-        if compact && (part == .chip(.network) || part == .chip(.battery)) {
-            delta.y -= 6*lift
-        }
-        let s = 1 + (scale-1)*travel
-        let depth = z*travel + (part == .socket ? 0 : 24*lift)
-        let rotation = SIMD3(0.11*travel, yaw*travel, 0) + hinge*lift
-        return Transform3D(translation: SIMD3(delta.x, delta.y, depth),
-                           rotationEuler: rotation, scale: SIMD3(s,s,1),
-                           anchor: SIMD3(rect.midX/w, rect.midY/h, 0))
+
+        let delta = (mid + target - origin) * travel
+        return Transform3D(
+            translation: SIMD3(delta.x, delta.y, depth),
+            rotationEuler: dockBevel,
+            scale: .one,
+            anchor: SIMD3(rect.midX / w, rect.midY / h, 0)
+        )
     }
 
+    /// Rear Z-Lift Lead-Screw Cartridge Elevator (`DEUS_EX_UPDATE_VISUAL_LANGUAGE.md` v1.0, A2):
+    /// - ALWAYS `scale == .one` (ZERO `scale 0 → 1` pop-in!).
+    /// - Rises vertically from deep behind the 7-leaf iris shutter (`z = -48`) to front display (`z = +24`)
+    ///   as confirmed download crosses `50% → 100%`, emerging from shaft shadow (`depthBrightness: 0.42 → 1.0`).
+    /// - On `.lock` (`installing`/`restarting`), seats firmly down into the socket (`z = -14`) so the iris seals over it.
     var corePose: Transform3D {
         let e = emergence
         let returning = !compact && stage == .inherit
-        return Transform3D(translation: SIMD3(returning ? home.x-center.x : 0, returning ? home.y-center.y : 0, -14 + 40*e),
-                           rotationEuler: SIMD3((1-e)*0.48, 0, 0),
-                           scale: SIMD3(e,e,1), anchor: SIMD3(center.x/size.width, center.y/size.height, 0))
+        let z: Float
+        let brightness: Float
+        let twist: Float
+        switch stage {
+        case .lock:
+            z = Self.cartridgeSeatedZ
+            brightness = 0.82
+            twist = 0.14
+        case .inherit:
+            z = Self.cartridgeStowedZ
+            brightness = 0.42
+            twist = -0.65
+        default:
+            z = Self.cartridgeStowedZ + (Self.cartridgeRaisedZ - Self.cartridgeStowedZ) * e
+            brightness = 0.42 + 0.58 * e
+            twist = -0.65 * (1 - e)
+        }
+        return Transform3D(
+            translation: SIMD3(returning ? home.x - center.x : 0, returning ? home.y - center.y : 0, z),
+            rotationEuler: SIMD3(0, 0, twist),
+            scale: .one,
+            anchor: SIMD3(center.x / size.width, center.y / size.height, 0),
+            depthBrightness: brightness
+        )
+    }
+
+    /// Physical fold-stow pose for the 9-column byte register (`his.update.register.mount`) — folds flat
+    /// (`rotX = -1.55`, `z = -48`) into the upper rear rail when stowed in `.inherit`, zero mid-air opacity fade.
+    var registerPose: Transform3D {
+        let stowed = stage == .inherit || stage == .signal
+        return Transform3D(
+            translation: SIMD3(0, stowed ? -28 : 0, stowed ? -48 : -4),
+            rotationEuler: SIMD3(stowed ? -1.55 : 0, 0, 0),
+            scale: .one,
+            anchor: SIMD3(0.5, 160 / max(1, size.height), 0),
+            opacity: stage == .inherit ? 0 : 1
+        )
     }
 }
 
@@ -178,6 +232,9 @@ struct HistoryDrive: Sendable {
     private var lastFigureRowValues: [Int: Int64] = [:]
     private var lastFigureDigits: [String: Int] = [:]
     private var spindlePulsePhase: [String: Float] = [:]
+    /// Tracks seated verification pawls (`0...3`) and offline brake state for ballistic bolt recoil & brake slam.
+    private var lastSeatedPawls: [Int: Bool] = [:]
+    private var wasUpdatePaused: Bool = false
 
     mutating func advance(_ scene: RenderScene, at now: Double) -> [SpatialTransition] {
         // During Main ↔ HUD Transformer flight, `HistoryTransformerView` drives synchronized
@@ -197,6 +254,8 @@ struct HistoryDrive: Sendable {
             lastFigureRowValues.removeAll()
             lastFigureDigits.removeAll()
             spindlePulsePhase.removeAll()
+            lastSeatedPawls.removeAll()
+            wasUpdatePaused = false
             viewport = nil
             engagedAt = nil
             accumulated = 0
@@ -234,12 +293,19 @@ struct HistoryDrive: Sendable {
             var start = previous?.transform(at: now) ?? target
             if previous == nil && !inheriting && !paused && !next.hasSuffix(".ready") {
                 start = Transform3D(anchor: target.anchor)
-                if key == "his.update.core.mount" { start.scale = SIMD3(0,0,1) }
+                if key == "his.update.core.mount" {
+                    // Start recessed deep inside the rear lift shaft at `1:1` scale (NO `scale 0 → 1` pop-in!).
+                    start.translation.z = HistoryPlacement.cartridgeStowedZ
+                    start.rotationEuler.z = -0.65
+                    start.depthBrightness = 0.42
+                }
                 if links {
                     start = target
-                    start.opacity = 0
                     if key == "his.update.register.mount" {
-                        start.rotationEuler.x = -1.5
+                        start.translation = SIMD3(0, -28, -48)
+                        start.rotationEuler.x = -1.55
+                    } else {
+                        start.translation.z = -48
                     }
                 }
                 if key.hasPrefix("his.update.link.") || key.hasPrefix("his.update.leaf.") {
@@ -247,8 +313,7 @@ struct HistoryDrive: Sendable {
                 }
                 if key == "his.update.carriage.hinges.mount" {
                     start = target
-                    start.scale = SIMD3(0.12,0.12,1)
-                    start.opacity = 0
+                    start.translation.z = -42
                 }
             }
             let locking = next.hasSuffix(".lock")
@@ -291,18 +356,19 @@ struct HistoryDrive: Sendable {
         }
         commands.append(contentsOf: advanceSplitFlaps(scene, at: now, changed: changed, still: still, paused: paused))
         commands.append(contentsOf: advanceFigureDrums(scene, at: now, changed: changed, still: still, paused: paused))
-        // Under Reduce Motion (`still`) or pause, snap every residual numeric reaction flight to duration 0.
+        commands.append(contentsOf: advanceUpdatePhysics(scene, at: now, changed: changed, still: still, paused: paused))
+        // Under Reduce Motion (`still`) or pause, snap residual numeric reaction flights to duration 0.
         if still || paused {
             let numericPrefixes = [
                 "his.fdrop.", "his.faccel.", "his.fleaf.", "his.fbot.", "his.fshd",
                 "his.fpawl", "his.spindlepulse.", "his.regkick.", "his.regdetent.",
-                "his.regpawl", "his.regcarry"
-            ]
+                "his.regpawl", "his.regcarry", "his.pawlrecoil."
+            ] + (still ? ["his.brake."] : [])
             let layerMap = Dictionary(uniqueKeysWithValues: scene.spatialLayers.map { ($0.id, $0.declared) })
             let meshMap = Dictionary(uniqueKeysWithValues: scene.meshes3D.map { ($0.id, $0.transform) })
             for (id, existing) in flights where existing.timeline.duration > 0 || existing.timeline.repeats {
                 guard numericPrefixes.contains(where: { id.hasPrefix($0) }) else { continue }
-                let stop = paused ? existing.transform(at: now) : (layerMap[id] ?? meshMap[id] ?? existing.to)
+                let stop = paused && !id.hasPrefix("his.brake.") ? existing.transform(at: now) : (layerMap[id] ?? meshMap[id] ?? existing.to)
                 recordFlight(SpatialTransition(
                     id: id, from: stop, to: stop,
                     timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)
@@ -890,6 +956,86 @@ struct HistoryDrive: Sendable {
                     id: downID, from: downFrom, to: downDecl,
                     timeline: GPUTimeline(startTime: timing.strikeTime + 0.012, duration: max(0.05, timing.duration * 0.65), curve: .easeOut)
                 ), into: &commands)
+            }
+        }
+        return commands
+    }
+
+    /// Drives Deus Ex Update Service Bay mechanical feedback (`DEUS_EX_UPDATE_VISUAL_LANGUAGE.md` v1.0, A3):
+    /// 1. 4-step verification bolt seating ballistic recoil (`2.0°` micro-recoil on `his.pawlrecoil.<0..3>`).
+    /// 2. `offline` emergency brake ratchet pawl slam (`14°` into 36T teeth + `1.5°` counter-recoil on `his.brake.*`).
+    private mutating func advanceUpdatePhysics(
+        _ scene: RenderScene,
+        at now: Double,
+        changed: Bool,
+        still: Bool,
+        paused: Bool
+    ) -> [SpatialTransition] {
+        var commands: [SpatialTransition] = []
+        let layerMap = Dictionary(uniqueKeysWithValues: scene.spatialLayers.map { ($0.id, $0.declared) })
+
+        // 1. Verification check-bolt seating recoil (`false → true` transition on `his.update.link.<i>.pawl.mount`).
+        for i in 0..<4 {
+            let pawlID = "his.update.link.\(i).pawl.mount"
+            let recoilID = "his.pawlrecoil.\(i)"
+            guard let pawlDecl = layerMap[pawlID], let recoilDecl = layerMap[recoilID] else { continue }
+            let isSeated = abs(pawlDecl.rotationEuler.y) < 0.001
+            let wasSeated = lastSeatedPawls[i] ?? isSeated
+            lastSeatedPawls[i] = isSeated
+
+            if !still && !paused && !wasSeated && isSeated {
+                let sign: Float = (i == 0 || i == 3) ? 1 : -1
+                var from = recoilDecl
+                from.rotationEuler.z = sign * HistoryPlacement.checkBoltRecoilRadians
+                // Fire immediately after the pawl jaw completes its 0.26s seating strike.
+                recordFlight(SpatialTransition(
+                    id: recoilID, from: from, to: recoilDecl,
+                    timeline: GPUTimeline(startTime: now + 0.24, duration: 0.085, curve: .easeOut)
+                ), into: &commands)
+            } else if still {
+                recordFlight(SpatialTransition(
+                    id: recoilID, from: recoilDecl, to: recoilDecl,
+                    timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)
+                ), into: &commands)
+            }
+        }
+
+        // 2. Emergency brake ratchet pawl (`his.brake.pawl` + `his.brake.kick`) on `.offline` pause.
+        if let brakeDecl = layerMap["his.brake.pawl"], let kickDecl = layerMap["his.brake.kick"] {
+            let previous = flights["his.brake.pawl"]
+            let pauseChanged = paused != wasUpdatePaused || (previous == nil && changed)
+            wasUpdatePaused = paused
+            if pauseChanged {
+                if still {
+                    recordFlight(SpatialTransition(
+                        id: "his.brake.pawl", from: brakeDecl, to: brakeDecl,
+                        timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)
+                    ), into: &commands)
+                    recordFlight(SpatialTransition(
+                        id: "his.brake.kick", from: kickDecl, to: kickDecl,
+                        timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)
+                    ), into: &commands)
+                } else {
+                    let fromBrake = previous?.transform(at: now) ?? brakeDecl
+                    recordFlight(SpatialTransition(
+                        id: "his.brake.pawl", from: fromBrake, to: brakeDecl,
+                        timeline: GPUTimeline(startTime: now, duration: paused ? 0.095 : 0.10, curve: .easeOut)
+                    ), into: &commands)
+                    if paused {
+                        // Crisp 1.5° counter-recoil clunk as the ratchet tooth hits the 36T gear flank.
+                        var kickFrom = kickDecl
+                        kickFrom.rotationEuler.z = -HistoryPlacement.brakeRecoilRadians
+                        recordFlight(SpatialTransition(
+                            id: "his.brake.kick", from: kickFrom, to: kickDecl,
+                            timeline: GPUTimeline(startTime: now + 0.085, duration: 0.065, curve: .easeOut)
+                        ), into: &commands)
+                    } else {
+                        recordFlight(SpatialTransition(
+                            id: "his.brake.kick", from: kickDecl, to: kickDecl,
+                            timeline: GPUTimeline(startTime: now, duration: 0, curve: .linear)
+                        ), into: &commands)
+                    }
+                }
             }
         }
         return commands
