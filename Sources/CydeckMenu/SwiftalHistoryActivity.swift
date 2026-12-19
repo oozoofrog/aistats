@@ -19,7 +19,7 @@ extension SwiftalMainPanelView {
         let room = height - 248
         return AnySwiftalView(VStack(alignment: .leading, spacing: 0) {
             spanPicker(d)
-            Canvas { f, out in
+            HistoryReadout("interval",w,64) { f, out in
                 out.rule(f)
                 let small = FontSpec(size: 11, weight: .semibold, monospacedDigits: true)
                 out.sheetText(stamp, f.slice(4, 20, width: 53), small, Paper.cursor)
@@ -61,7 +61,7 @@ extension SwiftalMainPanelView {
         let samples = d.scans
         let calls = d.calls
         let start = d.bin.start, length = max(1, d.selectionEnd.timeIntervalSince(start))
-        return Canvas { f, out in
+        return HistoryReadout("trace",state.historyWidth,112) { f, out in
             let bold = FontSpec(size: 37, weight: .bold, monospacedDigits: true)
             out.sheetText(value, f.slice(0, 48, width: f.width * 0.61), bold, Paper.ink)
             if proc {
@@ -120,7 +120,7 @@ extension SwiftalMainPanelView {
                     let pid = "PID \(row.pid)", cpu = percent(row.cpu)
                     let caption = row.agent.map { pid + "     ↳  " + $0 } ?? pid
                     let spoken = [row.name, pid, cpu, row.agent].compactMap { $0 }.joined(separator: ", ")
-                    return Canvas { f, out in
+                    return HistoryReadout("proc.\(index)",w,(height-30)/3) { f, out in
                         out.rule(f)
                         let font = FontSpec(size: 15, weight: .bold, monospacedDigits: true)
                         out.sheetText(row.name, f.slice(7, 26, width: f.width - 76), font, Paper.ink)
@@ -157,7 +157,7 @@ extension SwiftalMainPanelView {
             }
             visible.enumerated().map { i, call in
                 let stamp = clockLabel(call.date), name = call.agent, tool = PanelView.toolLabel(call)
-                return Canvas { f, out in
+                return HistoryReadout("agent.\(i)",w,49) { f, out in
                     out.rule(f)
                     out.circle(.init(x: f.x, y: f.y + 11, width: 5, height: 5), fill: Paper.cursor)
                     out.sheetText(stamp, f.slice(3, 21, x: 10, width: 62), FontSpec(size: 11, monospacedDigits: true), Paper.detail)
@@ -187,7 +187,7 @@ extension SwiftalMainPanelView {
             + (sessions.isEmpty ? L10n.text("agent.idle") : L10n.text("agent.active", sessions.count))
         let w = state.historyWidth
         return VStack(alignment: .leading, spacing: 0) {
-            Canvas { f, out in
+            HistoryReadout("sessions",w,38) { f, out in
                 out.rule(f, y: f.y + 8)
                 out.sheetText(title, f.slice(13, 23), FontSpec(size: 12, weight: .bold), Paper.teal)
             }.frame(width: w, height: 38)
@@ -201,7 +201,7 @@ extension SwiftalMainPanelView {
 
     private func activityLine(_ id: String, _ value: String, width: Float, height: Float,
                               centered: Bool = false) -> some SwiftalView {
-        Canvas { f, out in
+        HistoryReadout("activity."+id,width,height) { f, out in
             out.sheetText(value, f, FontSpec(size: 12, weight: .semibold, monospacedDigits: true),
                           id == "calls" || id == "scan" ? Paper.teal : Paper.detail,
                           alignment: centered ? .center : .leading)

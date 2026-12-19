@@ -338,6 +338,10 @@
 "action.pinHelp" = "Hauptpanel offen halten, statt zum HUD zurückzukehren";
 
 /* Software updates */
+"history.difference" = "Voriger Spitzenwert %@ %%, aktueller Spitzenwert %@ %%, Differenz %@ Prozentpunkte";
+"update.received" = "Erhalten";
+"update.remaining" = "Rest";
+"update.coreHint" = "Messingkern zum Installieren und Neustarten wählen";
 "update.installAction" = "Installieren & öffnen";
 "update.ready" = "Bereit zur Installation";
 "update.source" = "Offizielle Cydeck-Version auf GitHub";

@@ -594,6 +594,10 @@ struct SwiftalDeckLayer: Equatable, Sendable {
     var startScale: Float = 1
     /// Live `Z0 SYS` shared-element destinations, extracted once per flight.
     var targets: MorphTargets?
+    /// True during Main Panel → HUD collapse (`1 → 0`) so asymmetric gear-vault choreography runs.
+    var isCollapsing: Bool = false
+    /// Selected Deus Ex Transformer choreography variant (collapse style + cadence).
+    var transformVariant: HistoryTransformerVariant = .active
 
     /// Settled compact HUD: the window is the exact `hudFrame` and the view is the HUD alone.
     var isCompact: Bool { expansion <= 0 && hud != nil && targets == nil }
@@ -639,36 +643,22 @@ struct SwiftalDeckView: SwiftalView {
         content
     }
 
-    /// HIS keeps the board at its native size. The sheet recedes under it and
-    /// the original board settles at the HUD corner, without passing through SYS.
+    /// Mechanical Transformer transition: stays open to the desktop throughout,
+    /// cracks armor dies open to expose overdrive gears, telescopes the vertical rack,
+    /// deploys articulating scissor trusses, and unfolds all panel modules on 3D compound hinges.
     private func historyFlight(_ panel: SwiftalMainPanelView, _ hud: SwiftalOverlayState,
                                _ morph: SwiftalMorphState) -> AnySwiftalView {
         let state = panel.state
-        let full = morph.panelBounds
-        let t = morph.geometry
-        let paper = SwiftalSharedComponents.lerpRect(layer.hudRectInPanel, full, t)
-        let shared = state.isHistoryScreen && state.hasAnatomy
-        let width = state.historyWidth
-        let destination = Rect2D(x: full.width - Float(S.panelInset) - width, y: HistorySheet.stageTop,
-                                 width: width, height: HistorySheet.stageHeight)
-        let frame = SwiftalSharedComponents.lerpRect(layer.hudRectInPanel, destination, t)
-        let alpha = SwiftalSharedComponents.smoothstep(0.47, 0.96, t)
-        let deviceAlpha: Float = shared ? 1 : 1 - SwiftalSharedComponents.smoothstep(0.12, 0.52, t)
-        var device = hud
-        device.update = nil
-        device.availableWidth = CGFloat(frame.width)
-        return AnySwiftalView(ZStack(alignment: .topLeading) {
-            Canvas(size: full.size) { _, out in
-                out.roundedRect(paper, fill: HistorySheet.paper.opacity(min(1, 2 * t)), cornerRadius: 12)
-            }
-            panel.inert(true).opacity(alpha)
-            if deviceAlpha > 0 {
-                SwiftalOverlayHUDView(state: device, historyLift: hud.historyLift * (1 - t))
-                    .inert(true).opacity(deviceAlpha)
-                    .padding(EdgeInsets(top: frame.y, leading: frame.x))
-                    .zIndex(2)
-            }
-        }.frame(width: full.width, height: full.height))
+        let pose = HistoryTransformerPose(
+            progress: morph.geometry,
+            panelSize: morph.panelBounds.size,
+            hudRect: layer.hudRectInPanel,
+            historyWidth: state.historyWidth,
+            hasAnatomy: state.isHistoryScreen && state.hasAnatomy,
+            isCollapsing: layer.isCollapsing,
+            variant: layer.transformVariant
+        )
+        return AnySwiftalView(HistoryTransformerView(panel: panel, hud: hud, pose: pose))
     }
 
     private var content: AnySwiftalView {

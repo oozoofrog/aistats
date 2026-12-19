@@ -338,6 +338,10 @@
 "action.pinHelp" = "HUD に戻らず、メインパネルを開いたままにします";
 
 /* Software updates */
+"history.difference" = "前回のピーク %@%%、今回のピーク %@%%、差 %@ ポイント";
+"update.received" = "受信";
+"update.remaining" = "残り";
+"update.coreHint" = "真鍮のコアを押してインストールして再起動";
 "update.installAction" = "インストール・再起動";
 "update.ready" = "インストールの準備完了";
 "update.source" = "GitHub の Cydeck 公式リリース";

@@ -79,10 +79,46 @@ extension SwiftalMainPanelView {
     }
 
     var memoryButton: some SwiftalView {
+        memoryButtonView(torqueTeeth: 0)
+    }
+
+    func memoryPressMechanismOnly(torqueTeeth: Float) -> some SwiftalView {
+        let size = Size2D(width: state.historyWidth, height: HistorySheet.row)
+        return HistoryPress(size: size, torqueTeeth: torqueTeeth).frame(width: size.width, height: size.height)
+    }
+
+    func memoryNameplateOnly() -> some SwiftalView {
+        let size = Size2D(width: state.historyWidth, height: HistorySheet.row)
+        let title = liveLabel
+        return Canvas(size: size) { f, out in
+            let nameplate = Rect2D(x: f.x + 65, y: f.y + 3, width: f.width - 65, height: f.height - 6)
+            HistoryChassis.key(&out, nameplate, depressed: true)
+            let rect = Rect2D(x: f.x + 67, y: f.y, width: f.width - 72, height: f.height)
+            let ink = liveInk == HistorySheet.cursor ? RGB(hex: 0xFFAD73).rgba : HistoryMechanism.ivory
+            out.sheetText(title, rect, FontSpec(size: 12, weight: .bold), ink, alignment: .center)
+        }.frame(width: size.width, height: size.height)
+    }
+
+    func memoryButtonView(torqueTeeth: Float) -> some SwiftalView {
         let send = actions.onMemory
         let hint = L10n.text("memory.state.hint") + " " + L10n.text("memory.state.hint2")
-        return sheetAction("history.memory", liveLabel, state.historyWidth, label: liveLabel,
-                       help: hint, color: liveInk) { send(.open) }
+        let size = Size2D(width:state.historyWidth,height:HistorySheet.row)
+        let title = liveLabel
+        return ZStack(alignment: .topLeading) {
+            Canvas(size:size) { f,out in
+                let nameplate = Rect2D(x:f.x+65,y:f.y+3,width:f.width-65,height:f.height-6)
+                HistoryChassis.key(&out,nameplate,depressed:true)
+                let rect = Rect2D(x:f.x+67,y:f.y,width:f.width-72,height:f.height)
+                let ink = liveInk == HistorySheet.cursor ? RGB(hex:0xFFAD73).rgba : HistoryMechanism.ivory
+                out.sheetText(title,rect,FontSpec(size:12,weight:.bold),ink,alignment:.center)
+            }
+            HistoryPress(size:size,torqueTeeth:torqueTeeth)
+        }.frame(width:size.width,height:size.height)
+            .onTap { send(.open) }
+            .focusable(id:"history.memory",action:{ send(.open) })
+            .cursor(.pointingHand)
+            .accessibility(identifier:"history.memory",label:liveLabel,help:hint,role:.button)
+            .proximityFocus(id:"history.memory",ink:HistorySheet.teal,cut:3,options:state.theme.options)
     }
 
     var memoryHeading: some SwiftalView {
@@ -133,7 +169,7 @@ extension SwiftalMainPanelView {
 
     private func memoryLine(_ id: String, _ title: String, _ color: ColorRGBA, width: Float? = nil,
                             size: Float = 12) -> some SwiftalView {
-        Canvas { f, out in
+        HistoryReadout("memory."+id,width ?? state.contentWidth,17) { f, out in
             out.fitted(title, f, FontSpec(size: size, weight: .medium), color)
         }.frame(width: width ?? state.contentWidth, height: 17)
             .accessibility(identifier: "history.memory." + id, label: title, role: .staticText)
@@ -151,7 +187,7 @@ extension SwiftalMainPanelView {
             if let token = node.startToken { send(.trace(pid, token: token)) }
         }
         let enabled = node.startToken != nil
-        return Canvas { f, out in
+        return HistoryReadout(id,state.contentWidth,26) { f, out in
             let face = FontSpec(size: 12, weight: .semibold, monospacedDigits: true)
             out.line(from: Point2D(x: f.x, y: f.y), to: Point2D(x: f.maxX, y: f.y), color: HistorySheet.rule, width: 1, glow: 0)
             let label = Rect2D(x: f.x + 7, y: f.y + 4, width: f.width - 151, height: 18)

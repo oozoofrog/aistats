@@ -33,7 +33,7 @@ struct ContinuityTests {
         func controller(animated: Bool = false) -> SoftwareUpdate {
             var ops = SoftwareUpdate.Operations()
             ops.latest = { [self] in checks += 1; return release }
-            ops.prepare = { [self] release, report in
+            ops.prepare = { [self] release, report, _, _ in
                 stages += 1
                 await report(.downloading(storage.downloaded(release)))
                 if exhaustRetries {

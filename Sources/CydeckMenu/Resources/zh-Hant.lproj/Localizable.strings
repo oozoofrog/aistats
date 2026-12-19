@@ -338,6 +338,10 @@
 "action.pinHelp" = "保持主面板開啟，不自動縮回 HUD";
 
 /* Software updates */
+"history.difference" = "上次峰值 %@%%，目前峰值 %@%%，相差 %@ 個百分點";
+"update.received" = "已收";
+"update.remaining" = "剩餘";
+"update.coreHint" = "按下黃銅核心來安裝並重新啟動";
 "update.installAction" = "安裝並重新開啟";
 "update.ready" = "已準備好安裝";
 "update.source" = "GitHub 上的 Cydeck 官方版本";

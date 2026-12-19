@@ -11,7 +11,7 @@ extension HistorySheet {
         }
     }
 
-    /// Choices share a rule. Independent switches use a square check mark.
+    /// Each switch has a brass pivot and a two-position lever.
     static func control(_ id: String, _ title: String, _ width: Float, label: String, value: String? = nil,
                         help: String?, role: AccessibilityRole, selected: Bool, enabled: Bool,
                         options: DisplayOptions, height: Float = 34, destructive: Bool = false,
@@ -19,16 +19,15 @@ extension HistorySheet {
                         action: @escaping @Sendable () -> Void) -> AnySwiftalView {
         let check = role == .checkBox
         let color = !enabled ? detail : destructive || (selected && !check) ? cursor : selected || role == .button ? teal : ink
-        return AnySwiftalView(Canvas { f, out in
+        return AnySwiftalView(HistoryReadout(id,width,height) { f, out in
             let left: Float = check ? 20 : 0
             if check {
-                let box = Rect2D(x: f.x + 1, y: f.midY - 6, width: 12, height: 12)
-                out.roundedRect(box, fill: selected ? color : .clear, cornerRadius: 2, border: color, borderWidth: 1)
-                if selected {
-                    let mid = Point2D(x: box.x + 5, y: f.midY + 3)
-                    out.line(from: .init(x: box.x + 2, y: f.midY), to: mid, color: paper, width: 1.6, glow: 0)
-                    out.line(from: mid, to: .init(x: box.x + 10, y: f.midY - 3), color: paper, width: 1.6, glow: 0)
-                }
+                let base = Point2D(x:f.x+7,y:f.midY)
+                let stop = Point2D(x:base.x+4,y:base.y+(selected ? -6 : 6))
+                HistoryChassis.journal(&out,base,5)
+                HistoryChassis.rod(&out,base,stop,gauge:3.8)
+                out.circle(Rect2D(x:stop.x-3,y:stop.y-3,width:6,height:6),
+                           fill:selected ? RGB(hex:0x72F7AF).rgba : HistoryChassis.copper)
             } else if role == .radioButton {
                 out.line(from: .init(x: f.x, y: f.maxY - 2), to: .init(x: f.maxX, y: f.maxY - 2),
                          color: selected ? color : rule, width: selected ? 2.5 : 1, glow: 0)
@@ -57,7 +56,9 @@ extension SwiftalMainPanelView {
                     UpdateStatus(notice: notice, width: width - 70, history: true, language: state.language,
                                  perform: { actions.onUpdate(notice) })
                 } else {
-                    Text(title).font(FontSpec(size: 21, weight: .bold)).foregroundColor(HistorySheet.ink)
+                    HistoryReadout("settings.title",width-70,56) { f,out in
+                        out.sheetText(title,f,FontSpec(size:21,weight:.bold),HistorySheet.ink)
+                    }
                         .frame(width: width - 70, alignment: .leading)
                         .accessibility(identifier: "history.settings", label: title, role: .header)
                 }
@@ -76,7 +77,7 @@ extension SwiftalMainPanelView {
 
     func settingsHeading(_ key: String) -> some SwiftalView {
         let title = L10n.text(key)
-        return Canvas { f, out in
+        return HistoryReadout(key,state.contentWidth,30) { f, out in
             out.line(from: .init(x: f.x, y: f.y + 1), to: .init(x: f.maxX, y: f.y + 1),
                      color: HistorySheet.rule, width: 1, glow: 0)
             let box = Rect2D(x: f.x, y: f.y + 6, width: f.width, height: f.height - 6)

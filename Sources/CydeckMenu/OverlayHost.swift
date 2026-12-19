@@ -151,7 +151,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
     private var generation: UInt64 = 0
     private var gesture: HUDPointerGesture?
     private var updatePress: (notice: UpdateNotice, start: CGPoint)?
-    private var updateOwnsInput: Bool { panel.altUpdate?.ownsInput == true }
+    private var updateOwnsInput: Bool { panel.softwareUpdate?.ownsInput == true }
     private var expandedFrame: CGRect?
     private var flight: Flight?
     private var link: CADisplayLink?
@@ -305,6 +305,10 @@ final class DeckHost: NSObject, NSWindowDelegate {
 
     func enableContinuity(_ storage: UpdateStorage?) {
         journal = storage.map(MotionJournal.init)
+        panel.beforeReplacement = { [weak self] in
+            self?.checkpoint()
+            self?.flushMotion()
+        }
         if storage == nil { panel.onMotionChange = nil }
         else { panel.onMotionChange = { [weak self] in self?.checkpoint() } }
     }
@@ -386,21 +390,32 @@ final class DeckHost: NSObject, NSWindowDelegate {
     /// normal HUD launch and power-on since the burst owns this transition.
     func restoreUpdate(_ request: UpdateHandoff) -> Point2D? {
         guard mode == .hidden, !suspended else { return nil }
+        let his = request.isHistory && panel.appearance == .his
+        let animate = his || (panel.appearance.usesAltUpdates && !theme.options.reduceMotion && theme.options.gutterEffects)
         if request.isHUD {
             guard model.overlayOptions.isEnabled else { return nil }
+            if his, let saved = journal?.load() {
+                panel.restoreMotion(saved.panel, at: GPUMotionClock.now(), expanded: false)
+            }
             enabled = true
             let next = makePresentation()
-            let focus = makeState(next, width: next.estimatedSize().width).updatePose.focus
-            let animate = panel.appearance.usesAltUpdates && !theme.options.reduceMotion && theme.options.gutterEffects
+            let size = next.estimatedSize()
+            let focus = his ? HistoryPlacement.focus(in: Size2D(width: Float(size.width), height: Float(size.height)), compact: true)
+                : makeState(next, width: size.width).updatePose.focus
             if animate {
                 panel.softwareUpdate = UpdateNotice(phase: .complete, release: nil,
                     transit: .arriving(origin: focus, release: .greatestFiniteMagnitude))
             }
             showCompact(launch: false)
             guard mode == .compact else { panel.softwareUpdate = nil; return nil }
+            if his {
+                // AppKit rounds the restored HUD frame to screen coordinates.
+                let actual = window.frame.size
+                return HistoryPlacement.focus(in: Size2D(width: Float(actual.width), height: Float(actual.height)), compact: true)
+            }
             return animate ? focus : nil
         }
-        guard panel.appearance.usesAltUpdates, !theme.options.reduceMotion, theme.options.gutterEffects,
+        guard animate,
               let screen = NSScreen.screens.first(where: { $0.frame.contains(request.cube) }) ?? NSScreen.main else { return nil }
         if let saved = journal?.load() {
             panel.restoreMotion(saved.panel, at: GPUMotionClock.now(), expanded: true)
@@ -554,12 +569,13 @@ final class DeckHost: NSObject, NSWindowDelegate {
         var screen = model.screen
         screen.revision = 0
         return OverlayPresentation(screen: screen, agentActiveRecently: model.agentActiveRecently, options: theme.options,
-                                   metric: panel.selectedMetric, panelWidth: panel.size.width)
+                                   metric: panel.selectedMetric, panelWidth: panel.size.width, inheritedBoard: panel.inheritedBoard)
     }
 
     private func makeState(_ next: OverlayPresentation, width: CGFloat) -> SwiftalOverlayState {
         let fans = next.historyBoard?.fanCount ?? (next.style == .xray ? MacAnatomyLayout(next.formFactor).fans.count : 0)
-        let bank = panel.hudFanRotors(fanCount: fans, readings: next.cutaway, allowMotion: allowsMotion)
+        let waiting = next.historyBoard != nil && model.screen.sample == nil && panel.inheritedBoard != nil
+        let bank = waiting ? panel.currentFanRotors : panel.hudFanRotors(fanCount: fans, readings: next.cutaway, allowMotion: allowsMotion)
         let rotors: [GPURotor] = (fans > 0 && !theme.options.reduceMotion) ? bank : []
         return SwiftalOverlayState(presentation: next, theme: theme, availableWidth: width, fanRotors: rotors,
                                    sparkPhaseOverride: allowsMotion ? nil : next.sparkPhase,
@@ -593,7 +609,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             setWindowFrame(frame)
             presentation = next
             placement = model.overlayOptions
-            panel.setDeck(compactLayer(next, width: frame.width))
+            panel.setDeck(compactLayer(next, width: next.historyBoard != nil ? window.frame.width : frame.width))
         }
         configureCompactSurface(host, next)
         panel.syncWindowShadow()
@@ -662,7 +678,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
         let fast = next.sparkPhase != nil || transition != nil || (overdrive && model.crtEffectEnabled)
             || (model.crtEffectEnabled && CRTStrainBand(next.strain) > .calm)
         let spinning = panel.currentFanRotors.contains { $0.isSpinning }
-        let hasSignal = panel.deck.hud?.altUpdate?.ownsInput == true
+        let hasSignal = panel.deck.hud?.update?.ownsInput == true
         if !allowsMotion || (!fast && !spinning && !hasSignal) {
             host.frameRatePolicy = .onDemand
         } else if let override = Self.configuredOverlayFPS {
@@ -935,14 +951,16 @@ final class DeckHost: NSObject, NSWindowDelegate {
                     snapshot.revision = 0
                     syncedHUD = OverlayPresentation(screen: snapshot, agentActiveRecently: model.agentActiveRecently,
                                                     options: theme.options,
-                                                    metric: panel.selectedMetric, panelWidth: panel.size.width)
+                                                    metric: panel.selectedMetric, panelWidth: panel.size.width, inheritedBoard: panel.inheritedBoard)
                 } else {
                     syncedHUD = hud
                 }
                 let targets = panel.extractMorphTargets()
                 flightLayer = SwiftalDeckLayer(expansion: 0, hud: makeState(syncedHUD, width: restHudFrame.width),
                                                hudRectInPanel: rect, corner: corner,
-                                               startScale: 1, targets: targets)
+                                               startScale: 1, targets: targets,
+                                               isCollapsing: false,
+                                               transformVariant: .active)
             } else {
                 flightLayer = nil
             }
@@ -971,7 +989,10 @@ final class DeckHost: NSObject, NSWindowDelegate {
         syncHostCornerRadius(for: panel.deck)
         CATransaction.commit()
         let gen = generation
-        startFlight(from: 0, to: 1, duration: Motion.deckExpand, bloomScale: flightBloomScale, corner: corner) { [weak self] in
+        let duration = hud.historyBoard != nil
+            ? HistoryTransformerVariant.active.expandDuration
+            : Motion.deckExpand
+        startFlight(from: 0, to: 1, duration: duration, bloomScale: flightBloomScale, corner: corner) { [weak self] in
             guard let self, self.generation == gen else { return }
             self.settleExpanded()
         }
@@ -1067,7 +1088,9 @@ final class DeckHost: NSObject, NSWindowDelegate {
         syncDrawableGravity(on: host, corner: corner)
         window.hasShadow = false
         let collapseLayer = SwiftalDeckLayer(expansion: 1, hud: makeState(next, width: target.width),
-                                             hudRectInPanel: rect, corner: corner, targets: targets)
+                                             hudRectInPanel: rect, corner: corner, targets: targets,
+                                             isCollapsing: true,
+                                             transformVariant: .active)
         syncHostCornerRadius(for: collapseLayer)
         host.engine.withBatchedUpdates {
             panel.setDeck(collapseLayer)
@@ -1075,7 +1098,10 @@ final class DeckHost: NSObject, NSWindowDelegate {
         _ = host.engine.buildSceneSync()
         CATransaction.commit()
         let gen = generation
-        startFlight(from: 1, to: 0, duration: Motion.deckCollapse) { [weak self] in
+        let duration = next.historyBoard != nil
+            ? HistoryTransformerVariant.active.collapseDuration
+            : Motion.deckCollapse
+        startFlight(from: 1, to: 0, duration: duration) { [weak self] in
             guard let self, self.generation == gen else { return }
             self.landCompact(target, next)
         }
@@ -1100,7 +1126,7 @@ final class DeckHost: NSObject, NSWindowDelegate {
             setExpansion(0)
             presentation = next
             placement = model.overlayOptions
-            panel.setDeck(compactLayer(next, width: frame.width))
+            panel.setDeck(compactLayer(next, width: next.historyBoard != nil ? window.frame.width : frame.width))
         }
         _ = host.engine.buildSceneSync()
         if let metalLayer = host.metalView.layer as? CAMetalLayer {
@@ -1219,10 +1245,12 @@ final class DeckHost: NSObject, NSWindowDelegate {
     func advanceFlight(to time: CFTimeInterval) {
         guard let flight else { return }
         let raw = min(1, max(0, (time - flight.start) / flight.duration))
-        let eased = 1 - pow(1 - raw, 3)
+        var layer = panel.deck
+        // Deus Ex runs its own 4-beat mechanical cadence inside `HistoryTransformerPose`;
+        // keep timeline linear so Beats 1–3 are not compressed by cubic ease-out.
+        let eased = layer.hud?.presentation.historyBoard != nil ? raw : (1 - pow(1 - raw, 3))
         let value = flight.from + (flight.to - flight.from) * Float(eased)
         setExpansion(value)
-        var layer = panel.deck
         layer.expansion = value
         CATransaction.begin()
         CATransaction.setDisableActions(true)

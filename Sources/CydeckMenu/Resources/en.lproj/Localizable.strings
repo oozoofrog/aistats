@@ -338,6 +338,10 @@
 "action.pinHelp" = "Keep the Main Panel open instead of returning to the HUD";
 
 /* Software updates */
+"history.difference" = "Previous peak %@%%, current peak %@%%, difference %@ percentage points";
+"update.received" = "Received";
+"update.remaining" = "Left";
+"update.coreHint" = "Select the brass core to install and relaunch";
 "update.installAction" = "Install & Relaunch";
 "update.ready" = "Ready to install";
 "update.source" = "Official Cydeck release on GitHub";

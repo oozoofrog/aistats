@@ -32,16 +32,24 @@ struct UpdatePreparationTests {
                 try await duringLookup?()
                 return offer
             }
-            operations.prepare = { [unowned self] release, report in
+            operations.prepare = { [unowned self] release, report, inspect, received in
                 stages += 1
                 lastProgress = report
                 #expect(subject.notice?.phase == .available)
                 await report(.downloading(0))
-                await report(.downloading(55))
+                let exact = (release.bytes*55+99)/100
+                if exact * 100 / release.bytes == 55 {
+                    await received(exact)
+                    #expect(subject.notice?.receivedBytes == exact)
+                } else {
+                    await report(.downloading(55))
+                }
                 await report(.downloading(3))
                 #expect(subject.notice?.phase == .downloading(55))
                 await report(.offline)
                 #expect(subject.notice?.phase == .offline)
+                #expect(subject.notice?.lastTransfer == 55)
+                if release.bytes == 100 { #expect(subject.notice?.receivedBytes == 55) }
                 await report(.downloading(0))
                 #expect(subject.notice?.phase == .downloading(0))
                 await report(.verifying)
@@ -49,6 +57,13 @@ struct UpdatePreparationTests {
                 #expect(subject.notice?.phase == .verifying)
                 if let duringCheck = subject.notice {
                     #expect(subject.act(duringCheck) == nil)
+                }
+                for check in UpdateInstaller.Check.allCases {
+                    await inspect(check)
+                    if UserDefaults(suiteName: suite)?.string(forKey: "panelAppearance") == PanelAppearance.his.rawValue {
+                        #expect(subject.notice?.inspection == check)
+                        #expect(subject.notice?.canInstall == false)
+                    }
                 }
                 if failPreparation { throw UpdateFailure.invalid }
                 let folder = root.appendingPathComponent(UUID().uuidString)
@@ -258,17 +273,23 @@ struct UpdatePreparationTests {
         }
     }
 
-    @Test func hisAndOrdinaryPollsDoNotStartAnUnconfirmedLookupEffect() async throws {
+    @Test func onlyPushStartsTheDisplayBeforeMetadataReturns() async throws {
         for appearance in PanelAppearance.allCases {
             let f = try Fixture(animated: true)
             let defaults = try #require(UserDefaults(suiteName: f.suite))
             defaults.set(appearance.rawValue, forKey: "panelAppearance")
             let updates = try #require(f.subject)
-            f.duringLookup = { #expect(updates.notice == nil) }
+            f.duringLookup = {
+                if appearance == .his {
+                    #expect(updates.notice?.phase == .checking)
+                    #expect(updates.notice?.signalAt == f.clock)
+                    #expect(updates.notice?.canInstall == false)
+                } else { #expect(updates.notice == nil) }
+            }
             if appearance == .his { await updates.receiveReleaseHint("9.0.0") }
             else { await updates.check() }
             let staged = try #require(updates.notice)
-            #expect((staged.signalAt != nil) == (appearance == .cydeck))
+            #expect(staged.signalAt != nil)
             #expect(staged.canInstall == (appearance == .his))
             #expect(f.commits == 0)
             await updates.shutdown()

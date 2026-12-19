@@ -89,17 +89,7 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         for (index, unit) in layout.fans.enumerated() {
             let rawFrame = unit.applying(transform)
             let frame = layout.onBoard ? rawFrame.insetBy(dx: 2, dy: 2) : rawFrame
-            fan(&out, frame, index: index, scale: scale)
-            if layout.onBoard, readings.fans.indices.contains(index), min(frame.width, frame.height) >= 37 {
-                let d = min(34, max(29, min(frame.width, frame.height) * 0.61))
-                let hub = CGRect(x: frame.midX - d / 2, y: frame.midY - d / 2, width: d, height: d)
-                out.circle(Rect2D(hub), fill: Ink.ground.rgba)
-                out.circle(Rect2D(hub), fill: HistorySheet.rule, ringWidth: 1)
-                out.fitted(String(readings.fans[index].rpm), Rect2D(hub.minX, hub.midY - 11, d, 13),
-                           FontSpec(size: d < 34 ? 10 : 11, weight: .bold, monospacedDigits: true), Ink.text.rgba, alignment: .center)
-                out.fitted("RPM", Rect2D(hub.minX, hub.midY + 1, d, 10),
-                           FontSpec(size: 8, weight: .bold), HistorySheet.paper, alignment: .center)
-            }
+            fanAssembly(&out, frame, index: index, scale: scale)
         }
         let dieAlpha = spatial?.dieAlpha ?? 1 - implantBlend
         if dieAlpha > 0.01 {
@@ -141,7 +131,7 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         return cpu.union(gpu).applying(transform)
     }
 
-    private func empShockwave(_ out: inout PrimitiveEmitter, transform: CGAffineTransform) {
+    func empShockwave(_ out: inout PrimitiveEmitter, transform: CGAffineTransform) {
         guard let empEpoch, kineticVFX, let soc = socRect(transform) else { return }
         let reach = max(soc.width, soc.height) * 1.6
         let frame = CGRect(x: soc.midX - reach, y: soc.midY - reach, width: reach * 2, height: reach * 2)
@@ -347,17 +337,18 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         }
     }
 
-    private func clusterMeters(_ out: inout PrimitiveEmitter, board: HistoryBoard, transform: CGAffineTransform) {
+    func clusterMeters(_ out: inout PrimitiveEmitter, board: HistoryBoard, transform: CGAffineTransform, only: Int? = nil, traces: Bool = true) {
         guard let package = layout.components[.cpu]?.first else { return }
         let cpu = package.applying(transform)
         let meters = [("P", readings.pCorePercent), ("E", readings.eCorePercent)]
-        for (unit, meter) in zip(board.clusters, meters) {
+        for (index, pair) in zip(board.clusters, meters).enumerated() where only == nil || only == index {
+            let (unit, meter) = pair
             guard let value = meter.1 else { continue }
             let r = unit.applying(transform).insetBy(dx: 1, dy: 3)
             // Two short runs from the live performance/efficiency meters terminate at the CPU socket.
             let sign: CGFloat = r.midX < cpu.midX ? 1 : -1
             let end = sign > 0 ? cpu.minX + 5 : cpu.maxX - 5
-            for lane in [CGFloat(0), 4] {
+            for lane in [CGFloat(0), 4] where traces {
                 let x = r.midX + sign * lane, y = r.maxY + 10 - lane
                 out.trace([CGPoint(x: x, y: r.maxY + 1), CGPoint(x: x, y: y),
                            CGPoint(x: end + sign * lane, y: cpu.minY - 6 - lane),
@@ -427,8 +418,9 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         }
     }
 
-    private func packages(_ out: inout PrimitiveEmitter, transform: CGAffineTransform, miniature: Bool, scale: Float, alpha: Float = 1) {
-        for id in MetricID.allCases {
+    func packages(_ out: inout PrimitiveEmitter, transform: CGAffineTransform, miniature: Bool,
+                  scale: Float, alpha: Float = 1, only: MetricID? = nil) {
+        for id in MetricID.allCases where only == nil || only == id {
             guard let bank = layout.components[id], let metric = readings.components[id] else { continue }
             let fault = readings.faults[id] ?? .none
             let ink = id.ink(metric, fault)
@@ -606,7 +598,7 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         return points.last
     }
 
-    private func faults(_ out: inout PrimitiveEmitter, phase: Double, size: CGSize,
+    func faults(_ out: inout PrimitiveEmitter, phase: Double, size: CGSize,
                         placement: CGAffineTransform, miniature: Bool) {
         if gpuVFX {
             gpuFaults(&out, size: size, placement: placement, miniature: miniature)
@@ -699,6 +691,20 @@ struct SwiftalMacSchematic: SwiftalView, Equatable {
         let speed = readings.fanReading(at: fanIndex)?.fraction ?? (readings.fanFraction ?? 0)
         let heatRGB = CutawayReadings.thermalColor(for: readings.thermalHeat)
         return Ink.muted.rgb.toward(heatRGB, by: 0.35 + speed * 0.65)
+    }
+
+    func fanAssembly(_ out: inout PrimitiveEmitter, _ frame: CGRect, index: Int, scale: Float) {
+        fan(&out, frame, index: index, scale: scale)
+        if layout.onBoard, readings.fans.indices.contains(index), min(frame.width, frame.height) >= 37 {
+            let d = min(34, max(29, min(frame.width, frame.height) * 0.61))
+            let hub = CGRect(x: frame.midX - d / 2, y: frame.midY - d / 2, width: d, height: d)
+            out.circle(Rect2D(hub), fill: Ink.ground.rgba)
+            out.circle(Rect2D(hub), fill: HistorySheet.rule, ringWidth: 1)
+            out.fitted(String(readings.fans[index].rpm), Rect2D(hub.minX, hub.midY - 11, d, 13),
+                       FontSpec(size: d < 34 ? 10 : 11, weight: .bold, monospacedDigits: true), Ink.text.rgba, alignment: .center)
+            out.fitted("RPM", Rect2D(hub.minX, hub.midY + 1, d, 10),
+                       FontSpec(size: 8, weight: .bold), HistorySheet.paper, alignment: .center)
+        }
     }
 
     private func fan(_ out: inout PrimitiveEmitter, _ box: CGRect, index: Int, scale: Float) {

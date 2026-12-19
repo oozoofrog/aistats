@@ -20,6 +20,8 @@ Cydeck (`Cydeck.app`, `CydeckMenu`, `cydeck`, `CydeckCore`) is a pure-Swift macO
 
 ## Build & Verification
 
+- Submit videos that need user review to the RemoteDebug review inbox with `remotedebug_review_request`. Reuse the same `source_bot` and `item_id` for revisions of the same video.
+- For each Paseo review, including every revision, run `python3 scripts/review-notify.py` and pass its JSON object as `notify` to `remotedebug_review_request`. The MCP server can lack the shell's session environment. Confirm Paseo push in `deliveryGuidance`. If a review has no push target, use its revision-specific `rd review-wait` and forward the decision once to the originating session with `paseo send --behavior queue --no-wait`. Never poll or resubmit just to register a listener.
 - Use `eyebuild` and `/Volumes/InternalFast/build/cydeck/...` for builds and tests.
 - Run graphics/UI regression suite:
   `eyebuild lock "unit" -- swift test --build-path /Volumes/InternalFast/build/cydeck/unit --filter 'CydeckMenuTests\.(CRTTransitionTests|CyberStrainTests|HighLoadResponsivenessTests|LocalizationTests|MacAnatomyAndCRTHostTests|MenuBarPresentationTests|OverlayHUDTests|PanelLifecycleTests|PanelTests|ProcessModuleTests)'`

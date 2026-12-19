@@ -240,6 +240,10 @@ struct Theme: Equatable {
         static let deckExpand = 0.32
         /// Main Panel → compact HUD (`expansion 1 → 0`).
         static let deckCollapse = 0.26
+        /// Deus Ex 4-stage outside-in mechanical Transformer unfold (`expansion 0 → 1`, `2.20s`).
+        static var historyTransformExpand: Double { HistoryTransformerVariant.active.expandDuration }
+        /// Deus Ex 4-stage outside-in mechanical Transformer re-fold (`expansion 1 → 0`, `2.00s`).
+        static var historyTransformCollapse: Double { HistoryTransformerVariant.active.collapseDuration }
         /// INTERNAL ↔ IMPLANTS target-core fold + aperture morph (quintic in-out; snaps under Reduce Motion).
         static let implantBlend = 0.46
         static let selectionPulse = 0.18

@@ -23,7 +23,7 @@ brew install --cask oozoofrog/tap/cydeck && open -a Cydeck
 
 | Get it | Link |
 |---|---|
-| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.13.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.13.0/Cydeck-1.13.0-universal.dmg) |
+| Apple-notarized Universal DMG (Developer ID signed + double-notarized + stapled) | [Cydeck-1.14.0-universal.dmg](https://github.com/oozoofrog/cydeck/releases/download/v1.14.0/Cydeck-1.14.0-universal.dmg) |
 | Landing page | [oozoofrog.dev/cydeck](https://oozoofrog.dev/cydeck/) |
 | Swiftal, the open-source background-layout Metal UI DSL that draws the HUD and charts | [github.com/oozoofrog/Swiftal](https://github.com/oozoofrog/Swiftal) |
 
@@ -35,11 +35,11 @@ If you downloaded the DMG, drag Cydeck into Applications and open it there. Clic
 
 ### History theme
 
-Choose **HIS** in Settings to see readings directly on the internal hardware layout. Select a point in the timeline to compare memory pressure, CPU peaks, processes and agent activity. Return to live readings when you finish. Collapsing the panel leaves the hardware view on the HUD.
+Choose **Deus Ex** in Settings to see readings directly on the internal hardware layout. Select a point in the timeline to compare memory pressure, CPU peaks, processes and agent activity. Return to live readings when you finish. On percentage tracks, the small brass wheels show the previous peak (t−1), the change in whole percentage points (Δ) and the selected peak (t). A gap in either interval hides the calculation. Collapsing the panel leaves the hardware view on the HUD.
 
 ### Updating Cydeck
 
-Cydeck checks for updates, downloads them and verifies them in the background by default. In the default Cyberpunk theme, **select the cube** to install and relaunch. In HIS, select **Install & Relaunch** in the panel header or HUD. Both controls support keyboard and VoiceOver activation. The verified update waits for your choice, even after sleep or a restart.
+Cydeck checks for updates, downloads them and verifies them in the background by default. In the default Cyberpunk theme, **select the cube** to install and relaunch. In Deus Ex, **select the brass core** in the center of the hardware view. Both controls support keyboard and VoiceOver activation. The verified update waits for your choice, even after sleep or a restart.
 
 Versions 1.12.0 through 1.12.2 can still install a newer release automatically using their previous 12-second timer. Cydeck preserves your preference if you disabled automatic checks.
 
@@ -47,9 +47,11 @@ While running, Cydeck listens for public version announcements at `cydeck-update
 
 Cydeck downloads the official disk image in the background. It checks the SHA-256 digest, Developer ID signatures, bundle identifiers, version and macOS assessment. A Mac must be able to write to the app location to install an update.
 
-Both themes show download progress and retry controls in the HUD or the main panel header. If the deck is hidden, Cydeck shows the configured HUD or opens the main panel under the menu bar item.
+Both themes show download progress and retry controls in the HUD or main panel. If the deck is hidden, Cydeck shows the configured HUD or opens the main panel under the menu bar item.
 
-HIS keeps the device visible and the other controls available throughout preparation. The install button becomes available as soon as verification succeeds.
+**Deus Ex update effect**
+
+The board opens as Cydeck downloads the disk image. On panels at least 640 pt tall, nine decimal columns show bytes received, bytes left and their sum. A red tab marks a carry to the next column. Dashes indicate an unknown count. At halfway, the brass core starts to rise from its socket. If the transfer pauses, the parts hold their positions. The panel shows which check is running. Select the core when the install prompt appears. Other controls stay locked during the exchange. After relaunch, the board closes in the same window position when both versions support the effect. Reduce Motion shows each stage without the moving parts.
 
 **Cyberpunk update effect**
 
@@ -67,7 +69,7 @@ If you quit, force quit or restart your Mac, Cydeck restores the panel or HUD an
 
 Cydeck keeps partial downloads and verified updates in your Application Support folder. Downloads resume from the bytes on disk when the server supports range requests. Cydeck verifies the staged app again before replacing it. An interrupted replacement can resume only if Cydeck recorded your selection for that exact staged release. If the new app fails to launch, the installer attempts to restore the previous copy.
 
-In the compact HUD, selecting the cube or the HIS install button installs the update in place. Cydeck relaunches directly into the HUD at its saved corner and offset. Once Alt disappears, clicking the HUD opens the panel as usual.
+In the compact HUD, selecting the cube or the Deus Ex brass core installs the update in place. Cydeck relaunches directly into the HUD at its saved corner and offset. After the transition, clicking the HUD opens the panel as usual.
 
 On v1.9.0, select **Install & Relaunch** in the alert or panel header. On v1.8.0, select **Update** to start the download and installation.
 
@@ -163,7 +165,7 @@ Hardware readings, process names and agent activity stay on the Mac. To disable 
 Choose one connection method per client. Your client can read local hardware metrics and information about your processes.
 
 - **VS Code** — Install Cydeck in `/Applications`, then select **Add to VS Code** on the [setup page](https://oozoofrog.dev/cydeck/#connect). Review the local command before accepting.
-- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 14+](https://github.com/oozoofrog/cydeck/releases/download/v1.13.0/Cydeck-1.13.0-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
+- **Claude Desktop without the menu bar app** — Open the [Universal MCP bundle for macOS 14+](https://github.com/oozoofrog/cydeck/releases/download/v1.14.0/Cydeck-1.14.0-universal.mcpb) in Claude Desktop. The bundle contains the same Developer ID signed CLI as the DMG. The extension archive itself is unsigned. Install a new bundle to update this standalone copy. History requires the menu bar app.
 - **Other stdio clients** — Set the command to `/Applications/Cydeck.app/Contents/MacOS/cydeck` and the arguments to `["mcp"]`. Adjust the path if you moved the app.
 
 Homebrew also installs the CLI on your PATH. To register it from Terminal, run one of the following commands.

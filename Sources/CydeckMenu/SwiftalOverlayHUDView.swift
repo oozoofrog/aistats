@@ -20,6 +20,7 @@ struct SwiftalOverlayState: Equatable, Sendable {
     var fanRotors: [GPURotor] = []
     var sparkPhaseOverride: Double? = nil
     var update: UpdateNotice?
+    var language = L10n.language
     // Recenter the board above the status row without moving the HUD window.
     var historyLift: Float { presentation.historyBoard != nil && update != nil ? UpdateStatus.height / 2 : 0 }
     var altUpdate: UpdateNotice? { presentation.appearance.usesAltUpdates ? update : nil }
@@ -38,7 +39,7 @@ struct SwiftalOverlayState: Equatable, Sendable {
     }
 }
 
-/// Alt takes exclusive input. Other themes keep the HUD active around the status button.
+/// Each update surface owns input until it completes or falls back to inline recovery.
 struct SwiftalOverlayHUDView: SwiftalView {
     static let accessibilityID = "cydeck.overlay"
 
@@ -71,7 +72,14 @@ struct SwiftalOverlayHUDView: SwiftalView {
 
     var body: some SwiftalView {
         let size = state.viewport
-        return ZStack(alignment: .topLeading) {
+        if let board = p.historyBoard, let notice = state.update, notice.ownsInput {
+            let layout = MacAnatomyLayout(p.formFactor, historyBoard: board)
+            let scene = SwiftalMacSchematic(layout: layout, readings: p.cutaway, selection: p.historyMetric,
+                                           options: options, phase: nil, fanRotors: state.fanRotors)
+            return AnySwiftalView(HistoryExchange(notice: notice, size: size, compact: true, schematic: scene,
+                                                  language: state.language, install: { onUpdate(notice) }))
+        }
+        return AnySwiftalView(ZStack(alignment: .topLeading) {
             surface.inert(state.altUpdate?.ownsInput == true)
             if let status {
                 let history = p.historyBoard != nil
@@ -111,7 +119,7 @@ struct SwiftalOverlayHUDView: SwiftalView {
                 .frame(width: size.width, height: size.height)
                 .zIndex(3)
             }
-        }.frame(width: size.width, height: size.height).clipped()
+        }.frame(width: size.width, height: size.height).clipped())
     }
 
     private var surface: AnySwiftalView {

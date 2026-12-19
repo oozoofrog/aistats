@@ -4,7 +4,7 @@ import Swiftal
 import simd
 
 /// HIS uses the same modular board on every Mac. Only measured sensors affect the layout.
-struct HistoryBoard: Equatable, Sendable {
+struct HistoryBoard: Equatable, Sendable, Codable {
     static let meshID = "history.board"
     static let viewportID = "history.isometric"
     let fanCount: Int
@@ -74,60 +74,7 @@ struct HistoryBoard: Equatable, Sendable {
     }
 }
 
-extension SwiftalMacSchematic {
-    /// The legends, rotors and hit targets are on the local z = 0 plane. The opaque
-    /// geometry ends just below it, so depth testing never clips the moving blades.
-    func boardMesh(in frame: Rect2D, geometry geo: AnatomyStageGeometry) -> Mesh3D {
-        guard layout.onBoard else { return .empty }
-        let b = geo.board
-        let plate = Rect2D(x: frame.x + b.x, y: frame.y + b.y, width: b.width, height: b.height)
-        func local(_ rect: CGRect) -> Rect2D {
-            Rect2D(x: plate.x + Float(rect.minX) * b.width, y: plate.y + Float(rect.minY) * b.height,
-                   width: Float(rect.width) * b.width, height: Float(rect.height) * b.height)
-        }
-        var mesh = Mesh3D()
-        let rail = HistorySheet.rule
-        let steel = HistorySheet.detail
-        for id in MetricID.allCases {
-            guard let unit = layout.components[id]?.first, let reading = readings.components[id] else { continue }
-            let box = local(unit)
-            let fault = readings.faults[id] ?? .none
-            let active = id == selection
-            let accent = active || fault != .none ? RGB(hex: 0xFF9F62).rgba : RGB(hex: 0x87D1BB).rgba
-            let side = active ? HistorySheet.cursor : HistorySheet.teal
-            let fill = active ? RGB(hex: 0x80301C).rgba : HistorySheet.ink
-            mesh.block(box.expanded(2), cut: 4, bottom: -12, top: -8, face: steel, wall: steel, rim: rail)
-            mesh.block(box, cut: 3, bottom: -8, top: -0.35, face: fill, wall: side, rim: side)
-            let level = Float(min(1, max(0, reading.fraction ?? 0)))
-            if level > 0, reading.available {
-                let band = Rect2D(x: box.x + 5, y: box.maxY - 0.6, width: (box.width - 10) * level, height: 1.2)
-                mesh.append(.extrudedDie(rect: band, baseZ: -7, height: 4,
-                                         topColor: accent, sideColor: accent, emissive: 0.85))
-            }
-        }
-        for unit in layout.fans {
-            let box = local(unit)
-            let d = min(box.width, box.height)
-            let mount = Rect2D(x: box.midX - d / 2, y: box.midY - d / 2, width: d, height: d)
-            mesh.block(mount, cut: d * 0.24, bottom: -18, top: -0.4, face: Ink.track.rgba, wall: steel, rim: rail)
-        }
-        // Connector pins between the memory banks and the central processor stack.
-        if let cpu = layout.components[.cpu]?.first, let bank = layout.components[.memory]?.first {
-            let middle = local(cpu), side = local(bank)
-            for i in 0..<8 {
-                let y = side.y + (Float(i) + 0.5) * side.height / 8
-                for x in [side.maxX, middle.maxX] {
-                    let pin = Rect2D(x: x, y: y, width: middle.x - side.maxX, height: 1.7)
-                    mesh.append(.extrudedDie(rect: pin, baseZ: -11.8, height: 2.3,
-                                             topColor: i.isMultiple(of: 2) ? RGB(hex: 0xD69751).rgba : rail, sideColor: steel))
-                }
-            }
-        }
-        return mesh
-    }
-}
-
-private extension Rect2D {
+extension Rect2D {
     func expanded(_ d: Float) -> Rect2D {
         Rect2D(x: x - d, y: y - d, width: width + 2 * d, height: height + 2 * d)
     }
@@ -140,7 +87,7 @@ private extension Rect2D {
     }
 }
 
-private extension Mesh3D {
+extension Mesh3D {
     /// Hard edges use per-face normals so each bevel catches the directional light separately.
     mutating func block(_ rect: Rect2D, cut: Float, bottom: Float, top: Float,
                         face: ColorRGBA, wall: ColorRGBA, rim: ColorRGBA) {
@@ -187,12 +134,15 @@ struct HistoryDeviceSurface: SwiftalView {
         return Viewport3D(id: HistoryBoard.viewportID, camera: camera, depthBuffer: .automatic) {
             Surface3D(id: PanelSpatial.coreLayer, transform: transform) {
                 ZStack(alignment: .topLeading) {
-                    Scene3D(id: HistoryBoard.meshID) { frame in
-                        scene.boardMesh(in: frame, geometry: geo)
-                    }.frame(width: size.width, height: size.height)
+                    HistoryGearTrain(size: size, reduced: scene.options.reduceMotion, compact: targets == nil)
+                    HistoryParts(scene: scene, size: size)
                     Canvas(size: size) { f, out in
                         var local = PrimitiveEmitter(bounds: Rect2D(width: size.width, height: size.height))
-                        scene.draw(&local, size: geo.schematicSize)
+                        if let phase = scene.phase, !scene.readings.faults.isEmpty,
+                           scene.ice != .seal || scene.options.increaseContrast {
+                            scene.faults(&local, phase: phase, size: geo.schematicSize, placement: .identity, miniature: false)
+                        }
+                        scene.empShockwave(&local, transform: scene.layout.transform(in: geo.schematicSize))
                         out.emitTranslated(local, dx: f.x, dy: f.y)
                     }
                     if let targets { targets }

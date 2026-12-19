@@ -789,7 +789,7 @@ struct OverlayHUDTests {
         #expect(window.frame.height == CGFloat(HistorySheet.stageHeight))
     }
 
-    @MainActor @Test func switchingThemesPreservesTheOfferAndReleasesAltInput() async throws {
+    @MainActor @Test func switchingThemesPreservesTheOfferAndChangesOnlyTheInstallTarget() async throws {
         let fixture = try DeckFixture(options: .init(isEnabled: true, style: .strip))
         defer { fixture.tearDown() }
         let model = fixture.model
@@ -797,7 +797,7 @@ struct OverlayHUDTests {
         try await waitUntil { model.screen.sample != nil }
         let window = TestHUDPanel()
         let deck = DeckHost(model: model, theme: Theme(), window: window)
-        defer { deck.panel.softwareUpdate = nil; deck.hide(); window.orderOut(nil) }
+        defer { deck.panel.softwareUpdate = nil; window.orderOut(nil); deck.hide() }
         deck.restore()
         let host = try #require(deck.hostingView)
         let ready = UpdateNotice(phase: .ready, release: nil, attemptID: UUID())
@@ -807,11 +807,59 @@ struct OverlayHUDTests {
             await host.engine.waitUntilIdle()
             let scene = host.engine.buildSceneSync()
             #expect(deck.panel.softwareUpdate == ready)
-            #expect(window.updateOwnsInput == (appearance == .cydeck))
+            #expect(window.updateOwnsInput)
+            #expect(scene.meshes3D.contains { $0.id == "his.update.brass" } == (appearance == .his))
             #expect(scene.spatialLayers.contains { $0.id == "update.cube" } == (appearance == .cydeck))
             #expect(scene.accessibilityNodes.filter { $0.identifier == "update.install" }.count == 1)
             #expect(deck.mode == .compact)
         }
+    }
+
+    @MainActor @Test(arguments: [false, true])
+    func historyHandoffReassemblesTheSameBoard(hud: Bool) async throws {
+        let fixture = try DeckFixture(options: .init(isEnabled: hud, style: .strip))
+        defer { fixture.tearDown() }
+        fixture.model.setPanelAppearance(.his)
+        try await waitUntil { fixture.model.screen.sample != nil }
+        let storage = UpdateStorage(root: fixture.directory)
+        let original = DeckHost(model: fixture.model, theme: Theme(), window: TestHUDPanel())
+        original.enableContinuity(storage)
+        original.restore()
+        original.panel.softwareUpdate = .init(phase: .ready, release: nil)
+        try await waitUntil { original.window.isVisible && original.hostingView != nil }
+        let frame = original.window.frame
+        let focus = HistoryPlacement.focus(in: Size2D(width: Float(frame.width), height: Float(frame.height)), compact: hud)
+        let request = UpdateHandoff(frame: frame, focus: focus, hud: hud, his: true)
+        #expect(UpdateHandoff(arguments: request.arguments) == request)
+        #expect(try JSONDecoder().decode(UpdateHandoff.self, from: JSONEncoder().encode(request)) == request)
+        original.panel.beforeReplacement?()
+        let board = try #require(MotionJournal(storage).load()?.panel.board)
+        original.enableContinuity(nil)
+        original.panel.softwareUpdate = nil
+        original.hide()
+        try await waitUntil { original.mode == .hidden && original.hostingView == nil }
+        let deck = DeckHost(model: fixture.model, theme: Theme(), window: TestHUDPanel())
+        defer {
+            deck.window.orderOut(nil)
+            deck.panel.softwareUpdate = nil
+            deck.hide()
+            deck.flushMotion()
+        }
+        deck.enableContinuity(storage)
+        #expect(deck.restoreUpdate(request) == focus)
+        #expect(deck.panel.inheritedBoard == board)
+        #expect(deck.mode == (hud ? .compact : .expanded))
+        let engine = try #require(deck.hostingView?.engine)
+        let prime = engine.buildSceneSync()
+        #expect(prime.viewports3D.contains { $0.id == "his.exchange.prime" })
+        #expect(prime.hitRegions.isEmpty && prime.particleAttraction == nil)
+        deck.panel.softwareUpdate = .init(phase: .complete, release: nil, transit: .arriving(origin: focus, release: 1))
+        #expect(engine.buildSceneSync().viewports3D.contains { $0.id == "his.exchange.inherit" })
+        deck.panel.softwareUpdate = .init(phase: .complete, release: nil)
+        #expect(engine.buildSceneSync().meshes3D.contains { $0.id == HistoryBoard.meshID })
+        deck.panel.softwareUpdate = nil
+        deck.hide()
+        try await waitUntil { deck.mode == .hidden && deck.hostingView == nil }
     }
 
     @MainActor @Test(arguments: PanelAppearance.allCases)
@@ -849,7 +897,7 @@ struct OverlayHUDTests {
     }
 
     @MainActor @Test(arguments: PanelAppearance.allCases, [false, true])
-    func updatesUseTheExistingWindowAndFocusOnlyTheVerifiedCube(_ appearance: PanelAppearance, hud: Bool) async throws {
+    func updatesUseTheExistingWindowAndFocusOnlyTheVerifiedTarget(_ appearance: PanelAppearance, hud: Bool) async throws {
         let fixture = try DeckFixture(options: .init(isEnabled: hud, style: .strip))
         defer { fixture.tearDown() }
         fixture.model.setPanelAppearance(appearance)
@@ -857,7 +905,7 @@ struct OverlayHUDTests {
         let window = TestHUDPanel()
         let deck = DeckHost(model: fixture.model, theme: Theme(), window: window)
         deck.currentPointer = { CGPoint(x: -8000, y: -8000) }
-        defer { deck.panel.softwareUpdate = nil; deck.hide(); window.orderOut(nil) }
+        defer { deck.panel.softwareUpdate = nil; window.orderOut(nil); deck.hide() }
         deck.restore()
         #expect(deck.mode == (hud ? .compact : .hidden))
         deck.panel.softwareUpdate = .init(phase: .verifying, release: nil)
@@ -877,8 +925,8 @@ struct OverlayHUDTests {
             tracker.mouseMoved(with: event)
         }
         try hover(point)
-        #expect(!deck.panel.cubeFocused)
-        #expect(preview.hitRegions.isEmpty == (appearance == .cydeck))
+        #expect(!deck.panel.installFocused)
+        #expect(preview.hitRegions.isEmpty)
         deck.panel.softwareUpdate = .init(phase: .ready, release: nil)
         await host.engine.waitUntilIdle()
         let frame = window.frame
@@ -888,7 +936,9 @@ struct OverlayHUDTests {
         #expect(host.engine.hitRegion(at: inside)?.cursor == .pointingHand)
         if appearance == .his {
             try hover(CGPoint(x: CGFloat(inside.x), y: CGFloat(inside.y)))
-            #expect(!deck.panel.cubeFocused && !window.updateOwnsInput)
+            #expect(deck.panel.installFocused && window.updateOwnsInput)
+            try await waitUntil { host.spatialTransform(forLayer: "his.update.focus")?.scale.x == 1.13 }
+            #expect(host.engine.latestScene?.hitRegions.first?.frame == ready.hitRegions.first?.frame)
             #expect(ready.particleAttraction == nil)
             #expect(!ready.spatialLayers.contains { $0.id == "update.cube" })
             var actions: [UpdateNotice] = []
@@ -909,7 +959,7 @@ struct OverlayHUDTests {
         }
         let passes = host.engine.layoutPassCount
         try hover(CGPoint(x: CGFloat(button.frame.x) + 2, y: CGFloat(button.frame.midY)))
-        #expect(deck.panel.cubeFocused)
+        #expect(deck.panel.installFocused)
         #expect(NSCursor.current == .pointingHand)
         await host.engine.waitUntilIdle()
         #expect(host.engine.layoutPassCount == passes)
@@ -932,7 +982,7 @@ struct OverlayHUDTests {
             }
         }
         try hover(CGPoint(x: 2, y: 2))
-        #expect(!deck.panel.cubeFocused)
+        #expect(!deck.panel.installFocused)
         try await waitUntil {
             host.engine.spatialTransform(forLayer: "update.cube")?.scale.x == 1 &&
             host.engine.spatialTransform(forLayer: "update.glow")?.opacity == 0
@@ -962,17 +1012,17 @@ struct OverlayHUDTests {
             }
             let miss = CGPoint(x: CGFloat(stillButton.frame.x) + 1, y: CGFloat(stillButton.frame.midY))
             try hover(miss)
-            #expect(!deck.panel.cubeFocused)
+            #expect(!deck.panel.installFocused)
             try click(miss)
             let hit = CGPoint(x: CGFloat(stillButton.frame.maxX) + 1, y: CGFloat(stillButton.frame.midY))
             try hover(hit)
-            #expect(deck.panel.cubeFocused)
+            #expect(deck.panel.installFocused)
             try click(hit)
             try await waitUntil { !actions.isEmpty }
             #expect(actions.map(\.phase) == [.ready])
         }
         deck.panel.softwareUpdate = .init(phase: .installing, release: nil)
-        #expect(!deck.panel.cubeFocused)
+        #expect(!deck.panel.installFocused)
         #expect(window.frame == frame, "\(window.frame) vs \(frame)")
         #expect(deck.mode == (hud ? .compact : .expanded))
         #expect(host.window === window)
@@ -987,7 +1037,7 @@ struct OverlayHUDTests {
         let window = TestHUDPanel()
         let deck = DeckHost(model: fixture.model, theme: Theme(options: .init(reduceMotion: true)), window: window)
         deck.restore()
-        defer { deck.panel.softwareUpdate = nil; deck.hide(); window.orderOut(nil) }
+        defer { deck.panel.softwareUpdate = nil; window.orderOut(nil); deck.hide() }
         let host = try #require(deck.hostingView)
         let original = window.frame
         deck.presentUpdate()
@@ -995,8 +1045,14 @@ struct OverlayHUDTests {
         #expect(host.engine.buildSceneSync().accessibilityNodes.contains { $0.identifier == "update.status" })
         deck.panel.softwareUpdate = .init(phase: .downloading(45), release: nil)
         let downloading = host.engine.buildSceneSync()
-        #expect(downloading.textRuns.contains { $0.text.contains("45%") })
-        #expect(downloading.hitRegions.isEmpty == (appearance == .cydeck))
+        if appearance == .his {
+            #expect(downloading.accessibilityNodes.contains { $0.identifier == "update.status" && $0.label?.contains("45%") == true })
+            let wheels = downloading.meshes3D.filter { $0.id.hasPrefix("his.flap.update.") }
+            #expect(wheels.map { Int(round(-$0.transform.rotationEuler.x * 5 / .pi)) } == [4,5])
+        } else {
+            #expect(downloading.textRuns.contains { $0.text.contains("45%") })
+        }
+        #expect(downloading.hitRegions.isEmpty)
         let failure = UpdateNotice(phase: .unavailable, release: nil)
         deck.panel.softwareUpdate = failure
         let scene = host.engine.buildSceneSync()

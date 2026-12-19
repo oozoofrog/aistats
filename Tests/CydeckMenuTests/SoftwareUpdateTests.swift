@@ -301,7 +301,7 @@ struct SoftwareUpdateTests {
     }
 
     @MainActor @Test(arguments: PanelAppearance.allCases)
-    func updateExclusivelyOwnsEverySurfaceOnlyInCyberpunk(_ appearance: PanelAppearance) throws {
+    func verifiedInstallTargetIsExclusiveAcrossThemes(_ appearance: PanelAppearance) throws {
         var screen = try PanelFixtures.screen()
         screen.panelAppearance = appearance
         let streams = SwiftalPanelChartStreams(screen)
@@ -320,12 +320,14 @@ struct SoftwareUpdateTests {
                         #expect(!scene.meshes3D.contains { $0.id == UpdateRelief.meshID })
                         #expect(!scene.spatialLayers.contains { $0.id == "update.cube" || $0.id == "update.glow" })
                         #expect(!scene.accessibilityNodes.contains { ($0.help ?? $0.label ?? "").contains(L10n.text("update.cubeHint")) })
-                        #expect(!scene.hitRegions.isEmpty)
+                        #expect(scene.meshes3D.contains { $0.id == "his.update.cpu" && !$0.mesh.isEmpty })
+                        #expect(scene.hitRegions.count == (phase == .ready ? 1 : 0))
                         if phase == .ready {
+                            #expect(scene.meshes3D.contains { $0.id == "his.update.brass" && !$0.mesh.isEmpty })
                             let action = try #require(scene.accessibilityNodes.first { $0.identifier == "update.install" })
                             #expect(action.label == L10n.text("update.installAction"))
                             #expect(action.help == notice.versionLine)
-                            #expect(scene.textRuns.contains { $0.text.contains(L10n.text("update.installAction")) })
+                            #expect(scene.textRuns.contains { $0.text.contains(L10n.text("update.coreHint")) })
                             #expect(engine.handleTap(at: Point2D(x: action.frame.midX, y: action.frame.midY)))
                             #expect(requests.value == [notice])
                         } else {
@@ -610,7 +612,7 @@ struct SoftwareUpdateTests {
             if resumed.peek() < 0 { resumed.value = value }
         }
         #expect(resumed.peek() == 33)
-        let app = try UpdateInstaller.stage(release, disk: disk, in: dir)
+        let app = try await UpdateInstaller.stage(release, disk: disk, in: dir)
         #expect(FileManager.default.fileExists(atPath: app.appendingPathComponent("Contents/MacOS/CydeckMenu").path))
         print("Verified release \(release.version), \(release.bytes) bytes with intermediate progress \(progress.value)%")
     }
@@ -710,7 +712,7 @@ struct SoftwareUpdateTests {
         let storage = UpdateStorage(root: dir.appendingPathComponent("continuity"))
         var operations = SoftwareUpdate.Operations()
         operations.latest = { try await UpdateRelease.latest(current: current) }
-        operations.prepare = { release, report in
+        operations.prepare = { release, report, _, _ in
             try await UpdateInstaller.prepare(release, installed: installed, storage: storage, report: report)
         }
         operations.commit = { prepared, _ in

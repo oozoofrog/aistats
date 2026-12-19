@@ -338,6 +338,10 @@
 "action.pinHelp" = "자동으로 HUD로 줄어들지 않고 메인 패널을 고정합니다";
 
 /* Software updates */
+"history.difference" = "이전 최고 %@%%, 현재 최고 %@%%, 차이 %@퍼센트포인트";
+"update.received" = "수신";
+"update.remaining" = "남음";
+"update.coreHint" = "황동 코어를 눌러 설치·재실행";
 "update.installAction" = "설치·재실행";
 "update.ready" = "설치 준비 완료";
 "update.source" = "Cydeck 공식 GitHub 릴리스";

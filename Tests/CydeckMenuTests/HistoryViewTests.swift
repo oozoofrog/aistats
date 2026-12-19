@@ -4,8 +4,8 @@ import Swiftal
 import Testing
 @testable import CydeckMenu
 
-@MainActor @Suite(.serialized) struct HistoryViewTests {
-    private func fixture() throws -> (ScreenSnapshot, HistoryWindow) {
+extension PanelFixtures {
+    static func historyRecording() throws -> (ScreenSnapshot, HistoryWindow) {
         var screen = try PanelFixtures.screen()
         screen.panelAppearance = .his
         let sample = try #require(screen.sample)
@@ -20,20 +20,7 @@ import Testing
         return (screen, HistoryWindow(points: points, span: .quarterHour, through: Date(timeIntervalSince1970: 895)))
     }
 
-    @Test func timeBoundariesAndMissingProcessData() throws {
-        let (_, window) = try fixture()
-        let calls = [419, 420, 449, 450].map { t in
-            ActivityStore.Call(date: Date(timeIntervalSince1970: Double(t)), agent: "client", tool: "get_system_stats")
-        }
-        let review = HistoryInspection(window: window, index: 14, scans: [], calls: calls)
-        #expect(review.calls == Array(calls[1...2]))
-        #expect(review.scans.isEmpty)
-        let display = HistoryDisplay(window: window, pinned: review.index)
-        #expect(display.criticalIndex == 14 && display.bin.critical == 1)
-        #expect(display.peakScan == nil)
-    }
-
-    private func activity(_ window: HistoryWindow) -> HistoryActivity {
+    static func historyActivity(_ window: HistoryWindow) -> HistoryActivity {
         var scans: [HistoryScan] = []
         var calls: [ActivityStore.Call] = []
         let agents = ["Codex", "Claude Code", "Codex", "Gemini CLI"]
@@ -56,10 +43,30 @@ import Testing
         return HistoryActivity(window: window, scans: scans, calls: calls)
     }
 
+}
+
+@MainActor @Suite(.serialized) struct HistoryViewTests {
+    private func fixture() throws -> (ScreenSnapshot, HistoryWindow) {
+        try PanelFixtures.historyRecording()
+    }
+
+    @Test func timeBoundariesAndMissingProcessData() throws {
+        let (_, window) = try fixture()
+        let calls = [419, 420, 449, 450].map { t in
+            ActivityStore.Call(date: Date(timeIntervalSince1970: Double(t)), agent: "client", tool: "get_system_stats")
+        }
+        let review = HistoryInspection(window: window, index: 14, scans: [], calls: calls)
+        #expect(review.calls == Array(calls[1...2]))
+        #expect(review.scans.isEmpty)
+        let display = HistoryDisplay(window: window, pinned: review.index)
+        #expect(display.criticalIndex == 14 && display.bin.critical == 1)
+        #expect(display.peakScan == nil)
+    }
+
     @Test(arguments: [CGFloat(320), 380], [L10n.Language.en, .ko])
     func dedicatedHistoryActivity(width: CGFloat, language: L10n.Language) throws {
         let (screen, window) = try fixture()
-        let records = activity(window)
+        let records = PanelFixtures.historyActivity(window)
         let d = HistoryDisplay(window: window, pinned: 14, activity: records)
         #expect(d.scans.count == 12 && d.calls.count == 6)
         #expect(d.pageCount(.agents) == 2 && d.pageCount(.processes) == 12)
@@ -98,6 +105,11 @@ import Testing
         }
     }
 
+    private func cpuFlaps(_ scene: RenderScene, row: Int) -> [Int] {
+        scene.meshes3D.filter { $0.id.hasPrefix("his.flap.cpu.\(row).") }
+            .map { Int(round(-$0.transform.rotationEuler.x * 5 / .pi)) }
+    }
+
     @Test(arguments: [CGFloat(320), 380], OverlayStyle.allCases)
     func collapsedHistoryShowsOnlyTheSameDevice(width: CGFloat, style: OverlayStyle) throws {
         var screen = try PanelFixtures.screen()
@@ -115,7 +127,8 @@ import Testing
         #expect(ids == [SwiftalOverlayHUDView.accessibilityID])
         #expect(scene.meshes3D.filter { $0.id == HistoryBoard.meshID }.count == 1)
         #expect(scene.viewports3D.contains { $0.id == HistoryBoard.viewportID && $0.camera.orthographic })
-        #expect(scene.textRuns.contains { $0.text == "23%" })
+        #expect(cpuFlaps(scene,row:2) == [2,3])
+        #expect(scene.textRuns.contains { $0.text == "%" })
         #expect(scene.textRuns.contains { $0.text == "RPM" })
         #expect(!scene.textRuns.contains { ["HIS", "SYS", "CYDECK"].contains($0.text) })
         let bitmap = NSBitmapImageRep(cgImage: shot.image)
@@ -156,6 +169,16 @@ import Testing
             let scene = SwiftalEngine(root: root, viewport: .init(width: 320, height: 760)).buildSceneSync()
             let board = try #require(scene.meshes3D.first { $0.id == HistoryBoard.meshID })
             #expect(board.layerID == PanelSpatial.coreLayer && board.viewportID == HistoryBoard.viewportID)
+            let parts = try #require(layout.historyBoard).parts
+            let solids = scene.meshes3D.filter { $0.viewportID == HistoryBoard.viewportID && $0.id.hasPrefix("history.") }
+            #expect(scene.meshes3D.filter { $0.id.hasPrefix("his.train.") }.count == HistoryGearTrain.wheels.count)
+            #expect(solids.count == parts.count)
+            #expect(Set(solids.map(\.id)) == Set(parts.map { "history." + $0.key }))
+            #expect(solids.filter { $0.id.hasPrefix("history.fan.") }.count == count)
+            for item in solids where item.id != HistoryBoard.meshID {
+                #expect(item.layerID == item.id + ".mount")
+                #expect(item.mesh.vertices.allSatisfy { $0.normal.x.isFinite && $0.normal.y.isFinite && $0.normal.z.isFinite })
+            }
             #expect(scene.viewports3D.contains { $0.id == board.viewportID && $0.depthBuffer == .automatic && $0.camera.orthographic })
             #expect(board.mesh.triangleCount > 0 && board.mesh.triangleCount < 2000)
             #expect(board.mesh.vertices.allSatisfy { $0.normal.x.isFinite && $0.position.z < 0 })
@@ -207,8 +230,10 @@ import Testing
             let w = CoreTextMeasurer.shared.measure(run.text, font: run.font).width
             #expect(w <= run.frame.width + 0.1, "\(run.text) \(w) in \(run.frame.width)")
         }
-        #expect(scene.textRuns.contains { $0.text == "23%" })
-        #expect(scene.textRuns.contains { $0.text == "68°C" })
+        #expect(cpuFlaps(scene,row:2) == [2,3])
+        #expect(scene.textRuns.contains { $0.text == "%" })
+        #expect(cpuFlaps(scene,row:1) == [6,8])
+        #expect(scene.textRuns.contains { $0.text == "°C" })
         #expect(scene.textRuns.contains { $0.text == "RPM" } == !state.anatomyLayout.fans.isEmpty)
         state.implantBlend = 1
         #expect(state.anatomyLayout.onBoard)

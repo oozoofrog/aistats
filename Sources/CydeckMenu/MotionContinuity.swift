@@ -14,6 +14,7 @@ struct PanelMotion: Codable, Sendable {
     var tab: ProcessTab
     var scroll: [PanelStratum: Float]
     var settingsScroll: Float
+    var board: HistoryBoard?
     var rotors: FanRotorBank
     var cameraReturns: [CameraTransition]
     var boot: Double?
@@ -115,6 +116,7 @@ final class MotionJournal: Sendable {
         flush()
         guard let data = try? Data(contentsOf: url), data.count <= 65_536,
               let state = try? JSONDecoder().decode(DeckMotion.self, from: data),
+              (0...32).contains(state.panel.board?.fanCount ?? 0),
               state.panel.rotors.rotors.count <= 32, state.panel.cameraReturns.count <= 16,
               state.panel.channels.tracks.values.allSatisfy({ (0...5).contains($0.duration) }),
               [state.frame.minX, state.frame.minY, state.frame.width, state.frame.height]

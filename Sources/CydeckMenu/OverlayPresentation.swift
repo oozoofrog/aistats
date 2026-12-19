@@ -229,9 +229,10 @@ struct OverlayPresentation: Equatable {
     var showsAgentBadge: Bool { agentCount > 0 || agentActive }
 
     init(screen: ScreenSnapshot, agentActiveRecently: Bool, options: DisplayOptions,
-         metric: MetricID = .cpu, panelWidth: CGFloat = S.panelWidth) {
+         metric: MetricID = .cpu, panelWidth: CGFloat = S.panelWidth, inheritedBoard: HistoryBoard? = nil) {
         appearance = screen.panelAppearance
-        historyBoard = appearance == .his ? HistoryBoard(screen.sample) : nil
+        let board = screen.sample == nil ? inheritedBoard : nil
+        historyBoard = appearance == .his ? board ?? HistoryBoard(screen.sample) : nil
         historyMetric = metric
         boardWidth = HistorySheet.boardWidth(Float(panelWidth - 2 * S.panelInset))
         let strain = SystemStrain(screen.sample)

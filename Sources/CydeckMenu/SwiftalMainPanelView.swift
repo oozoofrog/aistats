@@ -195,13 +195,19 @@ struct SwiftalPanelState: Equatable, Sendable {
     var bezelless = false
     var hideSharedElements = false
     var softwareUpdate: UpdateNotice?
+    var inheritedBoard: HistoryBoard?
+    var historyBoard: HistoryBoard? {
+        guard isHistoryScreen else { return nil }
+        if data.screen.sample == nil, let inheritedBoard { return inheritedBoard }
+        return HistoryBoard(data.screen.sample)
+    }
     var gitHubStarState: GitHubStarState = .idle
     var transitions = SwiftalPanelTransitions.settled
     // Swiftal resolves bodies on its own queue, outside the caller's task-local scope.
     var language = L10n.language
 
     var anatomyLayout: MacAnatomyLayout {
-        let board = isHistoryScreen && stratum == .system ? HistoryBoard(data.screen.sample) : nil
+        let board = stratum == .system ? historyBoard : nil
         return MacAnatomyLayout(data.screen.hardware.formFactor, historyBoard: board)
     }
     var hasAnatomy: Bool { !cutawayHidden && data.screen.sample != nil }
@@ -249,7 +255,7 @@ struct SwiftalPanelState: Equatable, Sendable {
             && lhs.canGoBack == rhs.canGoBack && lhs.processState == rhs.processState
             && lhs.focusedID == rhs.focusedID && lhs.bootEpoch == rhs.bootEpoch && lhs.pinnedPhase == rhs.pinnedPhase
             && lhs.standalone == rhs.standalone && lhs.bezelless == rhs.bezelless
-            && lhs.softwareUpdate == rhs.softwareUpdate
+            && lhs.softwareUpdate == rhs.softwareUpdate && lhs.inheritedBoard == rhs.inheritedBoard
             && lhs.hideSharedElements == rhs.hideSharedElements && lhs.gitHubStarState == rhs.gitHubStarState
             && lhs.transitions == rhs.transitions && lhs.language == rhs.language && a.screen.hardware == b.screen.hardware
             && a.screen.launchAtLogin == b.screen.launchAtLogin && a.warnings == b.warnings
@@ -375,6 +381,15 @@ struct SwiftalMainPanelView: SwiftalView {
 
     private var panel: AnySwiftalView {
         let size = Size2D(width: Float(state.size.width), height: Float(state.size.height))
+        if state.isHistoryScreen, !state.hideSharedElements, let notice = state.softwareUpdate, notice.ownsInput {
+            let screen = state.data.screen
+            let board = state.historyBoard
+            let layout = MacAnatomyLayout(screen.hardware.formFactor, historyBoard: board)
+            let scene = SwiftalMacSchematic(layout: layout, readings: state.readings, selection: state.selectedMetric,
+                                           options: state.theme.options, phase: nil, fanRotors: state.fanRotors)
+            return AnySwiftalView(HistoryExchange(notice: notice, size: size, compact: false, schematic: scene,
+                                                  language: state.language, install: { actions.onUpdate(notice) }))
+        }
         // One perspective window over the whole panel: the grid recedes to `z = -36`, the focal UI stays on
         // `z = 0` (pixel-locked under hover parallax), the Mac cutaway lives in the anatomy stage's own viewport.
         // Type-erased layers keep the generic view type shallow enough for worker-thread stacks to demangle.

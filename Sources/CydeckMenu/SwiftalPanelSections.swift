@@ -215,7 +215,7 @@ extension SwiftalMainPanelView {
         let label = L10n.text("settings.panelTheme")
         return HStack(spacing: 4) {
             Text(label).font(FontSpec(size: 12, weight: .medium))
-                .foregroundColor(state.isHistoryScreen ? HistorySheet.ink : Ink.text.rgba)
+                .foregroundColor(state.isHistoryScreen ? HistoryMechanism.ivory : Ink.text.rgba)
                 .frame(width: width - 174, alignment: .leading)
             for theme in PanelAppearance.allCases {
                 control("cydeck.theme." + theme.rawValue, theme.title, 83, label: label + ", " + theme.title,
@@ -328,7 +328,7 @@ extension SwiftalMainPanelView {
     private func settingsCaption(_ key: String, help: String? = nil) -> some SwiftalView {
         let title = L10n.text(key)
         return Text(title, lineLimit: 1).font(FontSpec(size: 11, weight: .bold))
-            .foregroundColor(state.isHistoryScreen ? HistorySheet.detail : Ink.cyan.rgba)
+            .foregroundColor(state.isHistoryScreen ? HistoryMechanism.ivory : Ink.cyan.rgba)
             .frame(width: width, height: 14, alignment: .leading)
             .accessibility(identifier: key, label: title, help: help, role: .header)
     }
@@ -398,7 +398,7 @@ extension SwiftalMainPanelView {
             starInk = .green
         }
         return HStack(spacing: 6) {
-            Text(title).font(FontSpec(size: 11)).foregroundColor(state.isHistoryScreen ? HistorySheet.detail : Ink.text.rgba)
+            Text(title).font(FontSpec(size: 11)).foregroundColor(state.isHistoryScreen ? HistoryMechanism.ivory : Ink.text.rgba)
                 .accessibility(identifier: "panel.status", label: title, role: .staticText)
             Spacer()
             starControl(starTitle, help: starHelp, ink: starInk)

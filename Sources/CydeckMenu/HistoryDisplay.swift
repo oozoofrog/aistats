@@ -40,7 +40,7 @@ enum PanelAppearance: String, Codable, CaseIterable, Sendable {
         Self(rawValue: defaults.string(forKey: "panelAppearance") ?? "") ?? .cydeck
     }
 
-    var title: String { rawValue.uppercased() }
+    var title: String { self == .his ? "Deus Ex" : "CYDECK" }
 }
 
 enum HistoryAction: Sendable {

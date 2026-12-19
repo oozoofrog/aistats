@@ -33,8 +33,18 @@ enum UpdateInstaller {
         guard task.terminationStatus == 0 else { throw UpdateFailure.install }
     }
 
-    static func stage(_ release: UpdateRelease, disk: URL, in folder: URL) throws -> URL {
+    // The display observes work in progress. Only prepare() returning a staged
+    // candidate can authorize an install action.
+    enum Check: String, Sendable, CaseIterable {
+        case digest, signature, bundle, gatekeeper
+    }
+    typealias Inspection = @Sendable (Check) async -> Void
+
+    static func stage(_ release: UpdateRelease, disk: URL, in folder: URL,
+                      inspect: Inspection = { _ in }) async throws -> URL {
+        await inspect(.digest)
         try release.verifyDigest(disk)
+        await inspect(.signature)
         try verifySignature(disk, identifier: "Cydeck-\(release.version)-universal")
         try Task.checkCancellation()
         let mount = folder.appendingPathComponent("volume")
@@ -48,11 +58,13 @@ enum UpdateInstaller {
         else { throw UpdateFailure.invalid }
         try FileManager.default.copyItem(at: source, to: candidate)
         try Task.checkCancellation()
-        try verifyCandidate(candidate, for: release)
+        try await verifyCandidate(candidate, for: release, inspect: inspect)
         return candidate
     }
 
-    private static func verifyCandidate(_ candidate: URL, for release: UpdateRelease) throws {
+    private static func verifyCandidate(_ candidate: URL, for release: UpdateRelease,
+                                        inspect: Inspection = { _ in }) async throws {
+        await inspect(.bundle)
         guard try candidate.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true
         else { throw UpdateFailure.invalid }
         try verifySignature(candidate, identifier: bundleID)
@@ -62,8 +74,9 @@ enum UpdateInstaller {
         guard let plist = NSDictionary(contentsOf: info),
               plist["CFBundleIdentifier"] as? String == bundleID,
               plist["CFBundleExecutable"] as? String == "CydeckMenu",
-              plist["CFBundleShortVersionString"] as? String == release.version,
-              (try? run("/usr/sbin/spctl", ["--assess", "--type", "execute", candidate.path])) != nil
+              plist["CFBundleShortVersionString"] as? String == release.version else { throw UpdateFailure.invalid }
+        await inspect(.gatekeeper)
+        guard (try? run("/usr/sbin/spctl", ["--assess", "--type", "execute", candidate.path])) != nil
         else { throw UpdateFailure.invalid }
     }
 
@@ -93,6 +106,7 @@ enum UpdateInstaller {
         }
     }
 
+    typealias Received = @Sendable (Int64) async -> Void
     typealias Progress = @Sendable (UpdatePhase) async -> Void
 
     /// A force quit can leave a read-only image mounted while the candidate is being copied.
@@ -114,7 +128,7 @@ enum UpdateInstaller {
 
     /// Leave the verified bundle in staging. No installed files change here.
     static func prepare(_ release: UpdateRelease, installed: URL, storage: UpdateStorage? = nil,
-                        report: @escaping Progress) async throws -> Prepared {
+                        inspect: @escaping Inspection = { _ in }, received: Received? = nil, report: @escaping Progress) async throws -> Prepared {
         let fm = FileManager.default
         guard release.isValid else { throw UpdateFailure.invalid }
         let folder = try storage?.workspace(for: release) ??
@@ -137,8 +151,9 @@ enum UpdateInstaller {
             try Task.checkCancellation()
             await report(.downloading(storage?.downloaded(release) ?? 0))
             do {
-                try await release.download(to: disk) { value in
-                    await report(.downloading(value))
+                try await release.downloadBytes(to: disk) { offset in
+                    if let received { await received(offset) }
+                    else { await report(.downloading(Int(offset * 100 / release.bytes))) }
                 }
                 break
             } catch let error as URLError where attempt < 3 && error.code != .cancelled {
@@ -152,7 +167,7 @@ enum UpdateInstaller {
         // Publish only the finished, verified candidate with one same-volume rename.
         try UpdateStorage.directory(scratch)
         defer { try? clearVerification(scratch) }
-        let verified = try stage(release, disk: disk, in: scratch)
+        let verified = try await stage(release, disk: disk, in: scratch, inspect: inspect)
         try verifyUpgrade(release, installed: installed)
         try Task.checkCancellation()
         try fm.moveItem(at: verified, to: folder.appendingPathComponent("Cydeck.app"))
@@ -162,7 +177,7 @@ enum UpdateInstaller {
     }
 
     static func revalidate(_ prepared: Prepared, installed: URL) async throws {
-        try verifyCandidate(prepared.candidate, for: prepared.release)
+        try await verifyCandidate(prepared.candidate, for: prepared.release)
         try verifyUpgrade(prepared.release, installed: installed)
     }
 
@@ -178,7 +193,7 @@ enum UpdateInstaller {
             }
         }
         var candidate = prepared.candidate
-        try verifyCandidate(candidate, for: prepared.release)
+        try await verifyCandidate(candidate, for: prepared.release)
         try verifyUpgrade(prepared.release, installed: installed)
         try Task.checkCancellation()
         // RENAME_SWAP requires both bundles to be on the same volume. The user's
@@ -190,7 +205,7 @@ enum UpdateInstaller {
             local = folder
             candidate = folder.appendingPathComponent("Cydeck.app")
             try fm.copyItem(at: prepared.candidate, to: candidate)
-            try verifyCandidate(candidate, for: prepared.release)
+            try await verifyCandidate(candidate, for: prepared.release)
             try Task.checkCancellation()
         }
         do {

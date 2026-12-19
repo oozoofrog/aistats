@@ -301,7 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if confirmed { consent.confirm(model) }
         let focus = consent.focus
         DispatchQueue.main.async { [weak host] in
-            guard let host, host.altUpdate?.ownsInput != true else { return }
+            guard let host, host.softwareUpdate?.ownsInput != true else { return }
             host.restoreFocus(focus, presentation: presentation)
         }
     }

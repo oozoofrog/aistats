@@ -1,3 +1,4 @@
+import os
 import AppKit
 import Combine
 import CydeckCore
@@ -103,6 +104,8 @@ final class PanelHost {
     /// Read by the one live surface. Replaced on retire so a retired engine never observes another write.
     private var deckSignal = Signal(SwiftalDeckLayer())
     private(set) var deck = SwiftalDeckLayer()
+    var beforeReplacement: (() -> Void)?
+    private(set) var inheritedBoard: HistoryBoard?
     var onMotionChange: (@MainActor () -> Void)?
     private(set) var activeCRT: CRTTransition?
     private var settingsOffset: Float = 0
@@ -111,7 +114,9 @@ final class PanelHost {
     func motionSnapshot() -> PanelMotion {
         PanelMotion(stratum: viewModel.stratum, settings: viewModel.showSettingsSheet, metric: viewModel.metric,
                     anatomy: viewModel.anatomyMode, implant: viewModel.selectedImplant, tab: processes.state.peek().tab,
-                    scroll: scrollOffsets, settingsScroll: settingsOffset, rotors: rotors, cameraReturns: cameraReturns,
+                    scroll: scrollOffsets, settingsScroll: settingsOffset,
+                    board: deck.hud?.presentation.historyBoard ?? root?.peek()?.state.historyBoard,
+                    rotors: rotors, cameraReturns: cameraReturns,
                     boot: bootEpoch, results: resultEpochs, tier: tierScrambleEpoch, impact: impactLimiter,
                     blend: implantBlend, channels: timeline, values: transitions,
                     telemetryFrom: telemetryFrom, telemetryTo: telemetryTo, strainFrom: strainFrom, strainTo: strainTo)
@@ -127,6 +132,7 @@ final class PanelHost {
         scrollOffsets = saved.scroll
         settingsOffset = saved.settingsScroll
         rotors = saved.rotors
+        inheritedBoard = saved.board
         impactLimiter = saved.impact
         implantBlend = viewModel.anatomyMode == .implants ? 1 : 0
         guard expanded, !theme.options.reduceMotion else { return }
@@ -178,33 +184,28 @@ final class PanelHost {
     var softwareUpdate: UpdateNotice? {
         didSet {
             guard oldValue != softwareUpdate else { return }
-            refreshUpdate(from: appearance.usesAltUpdates ? oldValue : nil)
-            if !appearance.usesAltUpdates, oldValue?.signalPhase == nil, softwareUpdate?.signalPhase != nil {
-                onUpdatePresentationChange?()
-            }
+            refreshUpdate(from: oldValue)
         }
     }
 
     func updateAppearanceChanged(from previous: PanelAppearance) {
         guard let softwareUpdate else { return }
-        refreshUpdate(from: previous.usesAltUpdates ? softwareUpdate : nil)
+        refreshUpdate(from: softwareUpdate)
         onUpdateAppearanceChange?()
     }
 
-    private func refreshUpdate(from previousAlt: UpdateNotice?) {
-        if previousAlt?.phase == .ready { focusCube(false, animated: false) }
-        if (previousAlt?.ownsInput == true) != (altUpdate?.ownsInput == true) {
-            if altUpdate?.ownsInput == true { clearPointerEffects() }
+    private func refreshUpdate(from previousNotice: UpdateNotice?) {
+        if previousNotice?.phase == .ready { focusInstallTarget(false, animated: false) }
+        if (previousNotice?.ownsInput == true) != (softwareUpdate?.ownsInput == true) {
+            if softwareUpdate?.ownsInput == true { clearPointerEffects() }
             if bezelless && standalone && embedded == nil {
-                swiftalHostView?.allowsWindowDrag = altUpdate?.ownsInput != true
+                swiftalHostView?.allowsWindowDrag = softwareUpdate?.ownsInput != true
             }
             onUpdatePresentationChange?()
         }
-        if previousAlt?.holdsScreen(theme.options) != altUpdate?.holdsScreen(theme.options) {
-            syncWindowShadow()
-        }
+        syncWindowShadow()
         if deck.isCompact { onCompactUpdate?() } else { render() }
-        if altUpdate?.canInstall == true { refreshCubeHover() }
+        if softwareUpdate?.canInstall == true { refreshInstallHover() }
     }
 
     /// Compact HUD press (VoiceOver / keyboard on the `cydeck.overlay` button): the deck expands.
@@ -308,7 +309,8 @@ final class PanelHost {
     private(set) var parallaxOffset: SIMD2<Float> = .zero
     /// GPU proximity-focus & Kiroshi reticle driver (zero layout passes on pointer motion).
     private let proximityFocus = ProximityFocusController()
-    private(set) var cubeFocused = false
+    private(set) var installFocused = false
+    private var pointerRevision: UInt64 = 0
     var hoveredFocusKey: String? { proximityFocus.hoveredFocusKey }
 
     init(id: String, model: any PanelModel, theme: Theme,
@@ -418,7 +420,7 @@ final class PanelHost {
         if next.isFlying != flying || next.isCompact != compact {
             if next.isFlying { clearPointerEffects() }
             render()
-            if !next.isFlying && altUpdate?.canInstall == true { refreshCubeHover() }
+            if !next.isFlying && softwareUpdate?.canInstall == true { refreshInstallHover() }
         } else if next.isFlying {
             updateEffect()
         }
@@ -454,7 +456,7 @@ final class PanelHost {
     func retireSurface() {
         if shown { close() }
         guard let host = swiftalHostView else { return }
-        focusCube(false, animated: false)
+        focusInstallTarget(false, animated: false)
         parallaxTracker?.detach()
         parallaxTracker = nil
         proximityFocus.resetState()
@@ -516,7 +518,7 @@ final class PanelHost {
     }
 
     func settings(_ theme: Theme) {
-        if cubeFocused { focusCube(false, animated: false) }
+        if installFocused { focusInstallTarget(false, animated: false) }
         self.theme = theme
         syncWindowShadow()
         crt.reduceMotion = theme.options.reduceMotion
@@ -527,7 +529,7 @@ final class PanelHost {
             clearPointerEffects()
         }
         render()
-        if altUpdate?.canInstall == true { refreshCubeHover() }
+        if softwareUpdate?.canInstall == true { refreshInstallHover() }
         PanelTrace.event("Display options applied", id)
     }
 
@@ -655,6 +657,7 @@ final class PanelHost {
         state.bezelless = bezelless
         state.hideSharedElements = hidesShared
         state.softwareUpdate = softwareUpdate
+        state.inheritedBoard = inheritedBoard
         state.gitHubStarState = gitHubStarState
         state.transitions = transitions
         return state
@@ -665,8 +668,9 @@ final class PanelHost {
         var state = makeState(data)
         let before = rotors
         let fans = appearance == .his ? state.readings.fans.count : state.anatomyLayout.fans.count
-        rotors.update(fanCount: fans,
-                      readings: state.readings, allowMotion: state.animated)
+        if !state.isHistoryScreen || data.screen.sample != nil || inheritedBoard == nil {
+            rotors.update(fanCount: fans, readings: state.readings, allowMotion: state.animated)
+        }
         state.fanRotors = rotors.rotors
         if rotors != before { onMotionChange?() }
         if root?.peek()?.state != state {
@@ -692,7 +696,7 @@ final class PanelHost {
         let open: @Sendable () -> Void = { [weak self] in
             Task { @MainActor [weak self] in self?.onOpenPanel?() }
         }
-        let activateCube: @Sendable (UpdateNotice) -> Void = { [weak self] notice in
+        let activateUpdate: @Sendable (UpdateNotice) -> Void = { [weak self] notice in
             Task { @MainActor [weak self] in
                 guard let self, self.deck.isCompact, self.softwareUpdate == notice else { return }
                 self.onUpdate?(notice)
@@ -702,7 +706,7 @@ final class PanelHost {
         do {
             host = try SwiftalHostView(clearColor: .clear,
                                        context: SwiftalMetalContext.shared()) {
-                SwiftalDeckView(layer: deck.value, panel: panel.value, onOpenPanel: open, onUpdate: activateCube)
+                SwiftalDeckView(layer: deck.value, panel: panel.value, onOpenPanel: open, onUpdate: activateUpdate)
             }
         } catch {
             NSLog("Cannot initialize Swiftal deck: %@", error.localizedDescription)
@@ -710,9 +714,15 @@ final class PanelHost {
         }
         host.frame = controller.view.bounds
         host.autoresizingMask = [.width, .height]
+        let drive = OSAllocatedUnfairLock(initialState: HistoryDrive())
+        host.engine.onScenePublished = { [weak engine = host.engine] scene in
+            guard let engine else { return }
+            let changes = drive.withLock { $0.advance(scene, at: GPUMotionClock.now()) }
+            for change in changes { engine.playSpatialTransition(change) }
+        }
         host.allowsKeyboardFocus = true
         if bezelless {
-            host.allowsWindowDrag = standalone && embedded == nil && altUpdate?.ownsInput != true
+            host.allowsWindowDrag = standalone && embedded == nil && softwareUpdate?.ownsInput != true
             host.acceptsFirstMouseClick = true
             host.wantsLayer = true
             host.layer?.cornerRadius = CydeckDeckPanel.cornerRadius
@@ -735,7 +745,7 @@ final class PanelHost {
         swiftalHostView = host
         installParallaxTracking(on: host)
         root = panel
-        if altUpdate?.canInstall == true { refreshCubeHover() }
+        if softwareUpdate?.canInstall == true { refreshInstallHover() }
         if bezelless { window?.invalidateShadow() }
         return host
     }
@@ -763,7 +773,7 @@ final class PanelHost {
     private func actions(for token: Exposure) -> SwiftalPanelActions {
         let run: @Sendable (@escaping @MainActor @Sendable (PanelHost) -> Void) -> Void = { [weak self] action in
             Task { @MainActor [weak self] in
-                guard let self, self.exposure === token, token.isCurrent, self.altUpdate?.ownsInput != true else { return }
+                guard let self, self.exposure === token, token.isCurrent, self.softwareUpdate?.ownsInput != true else { return }
                 action(self)
             }
         }
@@ -1157,9 +1167,9 @@ final class PanelHost {
 
     /// The hit region is a sibling of both animated layers, so a hover never
     /// changes what can be clicked. Only the two GPU transforms change.
-    private func focusCube(_ focused: Bool, animated: Bool) {
-        guard cubeFocused != focused else { return }
-        cubeFocused = focused
+    private func focusInstallTarget(_ focused: Bool, animated: Bool) {
+        guard installFocused != focused else { return }
+        installFocused = focused
         if focused { NSCursor.pointingHand.set() }
         else if NSCursor.current == .pointingHand { NSCursor.arrow.set() }
         guard let host = swiftalHostView else { return }
@@ -1174,17 +1184,29 @@ final class PanelHost {
                 host.setSpatialTransform(target, forLayer: id)
             }
         }
+        if appearance == .his {
+            let id = "his.update.focus"
+            guard var cap = host.engine.spatialTransform(forLayer: id) else { return }
+            let k: Float = focused && motion ? 1.13 : 1
+            cap.scale = SIMD3(k,k,1)
+            set(id, cap)
+            return
+        }
         set("update.cube", Transform3D(scale: SIMD3(size, size, 1)))
         set("update.glow", Transform3D(opacity: focused ? 1 : 0, interactive: false))
     }
 
-    /// Verification may finish while the pointer is already resting over the cube.
-    private func refreshCubeHover() {
+    /// Verification may finish while the pointer is already resting over the install target.
+    private func refreshInstallHover() {
         guard let host = swiftalHostView else { return }
+        // A tracking event delivered after this request already owns hover.
+        // Do not overwrite it with the out-of-stream cursor sample.
+        let revision = pointerRevision
         Task { @MainActor [weak self, weak host] in
             guard let host else { return }
             await host.engine.waitUntilIdle()
-            guard let self, self.swiftalHostView === host, self.altUpdate?.canInstall == true,
+            guard let self, self.pointerRevision == revision, self.swiftalHostView === host,
+                  self.softwareUpdate?.canInstall == true,
                   let window = host.window, window.isVisible,
                   NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
             else { return }
@@ -1195,15 +1217,16 @@ final class PanelHost {
 
     /// Pointer in scene coordinates, or nil when it leaves the panel.
     func pointerMoved(_ point: CGPoint?) {
-        if altUpdate?.canInstall == true {
+        pointerRevision &+= 1
+        if softwareUpdate?.canInstall == true {
             let inside = point.map { p in
                 let box = swiftalHostView?.engine.latestScene?.accessibilityNodes.first { $0.identifier == "update.install" }?.frame
                 return box?.contains(Point2D(x: Float(p.x), y: Float(p.y))) == true
             } ?? false
-            focusCube(inside, animated: true)
+            focusInstallTarget(inside, animated: true)
             return
         }
-        if altUpdate?.ownsInput == true && point != nil { return }
+        if softwareUpdate?.ownsInput == true && point != nil { return }
         // The compact HUD routes its own bloom-adjusted pointer through hudFocus.
         guard !deck.isCompact else { return }
         let active = isExposed && !hidesShared && deck.expansion >= 1
@@ -1215,7 +1238,7 @@ final class PanelHost {
         } else if point == nil {
             proximityFocus.resetState()
         }
-        guard let point, active, altUpdate?.ownsInput != true, !theme.options.reduceMotion else {
+        guard let point, active, softwareUpdate?.ownsInput != true, !theme.options.reduceMotion else {
             applyParallax(.zero, animated: point == nil && !theme.options.reduceMotion)
             return
         }
@@ -1318,7 +1341,7 @@ final class PanelHost {
     // MARK: - Causal Z-strata navigation
 
     func memoryAction(_ action: MemoryAction) {
-        guard altUpdate?.ownsInput != true,
+        guard softwareUpdate?.ownsInput != true,
               let effect = viewModel.memoryAction(action) else { return }
         switch effect {
         case .focus(let id):
@@ -1342,7 +1365,7 @@ final class PanelHost {
     }
 
     func historyAction(_ action: HistoryAction) {
-        guard altUpdate?.ownsInput != true, viewModel.historyAction(action) else { return }
+        guard softwareUpdate?.ownsInput != true, viewModel.historyAction(action) else { return }
         if case .live = action, let host = swiftalHostView { Self.setScroll(host, stratum.scrollRegion, 0) }
         render()
     }
@@ -1385,7 +1408,7 @@ final class PanelHost {
 
     /// `Esc` closes the CFG sheet first, then the panel.
     func handleEscape() {
-        guard altUpdate?.ownsInput != true else { return }
+        guard softwareUpdate?.ownsInput != true else { return }
         if viewModel.showSettingsSheet {
             toggleSettings()
         } else if memoryPanel != .closed {
@@ -1617,7 +1640,7 @@ final class PanelHost {
     /// Window-level panel shortcuts. Never bare digits, never vertical scroll.
     func handleShortcut(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, isExposed, !hidesShared, deck.expansion >= 1,
-              altUpdate?.ownsInput != true else { return false }
+              softwareUpdate?.ownsInput != true else { return false }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
             cycleStratum(flags.contains(.shift) ? -1 : 1)
@@ -1690,7 +1713,7 @@ final class PanelHost {
         parallaxOffset = .zero
         if swiftalHostView != nil { rememberScroll() }
         if retireSurface {
-            focusCube(false, animated: false)
+            focusInstallTarget(false, animated: false)
             parallaxTracker?.detach()
             parallaxTracker = nil
             if let host = swiftalHostView {

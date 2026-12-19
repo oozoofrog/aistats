@@ -111,6 +111,13 @@ struct UpdateRelease: Equatable, Sendable, Codable {
     }
 
     func download(to destination: URL, progress: @Sendable (Int) async -> Void) async throws {
+        try await downloadBytes(to: destination) { offset in
+            await progress(Int(offset * 100 / bytes))
+        }
+    }
+
+    /// Keep the file offset at each percent crossing, including a range restart.
+    func downloadBytes(to destination: URL, progress: @Sendable (Int64) async -> Void) async throws {
         try Task.checkCancellation()
         guard isValid else { throw UpdateFailure.invalid }
         let file = try Self.openPartial(destination, limit: bytes)
@@ -118,7 +125,7 @@ struct UpdateRelease: Equatable, Sendable, Codable {
         if offset == bytes {
             do {
                 try verifyDigest(destination)
-                await progress(100)
+                await progress(bytes)
                 return
             } catch {
                 try file.truncate(atOffset: 0)
@@ -129,10 +136,10 @@ struct UpdateRelease: Equatable, Sendable, Codable {
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if start > 0 {
             request.setValue("bytes=\(start)-", forHTTPHeaderField: "Range")
-            await progress(Int(start * 100 / bytes))
+            await progress(start)
         }
         // Drain progress in order before verification. A late callback must never revive a previous attempt.
-        let (events, sink) = AsyncThrowingStream<Int, Error>.makeStream()
+        let (events, sink) = AsyncThrowingStream<Int64, Error>.makeStream()
         let delegate = Transfer(size: bytes, file: file, offset: start, events: sink)
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForResource = 300
@@ -144,7 +151,7 @@ struct UpdateRelease: Equatable, Sendable, Codable {
             await progress(value)
         }
         try Task.checkCancellation()
-        await progress(100)
+        await progress(bytes)
     }
 
     func verifyDigest(_ file: URL) throws {
@@ -183,11 +190,11 @@ struct UpdateRelease: Equatable, Sendable, Codable {
     private final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         let size: Int64
         let file: FileHandle
-        let events: AsyncThrowingStream<Int, Error>.Continuation
+        let events: AsyncThrowingStream<Int64, Error>.Continuation
         var offset: Int64
         private var failure: Error?
 
-        init(size: Int64, file: FileHandle, offset: Int64, events: AsyncThrowingStream<Int, Error>.Continuation) {
+        init(size: Int64, file: FileHandle, offset: Int64, events: AsyncThrowingStream<Int64, Error>.Continuation) {
             self.size = size
             self.file = file
             self.offset = offset
@@ -220,7 +227,7 @@ struct UpdateRelease: Equatable, Sendable, Codable {
                 let previous = offset * 100 / size
                 offset += Int64(data.count)
                 let value = offset * 100 / size
-                if value > previous && value < 100 { events.yield(Int(value)) }
+                if value > previous && value < 100 { events.yield(offset) }
             } catch {
                 failure = error
                 dataTask.cancel()
