@@ -43,29 +43,31 @@ extension SwiftalMainPanelView {
         let width = Float(state.size.width), height = Float(state.size.height)
         let page = max(618, height - Sheet.head - 14)
         let plot = state.history.map(historyPlot)
-        return AnySwiftalView(ZStack(alignment: .topLeading) {
-            if !state.hideSharedElements {
-                HistoryCase(size: Size2D(width: width, height: height), reduced: state.theme.options.reduceMotion,
-                            auxiliary: state.showSettingsSheet || state.memoryPanel != .closed || plot == nil)
-            }
-            VStack(spacing: 0) {
-                if state.showSettingsSheet {
-                    historySettings
-                } else {
-                    sheetTitle
-                    if let plot {
-                        historySections(plot)
-                    } else if state.memoryPanel != .closed {
-                        memoryHeading
-                    } else if state.stratum == .processes {
-                        reviewHeading
-                    } else {
-                        Canvas { _, _ in }.frame(width: state.contentWidth, height: Sheet.head / 2)
-                    }
-                    historyContent(plot, page: page)
+        return HistoryRenderMode.$increaseContrast.withValue(state.theme.options.increaseContrast) {
+            AnySwiftalView(ZStack(alignment: .topLeading) {
+                if !state.hideSharedElements {
+                    HistoryCase(size: Size2D(width: width, height: height), reduced: state.theme.options.reduceMotion,
+                                auxiliary: state.showSettingsSheet || state.memoryPanel != .closed || plot == nil)
                 }
-            }.frame(width: width, height: height, alignment: .top)
-        }.frame(width: width, height: height))
+                VStack(spacing: 0) {
+                    if state.showSettingsSheet {
+                        historySettings
+                    } else {
+                        sheetTitle
+                        if let plot {
+                            historySections(plot)
+                        } else if state.memoryPanel != .closed {
+                            memoryHeading
+                        } else if state.stratum == .processes {
+                            reviewHeading
+                        } else {
+                            Canvas { _, _ in }.frame(width: state.contentWidth, height: Sheet.head / 2)
+                        }
+                        historyContent(plot, page: page)
+                    }
+                }.frame(width: width, height: height, alignment: .top)
+            }.frame(width: width, height: height))
+        }
     }
 
     private func historyContent(_ plot: HistoryPlot?, page: Float) -> AnySwiftalView {

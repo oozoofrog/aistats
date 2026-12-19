@@ -31,7 +31,11 @@ struct HistoryExchange: SwiftalView {
     private var pose: HistoryPlacement { .init(notice, compact: compact, size: size) }
 
     var body: some SwiftalView {
-        L10n.withLocale(language.rawValue) { instrument }
+        L10n.withLocale(language.rawValue) {
+            HistoryRenderMode.$increaseContrast.withValue(schematic.options.increaseContrast) {
+                instrument
+            }
+        }
     }
 
     private var instrument: AnySwiftalView {

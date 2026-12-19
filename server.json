@@ -3,7 +3,7 @@
   "name": "io.github.oozoofrog/cydeck",
   "title": "Cydeck",
   "description": "Monitor CPU, GPU, memory and agent process trees locally on macOS 14+. Find orphaned processes.",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "websiteUrl": "https://oozoofrog.dev/cydeck/#connect",
   "repository": {
     "url": "https://github.com/oozoofrog/cydeck",

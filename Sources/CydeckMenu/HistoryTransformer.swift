@@ -15,6 +15,8 @@ enum HistoryRenderMode {
     @TaskLocal static var flapTumble: Float = 0
     /// Per-column vertical drop & spin deployment for the 3-column Difference Engine cage.
     @TaskLocal static var registerColumns: SIMD3<Float>? = nil
+    /// Mirrors `Theme.Options.increaseContrast` so metallic flap/drum optics preserve legibility.
+    @TaskLocal static var increaseContrast = false
 }
 
 /// Selectable Deus Ex Transformer v2 outer-shell opening style & clockwork cadence.
@@ -716,10 +718,12 @@ struct HistoryTransformerView: SwiftalView {
 
     var body: some SwiftalView {
         L10n.withLocale(state.language.rawValue) {
-            HistoryRenderMode.$flat3D.withValue(true) {
-                HistoryRenderMode.$drumTumble.withValue(pose.drumTumble) {
-                    HistoryRenderMode.$registerColumns.withValue(pose.registerColumns) {
-                        stage
+            HistoryRenderMode.$increaseContrast.withValue(state.theme.options.increaseContrast) {
+                HistoryRenderMode.$flat3D.withValue(true) {
+                    HistoryRenderMode.$drumTumble.withValue(pose.drumTumble) {
+                        HistoryRenderMode.$registerColumns.withValue(pose.registerColumns) {
+                            stage
+                        }
                     }
                 }
             }

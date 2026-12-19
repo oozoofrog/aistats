@@ -4,6 +4,9 @@ This document preserves Cydeck's graphics architecture, visual language, shared-
 
 - **Machine-readable tokens**: `docs/design/tokens.json` (mirrored from `Sources/CydeckMenu/Theme.swift`)
 - **Authoritative ADR**: `docs/adr/0014-swiftal-pure-metal-and-gpu-motion.md` (supersedes ADR 0002 & ADR 0003)
+- **Deus Ex Visual Language Specs**:
+  - Main ↔ HUD Transformer v2 (`S2` approved): `docs/design/DEUS_EX_TRANSFORMER_VISUAL_LANGUAGE.md`
+  - Numeric Change Physics v1 (approved): `docs/design/DEUS_EX_NUMERIC_VISUAL_LANGUAGE.md`
 
 ---
 

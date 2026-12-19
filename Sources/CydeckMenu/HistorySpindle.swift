@@ -23,6 +23,15 @@ struct HistorySpindle: SwiftalView {
 
     var body: some SwiftalView {
         let w = size.width, h = size.height
+        let pulseAnchor = SIMD3((a.x + length * 0.5) / max(1, w), a.y / max(1, h), 0)
+        return Surface3D(id: "his.spindlepulse.\(id)",
+                         transform: Transform3D(anchor: pulseAnchor, interactive: false)) {
+            couplerBody
+        }.frame(width: w, height: h)
+    }
+
+    private var couplerBody: AnySwiftalView {
+        let w = size.width, h = size.height
         switch kind {
         case let .helicalScrew(pitch, leftHanded, palette):
             let turns = max(2, Int(length / max(3.5, pitch)))
